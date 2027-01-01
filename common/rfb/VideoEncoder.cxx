@@ -193,8 +193,10 @@ void LibavEncoder::applySettings(const VideoSettings& settings)
     av_opt_set_double(ctx->priv_data, "crf", settings.quality, 0);
     break;
   case rateLimit:
-    // The encoder itself spends less on easy pictures
+    // The encoder itself spends less on easy pictures. These settings stay
+    // for many frames, so the buffer can't depend on a single one.
     ctx->bit_rate = bitrate;
+    ctx->rc_buffer_size = (int)std::min(settings.bitrate / fps * 3, 2e9);
     break;
   case rateReopen:
     ctx->bit_rate = bitrate;
@@ -300,6 +302,13 @@ bool LibavEncoder::encode(const VideoPicture& picture,
     double ratio = settings.bitrate / openBitrate;
     if ((ratio < 0.7 || ratio > 1.8) && !open(settings))
       return false;
+  } else if (candidate.rate == rateLimit) {
+    // libavcodec also makes a key frame for every change here
+    double ratio = settings.bitrate / openBitrate;
+    if (ratio < 0.75 || ratio > 1.6) {
+      openBitrate = settings.bitrate;
+      applySettings(settings);
+    }
   } else if (candidate.rate == rateQuality && !fastest &&
              averageMs > 750.0 / fps) {
     // This computer can't keep up, so trade bits for time
