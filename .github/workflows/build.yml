@@ -197,7 +197,7 @@ jobs:
           (cd dist && unzip -q *.zip)
           lion/bench/selftest.sh dist/LionRemote-*/winvnc4.exe dist/LionRemote-*/vncviewer.exe
       - name: Sizes of the desktop
-        continue-on-error: true
+        continue-on-error: ${{ matrix.arch == 'arm64' }}
         shell: pwsh
         timeout-minutes: 8
         run: |

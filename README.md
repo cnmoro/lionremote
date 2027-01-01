@@ -182,7 +182,9 @@ read, but that is not encrypted. "Forget saved passwords" is in the options.
 right, and a list of transfers below. Files and folders go in both directions, and
 can be dropped on the server's side from a file manager. It uses the same connection,
 so it needs no other port and is encrypted if the session is. A transfer slows down
-when it starts to fill the link, to leave room for the picture. It doesn't resume
+when it starts to fill the link, to leave room for the picture: on the 20 Mbit/s link
+of the [measurements](#measurements), moving colours in a window stayed at 60 fps and
+went from 26 to 28 ms (median), and from 28 to 42 ms (95th percentile). It doesn't resume
 after the connection is lost, but an incomplete file never replaces a complete one.
 
 The viewer can do with files what the user who runs the server can do. A server

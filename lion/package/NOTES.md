@@ -1,3 +1,15 @@
+**New in 1.1.0**
+
+- **Windows server: the desktop gets the size of the viewer's window.** Run
+  `virtual-display-setup.exe` once on the server to install the virtual display that
+  this needs. The real monitors are off while a viewer uses it.
+- **Saved passwords.** Tick "Save password" and the next connection doesn't ask.
+- **File transfer** in both directions, in a window of the viewer (Ctrl+Alt+F).
+  Server and viewer both have to be 1.1.0.
+- **Buttons** for options, files, full screen and more at the middle of the upper edge
+  of the session. Ctrl+Alt+O opens the options.
+- Windows server: updates could wait until something else happened on the desktop.
+
 | | |
 | :--- | :--- |
 | Ubuntu 24.04, Linux Mint 22 and later | `lionremote_*_amd64.deb`, `lionremote_*_arm64.deb` |
