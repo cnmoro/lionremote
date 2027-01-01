@@ -34,6 +34,7 @@
 #include <core/Timer.h>
 
 #include <rfb/Congestion.h>
+#include <rfb/DeviceChannel.h>
 #include <rfb/EncodeManager.h>
 #include <rfb/SConnection.h>
 #include <rfb/VideoUdp.h>
@@ -42,6 +43,7 @@ namespace rfb {
   class AudioFeed;
   class AudioSource;
   class VNCServerST;
+  class DeviceForwarder;
   class FileServer;
 #ifdef HAVE_VIDEO
   class VideoStream;
@@ -73,6 +75,15 @@ namespace rfb {
     // called on the connection's Socket if an error occurs, via the
     // close() call.
     void processSocketReadEvent();
+
+#ifdef HAVE_DEVICES
+    // takeDeviceSocket() gives the socket and the token if this connection
+    // was only made for the devices of another one, or -1.
+    int takeDeviceSocket(uint8_t* token);
+    // connectDevices() takes over the socket if the token is the one of this
+    // connection, and returns false otherwise.
+    bool connectDevices(const uint8_t* token, int fd);
+#endif
 
     // processSocketWriteEvent() pushes any unwritten data on to the
     // network.
@@ -161,6 +172,9 @@ namespace rfb {
     void supportsLEDState() override;
     void setEncodings(int nEncodings, const int32_t* encodings) override;
     void fileMessage(const uint8_t* data, size_t length) override;
+#ifdef HAVE_DEVICES
+    void deviceConnection(const uint8_t* token) override;
+#endif
     void enableAudio(bool enable) override;
     void setAudioFormat(uint8_t format, uint8_t channels,
                         uint32_t rate) override;
@@ -171,6 +185,7 @@ namespace rfb {
     // Internal methods
 
     bool filesAllowed();
+    bool hasEverything();
     void sendAudio();
 
     bool isShiftPressed();
@@ -261,6 +276,14 @@ namespace rfb {
     core::Timer idleTimer;
 
     std::unique_ptr<FileServer> fileServer;
+
+#ifdef HAVE_DEVICES
+    int deviceSocket;             // of a connection that is only for devices
+    uint8_t deviceToken[deviceTokenSize];
+    DeviceOffer deviceOffer;
+    bool devicesOffered;
+    std::unique_ptr<DeviceForwarder> devices;
+#endif
     core::Timer fileTimer;
     unsigned fileBytes;
     struct timeval lastFileData;

@@ -80,7 +80,7 @@ CConnection::CConnection()
     supportsLocalCursor(false), supportsCursorPosition(false),
     supportsDesktopResize(false), supportsLEDState(false),
     supportsAudio(false), supportsFiles(false), supportsVideo(false), videoCodec(-1),
-    frameRate(0),
+    frameRate(0), supportsDevices(false),
     supportsVideoUdp(false), orderEpoch(0), orderFrame(0), pointerLast(),
     audioRunning(false),
     lastVideoFrame(0),
@@ -1338,6 +1338,8 @@ void CConnection::updateEncodings()
     encodings.push_back(pseudoEncodingQEMUAudio);
   if (supportsFiles)
     encodings.push_back(pseudoEncodingLionFiles);
+  if (supportsDevices)
+    encodings.push_back(pseudoEncodingLionDevices);
 
   encodings.push_back(pseudoEncodingDesktopName);
   encodings.push_back(pseudoEncodingLastRect);

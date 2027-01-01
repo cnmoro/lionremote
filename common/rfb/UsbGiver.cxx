@@ -180,10 +180,10 @@ void UsbGiver::stopStream(uint8_t endpoint)
   streams.erase(endpoint);
 }
 
-void UsbGiver::stopInterface(int interface)
+void UsbGiver::stopInterface(int number)
 {
   for (const usb::Endpoint& e : endpoints) {
-    if (interface < 0 || e.interface == interface)
+    if (number < 0 || e.number == number)
       stopStream(e.address);
   }
 }

@@ -9,8 +9,8 @@
 // The part of USB forwarding that needs to be root, which is as little as
 // possible: it opens a device, or makes a virtual one, and gives the file
 // descriptor to who has asked. systemd starts it for each connection, with
-// the connection as its standard input. Who may connect is up to the
-// permissions of the socket.
+// the connection as its standard input. Only root and the group lionremote
+// get something.
 
 #include <errno.h>
 #include <fcntl.h>
@@ -151,12 +151,20 @@ static int plug(int speed)
 int main(int, char**)
 {
   char buffer[256];
-  ssize_t n = recv(0, buffer, sizeof(buffer) - 1, 0);
+  struct timeval timeout = { 5, 0 };
+  struct ucred peer;
+  socklen_t length = sizeof(peer);
+  ssize_t n;
 
+  setsockopt(0, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  n = recv(0, buffer, sizeof(buffer) - 1, 0);
   if (n <= 0)
     return 1;
   buffer[n] = '\0';
   try {
+    if (getsockopt(0, SOL_SOCKET, SO_PEERCRED, &peer, &length) != 0 ||
+        !rfb::usbAllowed(peer.uid))
+      throw std::runtime_error(rfb::usbNotAllowed);
     std::istringstream in(buffer);
     std::string command;
     int a = 0, b = 0;

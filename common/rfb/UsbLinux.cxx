@@ -13,7 +13,9 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <limits.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +24,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -176,10 +179,6 @@ static int ask(const std::string& request)
       send(fd, request.data(), request.size(), MSG_NOSIGNAL) < 0) {
     int error = errno;
     close(fd);
-    if (error == EACCES)
-      throw std::runtime_error("You need to be in the group lionremote: "
-                               "sudo usermod -aG lionremote $USER, and then "
-                               "log in again");
     if (error == ENOENT || error == ECONNREFUSED)
       throw std::runtime_error("The service lionremote-usb isn't running: "
                                "sudo systemctl enable --now "
@@ -224,6 +223,35 @@ int rfb::usbOpen(int bus, int address)
   return ask(request.str());
 }
 
+const char rfb::usbNotAllowed[] =
+  "Only for the group lionremote: sudo usermod -aG lionremote $USER";
+
+bool rfb::usbAllowed(uid_t uid)
+{
+  struct group* group;
+  struct passwd* user;
+  gid_t wanted;
+  std::vector<gid_t> groups(64);
+  int count = groups.size();
+
+  if (uid == 0)
+    return true;
+  group = getgrnam("lionremote");
+  if (group == nullptr)
+    return false;
+  wanted = group->gr_gid;
+  user = getpwuid(uid);
+  if (user == nullptr)
+    return false;
+  if (getgrouplist(user->pw_name, user->pw_gid, groups.data(), &count) < 0) {
+    groups.resize(count);
+    if (getgrouplist(user->pw_name, user->pw_gid, groups.data(), &count) < 0)
+      return false;
+  }
+  groups.resize(count);
+  return std::find(groups.begin(), groups.end(), wanted) != groups.end();
+}
+
 bool usb::canReceive(std::string* reason)
 {
   struct stat st;
@@ -232,8 +260,8 @@ bool usb::canReceive(std::string* reason)
     *reason = "The service lionremote-usb isn't running";
     return false;
   }
-  if (access(usbHelperPath, W_OK) != 0) {
-    *reason = "The user isn't in the group lionremote";
+  if (!usbAllowed(getuid())) {
+    *reason = usbNotAllowed;
     return false;
   }
   return true;

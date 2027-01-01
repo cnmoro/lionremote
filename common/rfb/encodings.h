@@ -89,6 +89,10 @@ namespace rfb {
   // The client can transfer files, see FileTransfer.h
   const int pseudoEncodingLionFiles = 0x4C494F12;
 
+  // The client can forward devices, see DeviceChannel.h. In a rect this has the
+  // token, the key for what the server sends, and the one for the client.
+  const int pseudoEncodingLionDevices = 0x4C494F13;
+
   // The client also takes sound over UDP, where the server has that. Only the
   // samples go there, in the format of the QEMU audio messages.
   const int pseudoEncodingLionSound = 0x4C494F14;

@@ -77,7 +77,9 @@ function(libtool_generate_control_file _target)
         # name, then add the result to the libtool dependency libs.  This
         # will always be an absolute path, because that's what CMake uses
         # internally.
-        get_filename_component(_shared_lib ${library} NAME_WE)
+        # Not NAME_WE, as there is a dot in the name of libusb-1.0.so
+        get_filename_component(_shared_lib ${library} NAME)
+        string(REGEX REPLACE "\\.(so|dylib|dll|a|tbd)(\\..*)?$" "" _shared_lib ${_shared_lib})
         get_filename_component(_shared_lib_path ${library} PATH)
         string(REPLACE "lib" "" _shared_lib ${_shared_lib})
         set(_target_dependency_libs "${_target_dependency_libs} -L${_shared_lib_path} -l${_shared_lib}")
@@ -125,7 +127,9 @@ function(libtool_generate_control_file _target)
             if("${FL}" MATCHES ".+${CMAKE_STATIC_LIBRARY_SUFFIX}$")
               set(_target_dependency_libs "${_target_dependency_libs} ${FL}")
             else()
-              get_filename_component(_shared_lib ${FL} NAME_WE)
+              # Not NAME_WE, as there is a dot in the name of libusb-1.0.so
+              get_filename_component(_shared_lib ${FL} NAME)
+              string(REGEX REPLACE "\\.(so|dylib|dll|a|tbd)(\\..*)?$" "" _shared_lib ${_shared_lib})
               get_filename_component(_shared_lib_path ${FL} PATH)
               string(REPLACE "lib" "" _shared_lib ${_shared_lib})
               set(_target_dependency_libs "${_target_dependency_libs} -L${_shared_lib_path} -l${_shared_lib}")

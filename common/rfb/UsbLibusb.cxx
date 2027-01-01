@@ -64,6 +64,18 @@ static int fromError(int error)
   }
 }
 
+static uint8_t findSpeed(libusb_device* device)
+{
+  switch (libusb_get_device_speed(device)) {
+  case LIBUSB_SPEED_LOW:        return usb::SpeedLow;
+  case LIBUSB_SPEED_FULL:       return usb::SpeedFull;
+  case LIBUSB_SPEED_HIGH:       return usb::SpeedHigh;
+  case LIBUSB_SPEED_SUPER:      return usb::SpeedSuper;
+  case LIBUSB_SPEED_SUPER_PLUS: return usb::SpeedSuperPlus;
+  default:                      return usb::SpeedHigh;
+  }
+}
+
 namespace {
 
   class LibusbSource : public usb::Source {
@@ -75,7 +87,7 @@ namespace {
     void submit(std::shared_ptr<usb::Transfer> transfer) override;
     void cancel(const std::shared_ptr<usb::Transfer>& transfer) override;
     int setConfiguration(int value) override;
-    int setInterface(int interface, int alternate) override;
+    int setInterface(int number, int alternate) override;
     int clearHalt(uint8_t endpoint) override;
 
   private:
@@ -116,14 +128,7 @@ LibusbSource::LibusbSource(libusb_context* context_,
   libusb_device_descriptor d;
   uint8_t raw[18];
 
-  switch (libusb_get_device_speed(device)) {
-  case LIBUSB_SPEED_LOW:   speed = usb::SpeedLow; break;
-  case LIBUSB_SPEED_FULL:  speed = usb::SpeedFull; break;
-  case LIBUSB_SPEED_HIGH:  speed = usb::SpeedHigh; break;
-  case LIBUSB_SPEED_SUPER: speed = usb::SpeedSuper; break;
-  case LIBUSB_SPEED_SUPER_PLUS: speed = usb::SpeedSuperPlus; break;
-  default:                 speed = usb::SpeedHigh; break;
-  }
+  speed = findSpeed(device);
 
   // As the device says it, and not what libusb makes of it
   if (libusb_get_device_descriptor(device, &d) != 0 ||
@@ -361,9 +366,9 @@ int LibusbSource::setConfiguration(int value)
   return fromError(result);
 }
 
-int LibusbSource::setInterface(int interface, int alternate)
+int LibusbSource::setInterface(int number, int alternate)
 {
-  return fromError(libusb_set_interface_alt_setting(handle, interface,
+  return fromError(libusb_set_interface_alt_setting(handle, number,
                                                     alternate));
 }
 
@@ -445,7 +450,7 @@ std::vector<usb::Info> usb::list()
     info.vendor = d.idVendor;
     info.product = d.idProduct;
     info.deviceClass = findClass(devices[i], d);
-    info.speed = libusb_get_device_speed(devices[i]);
+    info.speed = findSpeed(devices[i]);
 
     key = core::format("%s %04x:%04x", info.id.c_str(), d.idVendor,
                        d.idProduct);

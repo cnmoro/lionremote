@@ -542,6 +542,9 @@ int main(int argc, char** argv)
 {
   argv0 = argv[0];
 
+  // Without this, other threads can't wake this one up with Fl::awake()
+  Fl::lock();
+
   setlocale(LC_ALL, "");
 
   fprintf(stderr,"\n%s\n", about_text());

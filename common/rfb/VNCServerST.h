@@ -171,6 +171,7 @@ namespace rfb {
 
     void startDesktop();
     void stopDesktop();
+    void connectDevices(const uint8_t* token, int fd, const char* address);
     void checkDesktopReady();
     void desktopReady();
 

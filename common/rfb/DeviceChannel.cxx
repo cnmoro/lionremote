@@ -132,10 +132,15 @@ DeviceChannel::DeviceChannel(int fd, const uint8_t* sendKey,
 DeviceChannel::~DeviceChannel()
 {
   join();
+  closeSocket(state->fd);
+}
+
+void DeviceChannel::closeSocket(int fd)
+{
 #ifdef WIN32
-  closesocket(state->fd);
+  closesocket(fd);
 #else
-  ::close(state->fd);
+  ::close(fd);
 #endif
 }
 

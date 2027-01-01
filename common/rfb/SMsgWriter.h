@@ -31,6 +31,7 @@ namespace rdr { class OutStream; }
 
 namespace rfb {
 
+  struct DeviceOffer;
   struct VideoUdpOffer;
 
   class ClientParams;
@@ -84,6 +85,8 @@ namespace rfb {
 
     // Video over UDP, see encodings.h
     void writeLionUdp(const VideoUdpOffer& offer);
+    // writeLionDevices() tells the client how to connect for devices
+    void writeLionDevices(const DeviceOffer& offer);
     void writeLionOrder(uint32_t epoch, uint32_t frame);
 
     void writeSetDesktopName();

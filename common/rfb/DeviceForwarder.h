@@ -60,6 +60,8 @@ namespace rfb {
     ~DeviceForwarder();
 
     bool connected();
+    // The other side has answered
+    bool ready();
     // The devices of this computer, or of the other one
     Side side(bool remote);
 

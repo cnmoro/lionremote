@@ -34,10 +34,12 @@
 
 #include <rdr/FdInStream.h>
 #include <rdr/FdOutStream.h>
+#include <rdr/RandomStream.h>
 
 #include <network/TcpSocket.h>
 
 #include <rfb/ComparingUpdateTracker.h>
+#include <rfb/DeviceForwarder.h>
 #include <rfb/Encoder.h>
 #include <rfb/Exception.h>
 #include <rfb/FileTransfer.h>
@@ -90,6 +92,9 @@ VNCSConnectionST::VNCSConnectionST(VNCServerST* server_, network::Socket *s,
     audioTimer(this),
     pointerEventTime(0), pointerMask(0), pointerCount(0),
     pointerNewest(0), pointerBusy(false), pointerAt(),
+#ifdef HAVE_DEVICES
+    deviceSocket(-1), deviceToken(), deviceOffer(), devicesOffered(false),
+#endif
     clientHasCursor(false)
 {
 }
@@ -97,6 +102,12 @@ VNCSConnectionST::VNCSConnectionST(VNCServerST* server_, network::Socket *s,
 
 VNCSConnectionST::~VNCSConnectionST()
 {
+#ifdef HAVE_DEVICES
+  // A claim that nobody has picked up
+  if (deviceSocket >= 0)
+    DeviceChannel::closeSocket(deviceSocket);
+#endif
+
   // If we reach here then VNCServerST is deleting us!
   if (!closeReason.empty())
     vlog.info(_("Closing %s: %s"), getPeerEndpoint(),
@@ -151,6 +162,56 @@ void VNCSConnectionST::close(const char* reason)
     vlog.debug("Second close: %s (%s)", getPeerEndpoint(), reason);
 }
 
+
+#ifdef HAVE_DEVICES
+// This connection is only an addition to another one. The server looks for
+// that when this object is removed, as nobody watches the socket then.
+void VNCSConnectionST::deviceConnection(const uint8_t* token)
+{
+  memcpy(deviceToken, token, sizeof(deviceToken));
+  deviceSocket = getSock()->detach();
+  close("Connection for devices");
+}
+
+int VNCSConnectionST::takeDeviceSocket(uint8_t* token)
+{
+  int fd = deviceSocket;
+  memcpy(token, deviceToken, sizeof(deviceToken));
+  deviceSocket = -1;
+  return fd;
+}
+
+bool VNCSConnectionST::connectDevices(const uint8_t* token, int fd)
+{
+  uint8_t different = 0;
+
+  if (!devicesOffered || state() != RFBSTATE_NORMAL)
+    return false;
+  for (size_t i = 0; i < sizeof(deviceOffer.token); i++)
+    different |= token[i] ^ deviceOffer.token[i];
+  // The settings can change during a session
+  if (different || !rfb::Server::devices || !hasEverything())
+    return false;
+
+  // Each key may be used for one connection only, or the same numbers would
+  // encrypt different things
+  devicesOffered = false;
+  vlog.info(_("%s forwards devices"), getPeerEndpoint());
+  devices.reset();
+  devices.reset(new DeviceForwarder(true, std::unique_ptr<DeviceChannel>(
+    new DeviceChannel(fd, deviceOffer.serverKey, deviceOffer.clientKey))));
+  devices->run();
+
+  // For the next time
+  rdr::RandomStream random;
+  if (random.hasData(sizeof(deviceOffer))) {
+    random.readBytes((uint8_t*)&deviceOffer, sizeof(deviceOffer));
+    devicesOffered = true;
+    writer()->writeLionDevices(deviceOffer);
+  }
+  return true;
+}
+#endif
 
 // Methods called from VNCServerST
 
@@ -872,8 +933,12 @@ void VNCSConnectionST::supportsLEDState()
 
 bool VNCSConnectionST::filesAllowed()
 {
-  return rfb::Server::fileTransfer &&
-         rfb::Server::acceptKeyEvents && rfb::Server::acceptPointerEvents &&
+  return rfb::Server::fileTransfer && hasEverything();
+}
+
+bool VNCSConnectionST::hasEverything()
+{
+  return rfb::Server::acceptKeyEvents && rfb::Server::acceptPointerEvents &&
          rfb::Server::acceptCutText && rfb::Server::sendCutText &&
          accessCheck(AccessView) && accessCheck(AccessKeyEvents) &&
          accessCheck(AccessPtrEvents) && accessCheck(AccessCutText);
@@ -899,6 +964,18 @@ void VNCSConnectionST::setEncodings(int nEncodings, const int32_t* encodings)
 #endif
     fileServer->hello();
   }
+
+#ifdef HAVE_DEVICES
+  if (!devicesOffered && rfb::Server::devices && hasEverything() &&
+      client.supportsEncoding(pseudoEncodingLionDevices)) {
+    rdr::RandomStream random;
+    if (random.hasData(sizeof(deviceOffer))) {
+      random.readBytes((uint8_t*)&deviceOffer, sizeof(deviceOffer));
+      devicesOffered = true;
+      writer()->writeLionDevices(deviceOffer);
+    }
+  }
+#endif
 
 #ifdef HAVE_VIDEO
   if (!audioOffered && client.supportsEncoding(pseudoEncodingQEMUAudio) &&

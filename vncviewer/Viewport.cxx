@@ -83,7 +83,7 @@ static core::LogWriter vlog("Viewport");
 
 enum { ID_DISCONNECT, ID_FULLSCREEN, ID_MINIMIZE, ID_RESIZE,
        ID_CTRL, ID_ALT, ID_CTRLALTDEL,
-       ID_REFRESH, ID_FILES, ID_OPTIONS, ID_INFO, ID_ABOUT };
+       ID_REFRESH, ID_FILES, ID_DEVICES, ID_OPTIONS, ID_INFO, ID_ABOUT };
 
 // Used for fake key presses from the menu
 static const int FAKE_CTRL_KEY_CODE = 0x10001;
@@ -739,6 +739,10 @@ void Viewport::handleKeyPress(int systemKeyCode,
         case XK_f:
         case XK_O:
         case XK_o:
+#ifdef HAVE_DEVICES
+        case XK_U:
+        case XK_u:
+#endif
         case XK_G:
         case XK_g:
         case XK_M:
@@ -809,6 +813,12 @@ void Viewport::handleKeyPress(int systemKeyCode,
       case XK_f:
         cc->showFiles();
         break;
+#ifdef HAVE_DEVICES
+      case XK_U:
+      case XK_u:
+        cc->showDevices();
+        break;
+#endif
       case XK_O:
       case XK_o:
         OptionsDialog::showDialog();
@@ -976,6 +986,10 @@ void Viewport::initContextMenu()
 
   fltk_menu_add(contextMenu, C_("ContextMenu|", "&Transfer files..."),
                 0, nullptr, (void*)ID_FILES, 0);
+#ifdef HAVE_DEVICES
+  fltk_menu_add(contextMenu, C_("ContextMenu|", "&USB devices..."),
+                0, nullptr, (void*)ID_DEVICES, 0);
+#endif
   fltk_menu_add(contextMenu, C_("ContextMenu|", "&Options..."),
                 0, nullptr, (void*)ID_OPTIONS, 0);
   fltk_menu_add(contextMenu, C_("ContextMenu|", "Connection &info..."),
@@ -1067,6 +1081,9 @@ void Viewport::popupContextMenu()
     break;
   case ID_FILES:
     cc->showFiles();
+    break;
+  case ID_DEVICES:
+    cc->showDevices();
     break;
   case ID_OPTIONS:
     OptionsDialog::showDialog();

@@ -32,6 +32,12 @@ namespace rfb {
   static const size_t deviceTokenSize = 16;
   static const size_t deviceKeySize = 16;
 
+  struct DeviceOffer {
+    uint8_t token[deviceTokenSize];
+    uint8_t serverKey[deviceKeySize];   // for what the server sends
+    uint8_t clientKey[deviceKeySize];
+  };
+
   class DeviceChannel {
   public:
     typedef std::function<void(const uint8_t* data, size_t length)> Receive;
@@ -51,6 +57,9 @@ namespace rfb {
     void close();
     // Waits until there can't be another callback. Not from a callback.
     void join();
+
+    // For a socket that never got a channel
+    static void closeSocket(int fd);
 
     static const size_t maxMessage = 4 * 1024 * 1024;
 

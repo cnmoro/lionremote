@@ -896,6 +896,10 @@ void DesktopWindow::renderToolbar()
       [](DesktopWindow*) { OptionsDialog::showDialog(); }, 0, 0 },
     { _("Files"),
       [](DesktopWindow* self) { self->cc->showFiles(); }, 0, 0 },
+#ifdef HAVE_DEVICES
+    { _("Devices"),
+      [](DesktopWindow* self) { self->cc->showDevices(); }, 0, 0 },
+#endif
     { fullscreen_active() ? _("Leave full screen") : _("Full screen"),
       [](DesktopWindow* self) {
         if (self->fullscreen_active())

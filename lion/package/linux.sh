@@ -54,5 +54,43 @@ Description: Low-latency remote desktop
  server with virtual desktops (Xvnc) and servers for existing X11 and Wayland
  sessions.
 EOF
+cat > "$stage/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+  # Members of the group can plug USB devices of another computer in here
+  if ! getent group lionremote >/dev/null; then
+    groupadd --system lionremote
+    # Who installs it is an administrator already
+    user=${SUDO_USER:-}
+    if [ -z "$user" ] && [ -n "${PKEXEC_UID:-}" ]; then
+      user=$(id -un "$PKEXEC_UID" 2>/dev/null || true)
+    fi
+    if [ -n "$user" ] && [ "$user" != root ]; then
+      usermod -aG lionremote "$user" || true
+    fi
+  fi
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+    systemctl enable lionremote-usb.socket || true
+    systemctl restart lionremote-usb.socket || true
+  fi
+fi
+EOF
+cat > "$stage/DEBIAN/prerm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+  systemctl disable --now lionremote-usb.socket || true
+fi
+EOF
+cat > "$stage/DEBIAN/postrm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || true
+fi
+EOF
+chmod 755 "$stage/DEBIAN/postinst" "$stage/DEBIAN/prerm" "$stage/DEBIAN/postrm"
 dpkg-deb --root-owner-group -b "$stage" "$out/lionremote_${version}_$arch.deb"
 ls -l "$out"

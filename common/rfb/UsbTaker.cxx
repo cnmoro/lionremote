@@ -99,7 +99,7 @@ const usb::Endpoint* UsbTaker::find(uint8_t address)
       continue;
     if (found == nullptr)
       found = &e;
-    std::map<int, int>::iterator alternate = alternates.find(e.interface);
+    std::map<int, int>::iterator alternate = alternates.find(e.number);
     if (alternate != alternates.end() && alternate->second == e.alternate)
       return &e;
   }
@@ -415,12 +415,12 @@ void UsbTaker::unlink(uint32_t sequence, uint32_t victim)
 // forget() is for when the device begins anew with an endpoint. The other
 // side stops reading for itself then. -1 stands for all.
 
-void UsbTaker::forget(int interface, int endpoint)
+void UsbTaker::forget(int number, int endpoint)
 {
   for (const usb::Endpoint& e : endpoints) {
     std::map<uint8_t, Stream>::iterator it = streams.find(e.address);
     if (it == streams.end() ||
-        (interface >= 0 && e.interface != interface) ||
+        (number >= 0 && e.number != number) ||
         (endpoint >= 0 && e.address != endpoint))
       continue;
     Stream& stream = it->second;

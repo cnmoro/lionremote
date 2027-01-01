@@ -31,7 +31,7 @@ namespace rfb {
                  SpeedSuper = 5, SpeedSuperPlus = 6 };
 
     // Errors are those of Linux on every system, as in USB/IP
-    enum Status { StatusOk = 0, StatusNoDevice = -19, StatusStall = -32,
+    enum Outcome { StatusOk = 0, StatusNoDevice = -19, StatusStall = -32,
                   StatusCrossed = -18, StatusProtocol = -71,
                   StatusOverflow = -75, StatusCancelled = -104,
                   StatusShutdown = -108, StatusTimeout = -110,
@@ -77,7 +77,7 @@ namespace rfb {
 
     struct Endpoint {
       uint8_t address, type, interval;
-      uint8_t configuration, interface, alternate;
+      uint8_t configuration, number, alternate;
       uint16_t maxPacket;           // as in the descriptor
       uint8_t interfaceClass, interfaceSubClass, interfaceProtocol;
     };
@@ -105,7 +105,7 @@ namespace rfb {
       // These wait for the device. The transfers of the endpoints that are
       // concerned have been cancelled.
       virtual int setConfiguration(int value) = 0;
-      virtual int setInterface(int interface, int alternate) = 0;
+      virtual int setInterface(int number, int alternate) = 0;
       virtual int clearHalt(uint8_t endpoint) = 0;
     };
 

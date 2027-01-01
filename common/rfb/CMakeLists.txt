@@ -131,7 +131,7 @@ endif()
 
 if(HAVE_DEVICES)
   target_sources(rfb PRIVATE
-    DeviceChannel.cxx DeviceForwarder.cxx Usb.cxx UsbGiver.cxx UsbTaker.cxx)
+    DeviceChannel.cxx DeviceClient.cxx DeviceForwarder.cxx Usb.cxx UsbGiver.cxx UsbTaker.cxx)
   if(NOT WIN32)
     target_sources(rfb PRIVATE UsbLibusb.cxx)
     target_include_directories(rfb SYSTEM PRIVATE ${LIBUSB_INCLUDE_DIRS})

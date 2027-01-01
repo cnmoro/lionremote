@@ -3,8 +3,9 @@ Description=USB devices for LionRemote
 
 [Socket]
 ListenSequentialPacket=/run/lionremote-usb.sock
-SocketGroup=lionremote
-SocketMode=0660
+# The program looks at who it is, so that a new member of the group
+# lionremote doesn't have to log in again
+SocketMode=0666
 Accept=yes
 MaxConnections=16
 

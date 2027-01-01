@@ -342,6 +342,9 @@ namespace rfb {
     // How many pictures the screen here can show in a second, or 0
     int frameRate;
 
+    // Set to true by a subclass that handles deviceOffer()
+    bool supportsDevices;
+
     // Set to true by a subclass that handles videoUdpOffer()
     bool supportsVideoUdp;
 #ifdef HAVE_VIDEO_UDP

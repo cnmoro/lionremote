@@ -39,6 +39,7 @@
 #include <rfb/Exception.h>
 #include <rfb/CMsgHandler.h>
 #include <rfb/CMsgReader.h>
+#include <rfb/DeviceChannel.h>
 #include <rfb/VideoUdp.h>
 #include <rfb/PixelBuffer.h>
 #include <rfb/ScreenSet.h>
@@ -317,6 +318,9 @@ bool CMsgReader::readMsg()
     case pseudoEncodingLionPaths:
       ret = readLionPaths();
       break;
+    case pseudoEncodingLionDevices:
+      ret = readLionDevices();
+      break;
     case pseudoEncodingLionOrder:
       ret = is->hasData(8);
       if (ret) {
@@ -340,6 +344,20 @@ bool CMsgReader::readMsg()
 
     return ret;
   }
+}
+
+bool CMsgReader::readLionDevices()
+{
+  DeviceOffer offer;
+
+  if (!is->hasData(sizeof(offer.token) + sizeof(offer.serverKey) +
+                   sizeof(offer.clientKey)))
+    return false;
+  is->readBytes(offer.token, sizeof(offer.token));
+  is->readBytes(offer.serverKey, sizeof(offer.serverKey));
+  is->readBytes(offer.clientKey, sizeof(offer.clientKey));
+  handler->deviceOffer(offer);
+  return true;
 }
 
 bool CMsgReader::readLionPaths()

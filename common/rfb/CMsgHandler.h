@@ -35,6 +35,7 @@ namespace core {
 
 namespace rfb {
 
+  struct DeviceOffer;
   struct VideoUdpOffer;
 
   class ModifiablePixelBuffer;
@@ -90,6 +91,7 @@ namespace rfb {
 
     // Video over UDP, see encodings.h
     virtual void videoUdpOffer(const VideoUdpOffer& /*offer*/) {}
+    virtual void deviceOffer(const DeviceOffer& /*offer*/) {}
     virtual void videoOrder(uint32_t /*epoch*/, uint32_t /*frame*/) {}
 
     virtual void audioBegin() = 0;

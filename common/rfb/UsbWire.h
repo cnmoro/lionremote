@@ -206,7 +206,7 @@ namespace rfb {
     void control(const std::shared_ptr<usb::Transfer>& transfer);
     void startStream(const std::shared_ptr<usb::Transfer>& sample);
     void stopStream(uint8_t endpoint);
-    void stopInterface(int interface);
+    void stopInterface(int number);
     void play(const std::shared_ptr<usb::Transfer>& transfer);
     double duration(const usb::Transfer& transfer);
 
@@ -261,7 +261,7 @@ namespace rfb {
     void reply(const usb::Transfer& transfer);
     void write(const std::vector<uint8_t>& data);
     void feed(uint8_t endpoint, Stream* stream);
-    void forget(int interface, int endpoint);
+    void forget(int number, int endpoint);
     bool describe(usb::Transfer* transfer);
     double packetMs(uint8_t endpoint);
     const usb::Endpoint* find(uint8_t endpoint);

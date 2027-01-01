@@ -70,6 +70,10 @@
 #include "AudioOutput.h"
 #include "AuthDialog.h"
 #include "CConn.h"
+#ifdef HAVE_DEVICES
+#include <rfb/DeviceClient.h>
+#include "DeviceWindow.h"
+#endif
 #include "FileWindow.h"
 #include "OptionsDialog.h"
 #include "PasswordStore.h"
@@ -97,6 +101,8 @@ static const rfb::PixelFormat mediumColourPF(8, 8, false, true,
 // Time new bandwidth estimates are weighted against (in ms)
 static const unsigned bpsEstimateWindow = 1000;
 
+static CConn* current = nullptr;
+
 CConn::CConn()
   : serverPort(0), sock(nullptr),
     msgTimer(this, &CConn::processNextMsg),
@@ -106,9 +112,11 @@ CConn::CConn()
     desktop(nullptr),
     audioOutput(nullptr),
     fileTimer(this, &CConn::fileTick), fileWindow(nullptr),
+    deviceWindow(nullptr),
     updateCount(0), pixelCount(0),
     lastServerEncoding((unsigned int)-1), bpsEstimate(20000000)
 {
+  current = this;
   setShared(::shared);
 
   supportsLocalCursor = true;
@@ -130,6 +138,12 @@ CConn::CConn()
     if (!fileTicking && !fileTimer.isStarted())
       fileTimer.start(2);
   });
+
+#ifdef HAVE_DEVICES
+  supportsDevices = true;
+  deviceClient.reset(new rfb::DeviceClient());
+  deviceClient->changed = [this] { Fl::awake(handleDevices, this); };
+#endif
 
 #ifdef HAVE_VIDEO
   supportsVideo = ::video;
@@ -169,12 +183,17 @@ CConn::CConn()
 
 CConn::~CConn()
 {
+  current = nullptr;
   close();
 
   OptionsDialog::removeCallback(handleOptions);
   Fl::remove_timeout(handleUpdateTimeout, this);
 
   delete fileWindow;
+#ifdef HAVE_DEVICES
+  delete deviceWindow;
+  deviceClient.reset();
+#endif
 
   if (desktop)
     delete desktop;
@@ -414,6 +433,43 @@ void CConn::processNextMsg(core::Timer*)
 
   Fl::add_fd(sock->getFd(), when, socketEvent, this);
 }
+
+#ifdef HAVE_DEVICES
+void CConn::deviceOffer(const rfb::DeviceOffer& offer)
+{
+  deviceClient->setOffer(offer);
+}
+
+void CConn::showDevices()
+{
+  if (deviceClient->state(nullptr) == rfb::DeviceClient::Unavailable) {
+    fl_message_title(_("Devices"));
+    fl_alert("%s", _("This server doesn't offer USB devices. It has to be "
+                     "LionRemote 1.5 or newer, with the Devices parameter "
+                     "on, and you need full access to it."));
+    return;
+  }
+  if (!deviceWindow) {
+    deviceWindow = new DeviceWindow(deviceClient.get(), server.name());
+    deviceWindow->connect = [this] {
+      deviceClient->connect(sock->getFd());
+    };
+  }
+  deviceWindow->show();
+}
+
+// Something was different in another thread, maybe in a session that has
+// ended since
+void CConn::handleDevices(void* data)
+{
+  if (data == current && current->deviceWindow &&
+      current->deviceWindow->shown())
+    current->deviceWindow->update();
+}
+#else
+void CConn::deviceOffer(const rfb::DeviceOffer&) {}
+void CConn::showDevices() {}
+#endif
 
 void CConn::showFiles()
 {

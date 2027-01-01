@@ -228,10 +228,20 @@ void VNCServerST::removeSocket(network::Socket* sock) {
 
       std::string peer((*ci)->getPeerEndpoint());
 
+#ifdef HAVE_DEVICES
+      uint8_t deviceToken[deviceTokenSize];
+      int deviceSocket = (*ci)->takeDeviceSocket(deviceToken);
+#endif
+
       // - Delete the per-Socket resources
       delete *ci;
 
       clients.remove(*ci);
+
+#ifdef HAVE_DEVICES
+      if (deviceSocket >= 0)
+        connectDevices(deviceToken, deviceSocket, sock->getPeerAddress());
+#endif
 
       connectionsLog.info(_("Closed: %s"), peer.c_str());
 
@@ -255,6 +265,23 @@ void VNCServerST::removeSocket(network::Socket* sock) {
 
   throw std::invalid_argument("Invalid Socket in VNCServerST");
 }
+
+#ifdef HAVE_DEVICES
+void VNCServerST::connectDevices(const uint8_t* token, int fd,
+                                 const char* address)
+{
+  for (VNCSConnectionST* client : clients) {
+    if (client->connectDevices(token, fd)) {
+      // It knew a secret, so it isn't someone who guesses passwords
+      blacklist.clearBlackmark(address);
+      return;
+    }
+  }
+  connectionsLog.error(_("%s wants to forward devices without a session"),
+                       address);
+  DeviceChannel::closeSocket(fd);
+}
+#endif
 
 void VNCServerST::processSocketReadEvent(network::Socket* sock)
 {

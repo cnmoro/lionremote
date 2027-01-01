@@ -52,6 +52,11 @@ namespace network {
 
     void cork(bool enable);
 
+    // detach() returns another descriptor for the same connection, which
+    // now belongs to the caller. This object can't end the connection anymore,
+    // and nothing may be read from it or written to it.
+    int detach();
+
     // information about the remote end of the socket
     virtual const char* getPeerAddress() = 0; // a string e.g. "192.168.0.1"
     virtual const char* getPeerEndpoint() = 0; // <address>::<port>
@@ -69,6 +74,7 @@ namespace network {
     rdr::FdInStream* instream;
     rdr::FdOutStream* outstream;
     bool isShutdownRead_, isShutdownWrite_;
+    bool detached;
     bool queryConnection;
   };
 

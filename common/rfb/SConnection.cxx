@@ -36,6 +36,7 @@
 
 #include <network/Socket.h>
 
+#include <rfb/DeviceChannel.h>
 #include <rfb/Exception.h>
 #include <rfb/Security.h>
 #include <rfb/clipboardTypes.h>
@@ -145,8 +146,20 @@ bool SConnection::processVersionMsg()
   if (!is->hasData(12))
     return false;
 
+  is->setRestorePoint();
   is->readBytes((uint8_t*)verStr, 12);
   verStr[12] = '\0';
+
+  if (strcmp(verStr, deviceChannelGreeting) == 0) {
+    uint8_t token[deviceTokenSize];
+    if (!is->hasDataOrRestore(sizeof(token)))
+      return false;
+    is->clearRestorePoint();
+    is->readBytes(token, sizeof(token));
+    deviceConnection(token);
+    return false;
+  }
+  is->clearRestorePoint();
 
   if (sscanf(verStr, "RFB %03d.%03d\n",
              &majorVersion, &minorVersion) != 2) {
@@ -219,6 +232,11 @@ bool SConnection::processVersionMsg()
   return true;
 }
 
+
+void SConnection::deviceConnection(const uint8_t* /*token*/)
+{
+  throw protocol_error(_("Forwarding of devices isn't supported"));
+}
 
 bool SConnection::processSecurityTypeMsg()
 {

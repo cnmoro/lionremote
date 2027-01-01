@@ -211,6 +211,10 @@ namespace rfb {
     // from queryConnection() or some time later.
     virtual void queryConnection();
 
+    // deviceConnection() is called when the client only wants to forward
+    // devices, for a session that it has already. See DeviceChannel.h.
+    virtual void deviceConnection(const uint8_t* token);
+
     // clientReady() is called when the client has fully completed
     // initialization. This can be overridden if the desktop needs more
     // time to get ready (i.e. provide a framebuffer and name). Once the

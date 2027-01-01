@@ -98,6 +98,12 @@ core::BoolParameter rfb::Server::fileTransfer
    "session. This also needs AcceptKeyEvents, AcceptPointerEvents, "
    "AcceptCutText and SendCutText."),
  true);
+core::BoolParameter rfb::Server::devices
+("Devices",
+ _("Let viewers use the USB devices of this computer, and plug in theirs. "
+   "This also needs AcceptKeyEvents, AcceptPointerEvents, AcceptCutText and "
+   "SendCutText."),
+ true);
 core::BoolParameter rfb::Server::protocol3_3
 ("Protocol3.3",
  _("Always use protocol version 3.3 for backwards compatibility with "

@@ -28,7 +28,7 @@ std::vector<usb::Endpoint> usb::parseConfiguration(
       break;
     if (data[at + 1] == 4 && length >= 9) {
       current.configuration = configuration;
-      current.interface = data[at + 2];
+      current.number = data[at + 2];
       current.alternate = data[at + 3];
       current.interfaceClass = data[at + 5];
       current.interfaceSubClass = data[at + 6];

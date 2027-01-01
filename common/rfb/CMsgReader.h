@@ -49,6 +49,7 @@ namespace rfb {
     bool readMsg();
 
   protected:
+    bool readLionDevices();
     bool readLionPaths();
     bool readLionUdp();
     bool readSetColourMapEntries();

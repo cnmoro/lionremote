@@ -32,9 +32,10 @@ namespace network { class Socket; }
 
 class AudioOutput;
 class DesktopWindow;
+class DeviceWindow;
 class FileWindow;
 
-namespace rfb { class FileClient; }
+namespace rfb { class DeviceClient; class FileClient; }
 
 class CConn : public rfb::CConnection
 {
@@ -92,6 +93,7 @@ protected:
 
 #ifdef HAVE_VIDEO_UDP
   void videoUdpOffer(const rfb::VideoUdpOffer& offer) override;
+  void deviceOffer(const rfb::DeviceOffer& offer) override;
   static void videoUdpEvent(FL_SOCKET fd, void* data);
   void videoUdpTick(core::Timer*);
   void updateVideo();
@@ -120,6 +122,7 @@ private:
 public:
   // Opens the window for file transfers
   void showFiles();
+  void showDevices();
 
 private:
   std::string serverHost;
@@ -138,6 +141,12 @@ private:
   core::MethodTimer<CConn> fileTimer;
   bool fileTicking = false;
   FileWindow *fileWindow;
+
+  DeviceWindow *deviceWindow;
+#ifdef HAVE_DEVICES
+  static void handleDevices(void* data);
+  std::unique_ptr<rfb::DeviceClient> deviceClient;
+#endif
 
   unsigned updateCount;
   unsigned pixelCount;

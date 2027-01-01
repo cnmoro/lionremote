@@ -41,6 +41,7 @@
 #include <rfb/Encoder.h>
 #include <rfb/ScreenSet.h>
 #include <rfb/SMsgWriter.h>
+#include <rfb/DeviceChannel.h>
 #include <rfb/VideoUdp.h>
 #include <rfb/encodings.h>
 #include <rfb/ledStates.h>
@@ -280,6 +281,17 @@ void SMsgWriter::writeLionUdp(const VideoUdpOffer& offer)
   startRect({}, pseudoEncodingLionUdp);
   os->writeU16(offer.port);
   os->writeU32(offer.id);
+  os->writeBytes(offer.serverKey, sizeof(offer.serverKey));
+  os->writeBytes(offer.clientKey, sizeof(offer.clientKey));
+  endRect();
+  writeFramebufferUpdateEnd();
+}
+
+void SMsgWriter::writeLionDevices(const DeviceOffer& offer)
+{
+  writeFramebufferUpdateStart(1);
+  startRect({}, pseudoEncodingLionDevices);
+  os->writeBytes(offer.token, sizeof(offer.token));
   os->writeBytes(offer.serverKey, sizeof(offer.serverKey));
   os->writeBytes(offer.clientKey, sizeof(offer.clientKey));
   endRect();

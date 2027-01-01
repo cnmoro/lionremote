@@ -63,6 +63,12 @@ bool DeviceForwarder::connected()
   return isConnected;
 }
 
+bool DeviceForwarder::ready()
+{
+  std::lock_guard<std::mutex> lock(mutex);
+  return isConnected && heard;
+}
+
 DeviceForwarder::Side DeviceForwarder::side(bool remote)
 {
   std::lock_guard<std::mutex> lock(mutex);

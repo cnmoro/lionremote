@@ -80,7 +80,7 @@ bool network::isSocketListening(int sock)
 
 Socket::Socket(int fd)
   : instream(nullptr), outstream(nullptr),
-    isShutdownRead_(false), isShutdownWrite_(false),
+    isShutdownRead_(false), isShutdownWrite_(false), detached(false),
     queryConnection(false)
 {
   initSockets();
@@ -89,7 +89,7 @@ Socket::Socket(int fd)
 
 Socket::Socket()
   : instream(nullptr), outstream(nullptr),
-    isShutdownRead_(false), isShutdownWrite_(false),
+    isShutdownRead_(false), isShutdownWrite_(false), detached(false),
     queryConnection(false)
 {
   initSockets();
@@ -113,7 +113,8 @@ void Socket::shutdownRead()
   instream->skip(instream->avail());
 
   isShutdownRead_ = true;
-  ::shutdown(getFd(), SHUT_RD);
+  if (!detached)
+    ::shutdown(getFd(), SHUT_RD);
 }
 
 // if shutdownWrite() is overridden then the override MUST call on to here
@@ -132,7 +133,31 @@ void Socket::shutdownWrite()
   }
 
   isShutdownWrite_ = true;
-  ::shutdown(getFd(), SHUT_WR);
+  if (!detached)
+    ::shutdown(getFd(), SHUT_WR);
+}
+
+int Socket::detach()
+{
+  int fd;
+
+#ifdef WIN32
+  WSAPROTOCOL_INFOW info;
+  if (WSADuplicateSocketW(getFd(), GetCurrentProcessId(), &info) != 0)
+    throw core::socket_error(_("Unable to hand over a connection"),
+                             errorNumber);
+  fd = WSASocketW(info.iAddressFamily, info.iSocketType, info.iProtocol,
+                  &info, 0, WSA_FLAG_OVERLAPPED);
+#else
+  fd = fcntl(getFd(), F_DUPFD_CLOEXEC, 0);
+#endif
+  if (fd < 0)
+    throw core::socket_error(_("Unable to hand over a connection"),
+                             errorNumber);
+
+  // So that whoever watches this object gets rid of it
+  detached = isShutdownRead_ = isShutdownWrite_ = true;
+  return fd;
 }
 
 bool Socket::isShutdownRead() const
