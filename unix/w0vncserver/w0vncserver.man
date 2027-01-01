@@ -101,7 +101,9 @@ runs as root.
 The maximum number of updates per second sent to each client. If the screen
 updates any faster then those changes will be aggregated and sent in a single
 update to the client. Note that this only controls the maximum rate and a
-client may get a lower rate when resources are limited. Default is \fB60\fP.
+client may get a lower rate when resources are limited. A LionRemote viewer tells
+how many its screen can show, and others get no more than 60. Default is
+\fB144\fP.
 .
 .TP
 .B \-GnuTLSPriority \fIpriority\fP

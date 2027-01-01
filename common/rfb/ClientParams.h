@@ -105,6 +105,9 @@ namespace rfb {
     bool supportsContinuousUpdates() const;
     bool supportsExtendedMouseButtons() const;
 
+    // Pictures a second that the client can show, or 0 if it didn't say
+    int frameRate;
+
     int compressLevel;
     int qualityLevel;
     int fineQualityLevel;

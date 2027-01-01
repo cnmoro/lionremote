@@ -10,11 +10,19 @@
 #include <config.h>
 #endif
 
+#include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <algorithm>
+#include <chrono>
 
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
 #include <GLES3/gl3.h>
+#include <GLES2/gl2ext.h>
+#include <android/hardware_buffer.h>
+#include <media/NdkImageReader.h>
 
 #include <core/LogWriter.h>
 
@@ -76,8 +84,57 @@ void main() {
 }
 )";
 
+// Pictures of the decoder can be larger than what is in them, and only the
+// driver knows their format
+static const char* videoSource = R"(#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
+precision highp float;
+uniform samplerExternalOES tex;
+uniform vec4 part;
+in vec2 uv;
+out vec4 color;
+void main() {
+  color = vec4(texture(tex, part.xy + uv * part.zw).bgr, 1.0);
+}
+)";
+
+// Drivers don't agree on which matrix they use to make RGB of a picture, and
+// the wrong one changes the colours of whatever moves. So where it is possible
+// this is done here. It is BT.709 with the limited range, like the server.
+static const char* rawVideoSource = R"(#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
+#extension GL_EXT_YUV_target : require
+precision highp float;
+uniform __samplerExternal2DY2YEXT tex;
+uniform vec4 part;
+in vec2 uv;
+out vec4 color;
+void main() {
+  vec3 c = texture(tex, part.xy + uv * part.zw).xyz -
+           vec3(16.0, 128.0, 128.0) / 255.0;
+  float y = c.x * 1.164384;
+  vec3 rgb = vec3(y + 1.792741 * c.z,
+                  y - 0.213249 * c.y - 0.532909 * c.z,
+                  y + 2.112402 * c.y);
+  color = vec4(clamp(rgb, 0.0, 1.0).bgr, 1.0);
+}
+)";
+
+// How many pixels across are compared to see if that works
+static const int checkSize = 32;
+
 // For a server that hides the cursor, as you would be lost without one
 static const int dotSize = 7;
+// One that is drawn, one that waits, and two while a newer one comes in
+static const int mostImages = 4;
+
+static double nowMs()
+{
+  using namespace std::chrono;
+  return duration<double, std::milli>(
+    steady_clock::now().time_since_epoch()).count();
+}
+
 static const char* dotShape =
   " ##### "
   "#.....#"
@@ -88,12 +145,22 @@ static const char* dotShape =
   " ##### ";
 
 Display::Display()
-  : width(0), height(0), resized(false), cursorWidth(0), cursorHeight(0),
+  : width(0), height(0), resized(false), videoOwner(nullptr),
+    reader(nullptr), newest(nullptr), shown(nullptr),  shownFence(nullptr),
+    shownAt(0), intervalSum(0), unevenSum(0), intervals(0), replaced(0),
+    cursorWidth(0), cursorHeight(0),
     hotX(0), hotY(0), cursorChanged(false), program(0), cursorProgram(0),
-    texture(0), cursorTexture(0), array(0), textureWidth(0),
-    textureHeight(0), uRect(0), uSize(0), uScale(0), uCursorRect(0)
+    videoProgram(0), rawVideoProgram(0), rawPictures(0), texture(0), cursorTexture(0), videoTexture(0),
+    framebuffer(0), array(0), textureWidth(0), textureHeight(0), uRect(0),
+    uSize(0), uScale(0), uCursorRect(0), uVideoRect(0), uVideoPart(0),
+    uRawRect(0), uRawPart(0)
 {
   setCursor(0, 0, 0, 0, nullptr);
+}
+
+Display::~Display()
+{
+  closeVideo(videoOwner);
 }
 
 void Display::resize(int width_, int height_)
@@ -111,6 +178,10 @@ void Display::resize(int width_, int height_)
   height = height_;
   resized = true;
   dirty.clear();
+  // Whatever still comes is for the old size
+  for (Expected& e : expected)
+    e.changed.clear();
+  newestChanged.clear();
 }
 
 void Display::update(const core::Region& changed, const rfb::PixelBuffer* pb)
@@ -134,6 +205,122 @@ void Display::update(const core::Region& changed, const rfb::PixelBuffer* pb)
     }
     dirty.assign_union(r);
   }
+
+  // This is newer than any video until now
+  stale.assign_subtract(changed);
+  newestChanged.assign_subtract(changed);
+  for (Expected& e : expected)
+    e.changed.assign_subtract(changed);
+}
+
+ANativeWindow* Display::openVideo(const void* owner, int w, int h,
+                                  std::function<void()> ready_)
+{
+  AImageReader_ImageListener listener = { this, imageCallback };
+  AImageReader* fresh = nullptr;
+  ANativeWindow* window = nullptr;
+
+  closeVideo(videoOwner);
+  if (AImageReader_newWithUsage(w, h, AIMAGE_FORMAT_PRIVATE,
+                                AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE,
+                                mostImages, &fresh) != AMEDIA_OK) {
+    vlog.error("There is no surface for video");
+    return nullptr;
+  }
+  AImageReader_getWindow(fresh, &window);
+  {
+    std::lock_guard<std::mutex> guard(readyLock);
+    ready = std::move(ready_);
+  }
+  {
+    std::lock_guard<std::mutex> guard(lock);
+    reader = fresh;
+    videoOwner = owner;
+  }
+  AImageReader_setImageListener(fresh, &listener);
+  return window;
+}
+
+void Display::expectVideo(const void* owner, int64_t time,
+                          const core::Region& changed)
+{
+  std::lock_guard<std::mutex> guard(lock);
+
+  if (owner != videoOwner)
+    return;
+  expected.push_back({ time, changed.intersect(
+                               core::Rect(0, 0, width, height)) });
+  stale.assign_union(expected.back().changed);
+}
+
+void Display::closeVideo(const void* owner)
+{
+  AImageReader* old;
+
+  {
+    std::lock_guard<std::mutex> guard(readyLock);
+    if (!owner || owner != videoOwner)
+      return;
+    ready = nullptr;
+  }
+  {
+    std::lock_guard<std::mutex> guard(lock);
+    old = reader;
+    reader = nullptr;
+    videoOwner = nullptr;
+    expected.clear();
+    newestChanged.clear();
+    // The GPU might still read from it, but the buffer isn't ours alone
+    if (newest)
+      AImage_delete(newest);
+    if (shown)
+      AImage_delete(shown);
+    newest = shown = nullptr;
+    if (intervals)
+      vlog.info("%u pictures on the screen and %u replaced, %.1f ms apart, "
+                "on average %.1f ms off", intervals, replaced,
+                intervalSum / intervals, unevenSum / intervals);
+    intervals = replaced = 0;
+    intervalSum = unevenSum = shownAt = 0;
+  }
+  // This waits for the callback, which wants the locks
+  AImageReader_setImageListener(old, nullptr);
+  AImageReader_delete(old);
+}
+
+void Display::imageCallback(void* context, AImageReader* reader)
+{
+  ((Display*)context)->imageAvailable(reader);
+}
+
+void Display::imageAvailable(AImageReader* from)
+{
+  {
+    std::lock_guard<std::mutex> guard(lock);
+    AImage* image;
+    int64_t time = 0;
+
+    if (from != reader)
+      return;
+    while (AImageReader_acquireNextImage(reader, &image) == AMEDIA_OK) {
+      if (newest) {
+        AImage_delete(newest);
+        replaced++;
+      }
+      newest = image;
+    }
+    if (!newest)
+      return;
+    AImage_getTimestamp(newest, &time);
+    while (!expected.empty() && expected.front().time <= time / 1000) {
+      newestChanged.assign_union(expected.front().changed);
+      expected.pop_front();
+    }
+  }
+
+  std::lock_guard<std::mutex> guard(readyLock);
+  if (ready)
+    ready();
 }
 
 void Display::setCursor(int w, int h, int x, int y, const uint8_t* rgba)
@@ -185,6 +372,19 @@ static unsigned compile(const char* fragmentSource)
   return program;
 }
 
+static bool hasExtension(const char* name)
+{
+  int count = 0;
+
+  glGetIntegerv(GL_NUM_EXTENSIONS, &count);
+  for (int i = 0; i < count; i++) {
+    const char* other = (const char*)glGetStringi(GL_EXTENSIONS, i);
+    if (other && strcmp(other, name) == 0)
+      return true;
+  }
+  return false;
+}
+
 static unsigned makeTexture()
 {
   unsigned texture;
@@ -197,9 +397,10 @@ static unsigned makeTexture()
   return texture;
 }
 
-void Display::contextCreated()
+bool Display::contextCreated()
 {
   std::lock_guard<std::mutex> guard(lock);
+  bool complete = stale.is_empty();
 
   // Everything of an older context is gone already
   program = compile(desktopSource);
@@ -208,11 +409,29 @@ void Display::contextCreated()
   uSize = glGetUniformLocation(program, "size");
   uScale = glGetUniformLocation(program, "scale");
   uCursorRect = glGetUniformLocation(cursorProgram, "rect");
+  videoProgram = compile(videoSource);
+  uVideoRect = glGetUniformLocation(videoProgram, "rect");
+  uVideoPart = glGetUniformLocation(videoProgram, "part");
+  rawVideoProgram = 0;
+  rawPictures = 0;
+  if (hasExtension("GL_EXT_YUV_target")) {
+    rawVideoProgram = compile(rawVideoSource);
+    uRawRect = glGetUniformLocation(rawVideoProgram, "rect");
+    uRawPart = glGetUniformLocation(rawVideoProgram, "part");
+    if (uRawRect < 0 || uRawPart < 0) {
+      glDeleteProgram(rawVideoProgram);
+      rawVideoProgram = 0;
+    }
+  }
   texture = makeTexture();
   cursorTexture = makeTexture();
+  glGenTextures(1, &videoTexture);
+  glGenFramebuffers(1, &framebuffer);
   glGenVertexArrays(1, &array);
   textureWidth = textureHeight = 0;
   cursorChanged = true;
+  shownFence = nullptr;
+  return complete;
 }
 
 void Display::upload()
@@ -220,18 +439,48 @@ void Display::upload()
   std::vector<core::Rect> rects;
 
   glBindTexture(GL_TEXTURE_2D, texture);
-  if (textureWidth != width || textureHeight != height || resized) {
+  if (textureWidth == 0 || width == 0) {
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA,
                  GL_UNSIGNED_BYTE, pixels.data());
     textureWidth = width;
     textureHeight = height;
     resized = false;
-  } else if (!dirty.is_empty()) {
+  } else if (resized) {
+    // Only the texture has everything
+    unsigned bigger = makeTexture(), from;
+    int w = std::min(width, textureWidth);
+    int h = std::min(height, textureHeight);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &from);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           GL_TEXTURE_2D, texture, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           GL_TEXTURE_2D, bigger, 0);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT,
+                      GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &from);
+    glDeleteTextures(1, &texture);
+    texture = bigger;
+    textureWidth = width;
+    textureHeight = height;
+    resized = false;
+    glBindTexture(GL_TEXTURE_2D, texture);
+  }
+
+  if (!dirty.is_empty()) {
+    core::Rect bounds = dirty.get_bounding_rect();
     dirty.get_rects(&rects);
     // Every call has a price of its own
-    if (rects.size() > 24) {
+    if (rects.size() > 24 && stale.intersect(bounds).is_empty()) {
       rects.clear();
-      rects.push_back(dirty.get_bounding_rect());
+      rects.push_back(bounds);
     }
     glPixelStorei(GL_UNPACK_ROW_LENGTH, width);
     for (const core::Rect& r : rects)
@@ -250,9 +499,189 @@ void Display::upload()
   }
 }
 
+// Copies what changed from the newest picture of the decoder
+
+// Whether our own colours are close to those of the driver. The matrix may
+// be another one, but anything beyond that means that it doesn't work here.
+bool Display::checkRawVideo(const float* part)
+{
+  std::vector<uint8_t> pictures[2];
+  unsigned target, small;
+  int different = 0;
+
+  small = makeTexture();
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, checkSize, checkSize, 0, GL_RGBA,
+               GL_UNSIGNED_BYTE, nullptr);
+  glGenFramebuffers(1, &target);
+  glBindFramebuffer(GL_FRAMEBUFFER, target);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                         GL_TEXTURE_2D, small, 0);
+  glViewport(0, 0, checkSize, checkSize);
+  glBindVertexArray(array);
+  glDisable(GL_BLEND);
+  for (int i = 0; i < 2; i++) {
+    pictures[i].resize(checkSize * checkSize * 4);
+    glUseProgram(i ? rawVideoProgram : videoProgram);
+    glUniform4f(i ? uRawRect : uVideoRect, 0, 0, 1, 1);
+    glUniform4fv(i ? uRawPart : uVideoPart, 1, part);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glReadPixels(0, 0, checkSize, checkSize, GL_RGBA, GL_UNSIGNED_BYTE,
+                 pictures[i].data());
+  }
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glDeleteFramebuffers(1, &target);
+  glDeleteTextures(1, &small);
+
+  for (size_t i = 0; i < pictures[0].size(); i += 4) {
+    int most = 0;
+    for (int j = 0; j < 3; j++)
+      most = std::max(most, abs(pictures[0][i + j] - pictures[1][i + j]));
+    if (most > 48)
+      different++;
+  }
+  return glGetError() == GL_NO_ERROR &&
+         different * 20 <= checkSize * checkSize;
+}
+
+void Display::drawVideo()
+{
+  static const PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC getClientBuffer =
+    (PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC)
+      eglGetProcAddress("eglGetNativeClientBufferANDROID");
+  static const PFNEGLCREATEIMAGEKHRPROC createImage =
+    (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
+  static const PFNEGLDESTROYIMAGEKHRPROC destroyImage =
+    (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
+  static const PFNGLEGLIMAGETARGETTEXTURE2DOESPROC imageTarget =
+    (PFNGLEGLIMAGETARGETTEXTURE2DOESPROC)
+      eglGetProcAddress("glEGLImageTargetTexture2DOES");
+
+  const EGLint attributes[] = { EGL_NONE };
+  AHardwareBuffer* buffer = nullptr;
+  AHardwareBuffer_Desc desc;
+  AImageCropRect crop;
+  std::vector<core::Rect> rects;
+  EGLImageKHR image;
+  double now;
+  bool raw;
+
+  if (!newest)
+    return;
+  if (shownFence) {
+    glClientWaitSync((GLsync)shownFence, GL_SYNC_FLUSH_COMMANDS_BIT,
+                     20000000);
+    glDeleteSync((GLsync)shownFence);
+    shownFence = nullptr;
+  }
+  if (shown)
+    AImage_delete(shown);
+  shown = newest;
+  newest = nullptr;
+
+  now = nowMs();
+  // Longer than this and nothing was moving
+  if (now - shownAt < 100) {
+    double average = intervals ? intervalSum / intervals : now - shownAt;
+    intervals++;
+    intervalSum += now - shownAt;
+    unevenSum += fabs(now - shownAt - average);
+  }
+  shownAt = now;
+
+  if (newestChanged.is_empty() ||
+      AImage_getHardwareBuffer(shown, &buffer) != AMEDIA_OK)
+    return;
+  AHardwareBuffer_describe(buffer, &desc);
+  if (AImage_getCropRect(shown, &crop) != AMEDIA_OK ||
+      crop.right <= crop.left || crop.bottom <= crop.top)
+    crop = { 0, 0, (int)desc.width, (int)desc.height };
+
+  image = createImage(eglGetCurrentDisplay(), EGL_NO_CONTEXT,
+                      EGL_NATIVE_BUFFER_ANDROID, getClientBuffer(buffer),
+                      attributes);
+  if (image == EGL_NO_IMAGE_KHR) {
+    vlog.error("The GPU can't use the picture: 0x%x", eglGetError());
+    return;
+  }
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, videoTexture);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER,
+                  GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER,
+                  GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S,
+                  GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T,
+                  GL_CLAMP_TO_EDGE);
+  imageTarget(GL_TEXTURE_EXTERNAL_OES, image);
+
+  // Some decoders give out RGB
+  raw = rawVideoProgram != 0 &&
+        desc.format != AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM &&
+        desc.format != AHARDWAREBUFFER_FORMAT_R8G8B8X8_UNORM;
+  if (!raw && rawPictures == 0) {
+    vlog.info("The colours of video are up to the %s, format 0x%x",
+              rawVideoProgram ? "decoder" : "driver", desc.format);
+    rawPictures = 1;
+  }
+  // The first picture can be all grey, so that isn't the only one to look at
+  if (raw) {
+    unsigned n = rawPictures++;
+    if (n == 0 || n == 30 || n == 300) {
+      const float part[4] = {
+        (float)crop.left / desc.width, (float)crop.top / desc.height,
+        (float)(crop.right - crop.left) / desc.width,
+        (float)(crop.bottom - crop.top) / desc.height };
+      raw = checkRawVideo(part);
+      if (!raw) {
+        vlog.error("Can't make RGB of video here, leaving it to the driver");
+        glDeleteProgram(rawVideoProgram);
+        rawVideoProgram = 0;
+      } else if (n == 0) {
+        vlog.info("Making RGB of video here, from format 0x%x", desc.format);
+      }
+    }
+  }
+
+  glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                         GL_TEXTURE_2D, texture, 0);
+  glViewport(0, 0, width, height);
+  glBindVertexArray(array);
+  glDisable(GL_BLEND);
+  glUseProgram(raw ? rawVideoProgram : videoProgram);
+  newestChanged.get_rects(&rects);
+  for (const core::Rect& r : rects) {
+    // The first row of a texture is the lowest one for GL
+    float y = (float)r.tl.y / height, h = (float)r.height() / height;
+    glUniform4f(raw ? uRawRect : uVideoRect, (float)r.tl.x / width, 1 - y,
+                (float)r.width() / width, -h);
+    glUniform4f(raw ? uRawPart : uVideoPart,
+                (float)(crop.left + r.tl.x) / desc.width,
+                (float)(crop.top + r.tl.y) / desc.height,
+                (float)r.width() / desc.width,
+                (float)r.height() / desc.height);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  }
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  newestChanged.clear();
+  shownFence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+  destroyImage(eglGetCurrentDisplay(), image);
+}
+
 void Display::render(const View& view)
 {
   std::lock_guard<std::mutex> guard(lock);
+
+  if (width != 0 && height != 0) {
+    upload();
+    drawVideo();
+  }
+  drawDesktop(view);
+}
+
+void Display::drawDesktop(const View& view)
+{
   float w = view.width, h = view.height;
 
   glViewport(0, 0, view.width, view.height);
@@ -260,8 +689,6 @@ void Display::render(const View& view)
   glClear(GL_COLOR_BUFFER_BIT);
   if (width == 0 || height == 0)
     return;
-
-  upload();
 
   glBindVertexArray(array);
   glDisable(GL_BLEND);
@@ -289,30 +716,35 @@ void Display::render(const View& view)
 bool Display::snapshot(uint8_t* out, int w, int h, size_t stride)
 {
   std::lock_guard<std::mutex> guard(lock);
+  unsigned target, small;
+  bool ok;
 
-  if (width == 0 || height == 0 || w <= 0 || h <= 0)
+  if (width == 0 || height == 0 || w <= 0 || h <= 0 ||
+      textureWidth == 0 || eglGetCurrentContext() == EGL_NO_CONTEXT)
     return false;
-  for (int y = 0; y < h; y++) {
-    int y0 = (int64_t)y * height / h;
-    int y1 = std::max(y0 + 1, (int)((int64_t)(y + 1) * height / h));
-    for (int x = 0; x < w; x++) {
-      int x0 = (int64_t)x * width / w;
-      int x1 = std::max(x0 + 1, (int)((int64_t)(x + 1) * width / w));
-      unsigned r = 0, g = 0, b = 0, n = (x1 - x0) * (y1 - y0);
-      for (int sy = y0; sy < y1; sy++) {
-        for (int sx = x0; sx < x1; sx++) {
-          uint32_t p = pixels[(size_t)sy * width + sx];
-          r += p >> 16 & 255;
-          g += p >> 8 & 255;
-          b += p & 255;
-        }
-      }
-      uint8_t* o = out + y * stride + x * 4;
-      o[0] = r / n;
-      o[1] = g / n;
-      o[2] = b / n;
-      o[3] = 255;
-    }
+  upload();
+  drawVideo();
+
+  small = makeTexture();
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA,
+               GL_UNSIGNED_BYTE, nullptr);
+  glGenFramebuffers(1, &target);
+  glBindFramebuffer(GL_FRAMEBUFFER, target);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                         GL_TEXTURE_2D, small, 0);
+  ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+  if (ok) {
+    std::vector<uint8_t> rows((size_t)w * h * 4);
+    View view = { w, h, 0, 0, (float)w / width, 0, 0, 1, false };
+    drawDesktop(view);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rows.data());
+    ok = glGetError() == GL_NO_ERROR;
+    for (int y = 0; y < h; y++)
+      memcpy(out + y * stride, &rows[(size_t)(h - 1 - y) * w * 4],
+             (size_t)w * 4);
   }
-  return true;
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glDeleteFramebuffers(1, &target);
+  glDeleteTextures(1, &small);
+  return ok;
 }

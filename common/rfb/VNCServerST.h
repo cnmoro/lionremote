@@ -148,6 +148,10 @@ namespace rfb {
     // to clients
     int msToNextUpdate();
 
+    // How many updates per second there are, which depends on what the
+    // clients can show
+    double frameRate();
+
     // Part of the framebuffer that has been modified but is not yet
     // ready to be sent to clients
     core::Region getPendingRegion();
@@ -214,6 +218,7 @@ namespace rfb {
 
     uint64_t msc, queuedMsc;
     core::Timer frameTimer;
+    double nextFrame;
 
     // When to send pending changes, in milliseconds
     core::Timer updateTimer;

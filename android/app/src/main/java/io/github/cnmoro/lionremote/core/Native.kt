@@ -43,16 +43,23 @@ object Native {
 
     external fun createDisplay(): Int
     external fun destroyDisplay(display: Int)
-    external fun contextCreated(display: Int)
+    /** False if the desktop has to be sent again */
+    external fun contextCreated(display: Int): Boolean
     external fun render(display: Int, width: Int, height: Int, x: Float, y: Float, scale: Float,
                         cursor: Boolean, cursorX: Float, cursorY: Float, cursorScale: Float)
+    /** Only on the thread that renders */
     external fun snapshot(display: Int, bitmap: Bitmap): Boolean
 
     external fun connect(display: Int, events: NativeEvents, host: String, port: Int,
                          serverName: String, shared: Boolean, viewOnly: Boolean, video: Boolean,
                          udp: Boolean, audio: Boolean, codec: Int, quality: Int,
-                         compression: Int): Int
+                         compression: Int, frameRate: Int): Int
     external fun disconnect(client: Int)
+    /**
+     * When the screen was drawn, the time until the next one, and how much earlier it has to be
+     * ready. All in ns.
+     */
+    external fun screen(client: Int, refresh: Long, period: Long, lead: Long)
     external fun pointer(client: Int, x: Int, y: Int, mask: Int)
     external fun key(client: Int, down: Boolean, systemCode: Int, keyCode: Int, keySym: Int)
     external fun releaseKeys(client: Int)

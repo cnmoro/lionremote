@@ -75,6 +75,10 @@ class Session(private val context: Context, connection: Connection) : TextOutput
     val transfers = Transfers(context, this)
     /** The view has to be drawn again */
     var changed: () -> Unit = {}
+    /** How often the screen can show something new, in a second */
+    var frameRate = 60
+    /** Draws everything into a small picture */
+    var capture: (Bitmap) -> Boolean = { false }
     var cursorShape: (Bitmap?, Int, Int) -> Unit = { _, _, _ -> }
 
     private val main = Handler(Looper.getMainLooper())
@@ -113,7 +117,8 @@ class Session(private val context: Context, connection: Connection) : TextOutput
         val listener = Listener(mine)
         client = Native.connect(
             display, listener, address.host, address.port, "${address.host}::${address.port}",
-            c.shared, c.viewOnly, c.video, c.video && c.udp, c.audio, c.codec.id, c.quality, -1)
+            c.shared, c.viewOnly, c.video, c.video && c.udp, c.audio, c.codec.id, c.quality, -1,
+            frameRate)
         wantedSize?.let { (w, h) -> Native.resize(client, w, h) }
     }
 
@@ -195,6 +200,14 @@ class Session(private val context: Context, connection: Connection) : TextOutput
         if (size != null && client != 0) Native.resize(client, size.first, size.second)
     }
 
+    fun screen(refresh: Long, period: Long, lead: Long) {
+        if (client != 0) Native.screen(client, refresh, period, lead)
+    }
+
+    fun refresh() {
+        if (client != 0) Native.refresh(client)
+    }
+
     fun askInfo() {
         if (client != 0) Native.askInfo(client)
     }
@@ -208,7 +221,7 @@ class Session(private val context: Context, connection: Connection) : TextOutput
         val w = 480
         val h = (w * viewport.desktopHeight / viewport.desktopWidth).coerceIn(1, 960)
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        return if (Native.snapshot(display, bitmap)) bitmap else null
+        return if (capture(bitmap)) bitmap else null
     }
 
     // The pointer

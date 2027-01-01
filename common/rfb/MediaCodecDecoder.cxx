@@ -97,67 +97,89 @@ static size_t parameterSets(int codec, const uint8_t* data, size_t len)
   return 0;
 }
 
+AMediaCodec* MediaCodecDecoder::start(int codec, int width, int height,
+                                      const uint8_t* data, size_t len,
+                                      ANativeWindow* window)
+{
+  std::string name;
+  size_t sets = parameterSets(codec, data, len);
+
+  {
+    std::lock_guard<std::mutex> lock(hardwareLock);
+    name = hardware[codec];
+  }
+  if (name.empty())
+    return nullptr;
+
+  // Not every decoder takes what it doesn't know well
+  for (bool tuned : { true, false }) {
+    AMediaCodec* mc = AMediaCodec_createCodecByName(name.c_str());
+    AMediaFormat* format;
+    media_status_t status;
+
+    if (!mc)
+      return nullptr;
+    format = AMediaFormat_new();
+    AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME,
+                           codec == videoCodecH264 ? "video/avc" :
+                                                     "video/hevc");
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, width);
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, height);
+    if (!window)
+      AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_COLOR_FORMAT,
+                            colourFlexible);
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_MAX_INPUT_SIZE,
+                          width * height * 3 / 2 + 65536);
+    if (sets > 0)
+      AMediaFormat_setBuffer(format, "csd-0", data, sets);
+    // BT.709 with the limited range, as VideoEncoder says as well
+    AMediaFormat_setInt32(format, "color-standard", 1);
+    AMediaFormat_setInt32(format, "color-range", 2);
+    AMediaFormat_setInt32(format, "color-transfer", 3);
+    if (tuned) {
+      // Give out pictures without waiting for more. The first is the
+      // official one, since Android 11, the rest are what it was called
+      // before.
+      for (const char* key : {
+             "low-latency",
+             "vendor.qti-ext-dec-low-latency.enable",
+             "vendor.qti-ext-dec-picture-order.enable",
+             "vendor.rtc-ext-dec-low-latency.enable",
+             "vendor.low-latency.enable",
+             "vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-req" })
+        AMediaFormat_setInt32(format, key, 1);
+      AMediaFormat_setInt32(format, "priority", 0);
+      // Faster than needed, as each picture should be ready soon
+      AMediaFormat_setInt32(format, "operating-rate", 240);
+    }
+
+    status = AMediaCodec_configure(mc, format, window, nullptr, 0);
+    if (status == AMEDIA_OK)
+      status = AMediaCodec_start(mc);
+    AMediaFormat_delete(format);
+    if (status == AMEDIA_OK) {
+      vlog.info("Using %s for %dx%d%s", name.c_str(), width, height,
+                window ? ", without copies" : "");
+      return mc;
+    }
+    vlog.error("Failed to start %s: %d", name.c_str(), (int)status);
+    AMediaCodec_delete(mc);
+  }
+  return nullptr;
+}
+
 bool MediaCodecDecoder::open(int codec_, int width, int height,
                              const uint8_t* data, size_t len)
 {
-  AMediaFormat* format;
-  media_status_t status;
-  std::string name;
-  size_t sets;
-
   close();
-  {
-    std::lock_guard<std::mutex> lock(hardwareLock);
-    name = hardware[codec_];
-  }
-  if (name.empty())
-    return false;
-  mc = AMediaCodec_createCodecByName(name.c_str());
+  mc = start(codec_, width, height, data, len, nullptr);
   if (!mc)
     return false;
-
-  format = AMediaFormat_new();
-  AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME,
-                         codec_ == videoCodecH264 ? "video/avc" :
-                                                    "video/hevc");
-  AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, width);
-  AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, height);
-  AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_COLOR_FORMAT,
-                        colourFlexible);
-  AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_MAX_INPUT_SIZE,
-                        width * height * 3 / 2 + 65536);
-  sets = parameterSets(codec_, data, len);
-  if (sets > 0)
-    AMediaFormat_setBuffer(format, "csd-0", data, sets);
-  // Give out pictures without waiting for more. The first is the official
-  // one, since Android 11, the rest are what it was called before.
-  for (const char* key : {
-         "low-latency",
-         "vendor.qti-ext-dec-low-latency.enable",
-         "vendor.qti-ext-dec-picture-order.enable",
-         "vendor.rtc-ext-dec-low-latency.enable",
-         "vendor.low-latency.enable",
-         "vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-req" })
-    AMediaFormat_setInt32(format, key, 1);
-  AMediaFormat_setInt32(format, "priority", 0);
-
-  status = AMediaCodec_configure(mc, format, nullptr, nullptr, 0);
-  if (status == AMEDIA_OK)
-    status = AMediaCodec_start(mc);
-  AMediaFormat_delete(format);
-  if (status != AMEDIA_OK) {
-    vlog.error("Failed to start %s: %d", name.c_str(), (int)status);
-    AMediaCodec_delete(mc);
-    mc = nullptr;
-    return false;
-  }
-
   codec = codec_;
   codedWidth = width;
   codedHeight = height;
   haveFormat = false;
   inputs = late = 0;
-  vlog.info("Using %s for %dx%d", name.c_str(), width, height);
   return true;
 }
 

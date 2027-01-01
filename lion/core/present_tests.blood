@@ -1,0 +1,104 @@
+namespace lioncore
+
+/// A cheap way to numbers that look random, 0..1.
+priv fn noise(i: u64) -> f64 { ((i * 7919 + 104729) * 31 % 1009).to_f64() / 1009.0 }
+
+/// How uneven pictures are with a network that is up to `jitter` late, as the average difference to
+/// an even pace. Also gives how long they were held back.
+priv fn unevenness(jitter: f64, held: bool) -> (f64, f64) {
+    let p = presenter_new()
+    let last = 0.0f64
+    let sum = 0.0f64
+    let wait = 0.0f64
+    for i in 0..1200u64 {
+        let sent = 1000.0 + i.to_f64() * 16.667
+        let ready = sent + 500.0 + jitter * noise(i)
+        let due = present_at(mut p, sent, ready, 20.0)
+        let shown = if held { due } else { ready }
+        if i > 200 {
+            let off = shown - last - 16.667
+            sum += if off < 0.0 { 0.0 - off } else { off }
+            wait += due - ready
+        }
+        last = shown
+    }
+    (sum / 1000.0, wait / 1000.0)
+}
+
+test "an uneven network gives even pictures" {
+    for jitter in [4.0f64, 8.0, 15.0] {
+        let (plain, _) = unevenness(jitter, false)
+        let (even, wait) = unevenness(jitter, true)
+        assert even < plain * 0.35
+        assert wait < jitter
+    }
+}
+
+test "a good network costs no time" {
+    let (_, wait) = unevenness(0.3, true)
+    assert wait < 0.3
+}
+
+test "nothing waits longer than the limit, or is shown before it is there" {
+    let p = presenter_new()
+    for i in 0..2000u64 {
+        let sent = i.to_f64() * 8.333
+        let ready = sent + 90.0 * noise(i)
+        let due = present_at(mut p, sent, ready, 12.0)
+        assert due >= ready && due <= ready + 12.0
+    }
+}
+
+test "the first picture after a pause is shown at once" {
+    let p = presenter_new()
+    for i in 0..300u64 {
+        let sent = i.to_f64() * 16.667
+        let _ = present_at(mut p, sent, sent + 15.0 * noise(i), 20.0)
+    }
+    assert present_at(mut p, 9000.0, 9003.0, 20.0) == 9003.0
+}
+
+test "another clock starts anew" {
+    let p = presenter_new()
+    let _ = present_at(mut p, 1000.0, 2000.0, 20.0)
+    let _ = present_at(mut p, 1016.0, 2016.0, 20.0)
+    assert present_at(mut p, 900000.0, 2033.0, 20.0) == 2033.0
+    let due = present_at(mut p, 900016.0, 2049.0, 20.0)
+    assert due >= 2049.0 && due < 2051.0
+}
+
+/// Counts how often a picture stays for another number of refreshes than the one before it.
+priv fn stumbles(fps: f64, hz: f64, offset: f64, jitter: f64, aligned: bool) -> u64 {
+    let p = phase_new()
+    let period = 1000.0 / hz
+    let last = 0.0f64
+    let length = 0.0f64
+    let count = 0u64
+    for i in 0..1500u64 {
+        let due = 5000.0 + offset * period + i.to_f64() * 1000.0 / fps + jitter * (noise(i) - 0.5)
+        let moved = phase_align(mut p, due, 1000.0, period)
+        let refresh = std.f64.ceil(((if aligned { moved } else { due }) - 1000.0) / period)
+        if i > 500 && refresh - last != length { count += 1 }
+        length = refresh - last
+        last = refresh
+    }
+    count
+}
+
+test "pictures at the edge of a refresh don't stumble" {
+    for offset in [0.0f64, 0.3, 0.5, 0.9, 1.0] {
+        for hz in [60.0f64, 120.0] {
+            assert stumbles(60.0, hz, offset, 3.0, true) == 0
+        }
+    }
+    assert stumbles(60.0, 120.0, 0.0, 3.0, false) > 200
+}
+
+test "the shift stays within one refresh" {
+    let p = phase_new()
+    for i in 0..5000u64 {
+        let due = i.to_f64() * 13.1 + 4.0 * noise(i)
+        let moved = phase_align(mut p, due, 0.0, 8.333)
+        assert moved >= due - 2.1 && moved <= due + 8.4
+    }
+}

@@ -18,6 +18,7 @@
 #include <vector>
 
 struct AMediaCodec;
+struct ANativeWindow;
 
 namespace rfb {
 
@@ -41,6 +42,11 @@ namespace rfb {
     static bool available(int codec);
     // giveUp() is for decoders that turned out not to work
     static void giveUp(int codec);
+    // start() makes a decoder that begins with this key frame, and puts its
+    // pictures in a window if there is one. Returns null if it can't.
+    static AMediaCodec* start(int codec, int width, int height,
+                              const uint8_t* data, size_t len,
+                              ANativeWindow* window);
 
     // open() needs a key frame, and decode() has to be called with it next
     bool open(int codec, int width, int height,

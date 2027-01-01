@@ -106,9 +106,12 @@ namespace rfb {
     void tick();
     // next() gives out the finished frames, in order and without holes.
     // After a hole the next one is always a key frame.
-    bool next(std::vector<uint8_t>* data, uint32_t* number);
+    // made is when the server sent it, in ms of its own clock.
+    bool next(std::vector<uint8_t>* data, uint32_t* number, double* made);
     // restart() forgets everything up to and including that frame
     void restart(uint32_t number);
+    // needKeyFrame() is for when what was given out couldn't be decoded
+    void needKeyFrame();
 
     void setEpoch(uint32_t value) { epoch = value; }
 
@@ -128,7 +131,8 @@ namespace rfb {
     uint64_t sendSeq;
 
     std::map<uint32_t, std::unique_ptr<Frame>> frames;
-    std::deque<std::pair<uint32_t, std::vector<uint8_t>>> ready;
+    struct Ready { uint32_t number; double made; std::vector<uint8_t> data; };
+    std::deque<Ready> ready;
     uint32_t delivered;           // last frame that was given out
     bool needKey;
     uint32_t lost;
@@ -145,6 +149,7 @@ namespace rfb {
     uint32_t packets, bytes;
     uint32_t lastStamp;
     double lastStampAt;
+    int64_t wideStamp;            // without wrapping around
     bool haveDelay;
     uint32_t delayOrigin;
     double delayMin, delayBase[2], delayBaseAt;

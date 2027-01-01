@@ -61,3 +61,19 @@ pub fn c_quality_plan(
 pub fn c_quality_result(
     mut q: lioncore.Quality, bytes: u32, target: f64, fps: f64, keyframe: bool, congested: bool,
 ) { lioncore.quality_result(mut q, bytes, target, fps, keyframe, congested) }
+
+@export("lc_present_init")
+pub fn c_present_init(mut p: lioncore.Presenter) { p = lioncore.presenter_new() }
+
+@export("lc_present_at")
+pub fn c_present_at(mut p: lioncore.Presenter, sent: f64, ready: f64, limit: f64) -> f64 {
+    lioncore.present_at(mut p, sent, ready, limit)
+}
+
+@export("lc_phase_init")
+pub fn c_phase_init(mut p: lioncore.Phase) { p = lioncore.phase_new() }
+
+@export("lc_phase_align")
+pub fn c_phase_align(mut p: lioncore.Phase, due: f64, refresh: f64, period: f64) -> f64 {
+    lioncore.phase_align(mut p, due, refresh, period)
+}

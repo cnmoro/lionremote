@@ -17,17 +17,22 @@ import android.opengl.GLSurfaceView
 import android.os.Build
 import android.os.Looper
 import android.text.InputType
+import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PointerIcon
+import android.view.Surface
+import android.view.SurfaceHolder
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import io.github.cnmoro.lionremote.core.Native
 import io.github.cnmoro.lionremote.core.Settings
 import io.github.cnmoro.lionremote.core.TouchMode
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.abs
@@ -79,8 +84,9 @@ class DesktopView(context: Context, private val session: Session) :
         setRenderer(object : Renderer {
             private var width = 0
             private var height = 0
-            override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) =
-                Native.contextCreated(session.display)
+            override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+                if (!Native.contextCreated(session.display)) post { session.refresh() }
+            }
             override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
                 width = w
                 height = h
@@ -96,7 +102,51 @@ class DesktopView(context: Context, private val session: Session) :
         isFocusableInTouchMode = true
         defaultFocusHighlightEnabled = false
         session.changed = ::redraw
+        session.capture = ::capture
         session.cursorShape = ::setCursor
+    }
+
+    // Screens change their rate and drift, so have a look now and then
+    private val watchScreen = object : Runnable, Choreographer.FrameCallback {
+        override fun run() {
+            if (Build.VERSION.SDK_INT >= 33)
+                Choreographer.getInstance().postVsyncCallback {
+                    val next = it.preferredFrameTimeline
+                    seen(next.expectedPresentationTimeNanos,
+                         next.expectedPresentationTimeNanos - next.deadlineNanos)
+                }
+            else
+                Choreographer.getInstance().postFrameCallback(this)
+        }
+        override fun doFrame(time: Long) = seen(time, 6_000_000)
+        private fun seen(time: Long, lead: Long) {
+            val rate = display?.refreshRate ?: 60f
+            session.screen(time, (1e9 / rate).toLong(), lead)
+            removeCallbacks(this)
+            if (isAttachedToWindow) postDelayed(this, 500)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        removeCallbacks(watchScreen)
+        post(watchScreen)
+    }
+
+    override fun onPause() {
+        removeCallbacks(watchScreen)
+        Choreographer.getInstance().removeFrameCallback(watchScreen)
+        super.onPause()
+    }
+
+    private fun capture(bitmap: Bitmap): Boolean {
+        val done = CountDownLatch(1)
+        var ok = false
+        queueEvent {
+            ok = Native.snapshot(session.display, bitmap)
+            done.countDown()
+        }
+        return done.await(500, TimeUnit.MILLISECONDS) && ok
     }
 
     /** From any thread. Only where things are is up to the main thread. */
@@ -112,6 +162,14 @@ class DesktopView(context: Context, private val session: Session) :
                       viewport.toScreenX(session.pointerX), viewport.toScreenY(session.pointerY),
                       max(scale, 0.75f * density))
         requestRender()
+    }
+
+    // Android slows the screen down for what it takes for a still picture
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
+        super.surfaceChanged(holder, format, w, h)
+        if (Build.VERSION.SDK_INT >= 30)
+            holder.surface.setFrameRate(session.frameRate.toFloat(),
+                                        Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

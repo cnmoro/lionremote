@@ -96,6 +96,24 @@ static std::string fromJava(JNIEnv* env, jstring text)
   return out;
 }
 
+// Java has to know every thread that calls it, until the thread ends
+
+static JNIEnv* threadEnv()
+{
+  struct Attached {
+    bool done = false;
+    ~Attached() { if (done) vm->DetachCurrentThread(); }
+  };
+  static thread_local Attached attached;
+  JNIEnv* env = nullptr;
+
+  if (vm->GetEnv((void**)&env, JNI_VERSION_1_6) != JNI_OK) {
+    vm->AttachCurrentThread(&env, nullptr);
+    attached.done = true;
+  }
+  return env;
+}
+
 // Calls the methods of a Java object that has to be a core.NativeEvents
 
 class JavaEvents : public Events {
@@ -139,6 +157,7 @@ public:
       vm->DetachCurrentThread();
   }
 
+
   void setEnv(JNIEnv* env_) { env = env_; }
 
   void connected(const char* name, int width, int height,
@@ -156,8 +175,10 @@ public:
   }
   void frame() override
   {
-    env->CallVoidMethod(object, mFrame);
-    check();
+    JNIEnv* e = threadEnv();
+    e->CallVoidMethod(object, mFrame);
+    if (e->ExceptionCheck())
+      e->ExceptionClear();
   }
   void cursorMoved(int x, int y) override
   {
@@ -385,11 +406,10 @@ NATIVE(void, destroyDisplay)(JNIEnv*, jobject, jint id)
   displays.erase(id);
 }
 
-NATIVE(void, contextCreated)(JNIEnv*, jobject, jint id)
+NATIVE(jboolean, contextCreated)(JNIEnv*, jobject, jint id)
 {
   std::shared_ptr<Display> display = findDisplay(id);
-  if (display)
-    display->contextCreated();
+  return !display || display->contextCreated();
 }
 
 NATIVE(void, render)(JNIEnv*, jobject, jint id, jint width, jint height,
@@ -424,7 +444,7 @@ NATIVE(jint, connect)(JNIEnv* env, jobject, jint displayId, jobject listener,
                       jstring host, jint port, jstring serverName,
                       jboolean shared, jboolean viewOnly, jboolean video,
                       jboolean udp, jboolean audio, jint codec, jint quality,
-                      jint compression)
+                      jint compression, jint frameRate)
 {
   std::shared_ptr<Display> display = findDisplay(displayId);
   JavaEvents* events = new JavaEvents(env, listener);
@@ -443,6 +463,7 @@ NATIVE(jint, connect)(JNIEnv* env, jobject, jint displayId, jobject listener,
   o.codec = codec;
   o.quality = quality;
   o.compression = compression;
+  o.frameRate = frameRate;
   client = std::make_shared<Client>(o, display,
                                     std::unique_ptr<Events>(events));
   {
@@ -464,6 +485,14 @@ NATIVE(jint, connect)(JNIEnv* env, jobject, jint displayId, jobject listener,
     vm->DetachCurrentThread();
   }).detach();
   return id;
+}
+
+NATIVE(void, screen)(JNIEnv*, jobject, jint id, jlong refresh, jlong period,
+                     jlong lead)
+{
+  std::shared_ptr<Client> client = findClient(id);
+  if (client)
+    client->screen(refresh / 1e6, period / 1e6, lead / 1e6);
 }
 
 NATIVE(void, disconnect)(JNIEnv*, jobject, jint id)

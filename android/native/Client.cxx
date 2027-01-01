@@ -93,6 +93,30 @@ private:
   core::Region damage;
 };
 
+// Brings video to the display. Only its address is known there.
+
+class DisplaySink : public rfb::VideoSink {
+public:
+  DisplaySink(std::shared_ptr<Display> display_, Events* events_)
+    : display(display_), events(events_) {}
+  ~DisplaySink() { display->closeVideo(this); }
+
+  ANativeWindow* open(int width, int height) override
+  {
+    Events* e = events;
+    return display->openVideo(this, width, height, [e] { e->frame(); });
+  }
+  void expect(int64_t time, const core::Region& changed) override
+  {
+    display->expectVideo(this, time, changed);
+  }
+
+
+private:
+  std::shared_ptr<Display> display;
+  Events* events;
+};
+
 Client::Client(const Options& options_, std::shared_ptr<Display> display_,
                std::unique_ptr<Events> events_)
   : options(options_), display(display_), events(std::move(events_)),
@@ -111,6 +135,11 @@ Client::Client(const Options& options_, std::shared_ptr<Display> display_,
   supportsVideo = options.video;
   videoCodec = options.codec;
   supportsVideoUdp = options.udp;
+  frameRate = options.frameRate;
+  if (options.video && options.udp) {
+    videoSink.reset(new DisplaySink(display, events.get()));
+    videoDirect.reset(new rfb::MediaCodecStream(videoSink.get()));
+  }
   if (options.audio) {
     audio.reset(new AudioPlayer());
     supportsAudio = true;
@@ -139,6 +168,8 @@ Client::~Client()
 {
   // It uses the connection
   fileClient.reset();
+  // and this the sink
+  videoDirect.reset();
   close();
   ::close(wakeFd);
 }
@@ -175,6 +206,14 @@ void Client::pointer(int x, int y, int mask)
     commands.push_back({nullptr, x, y, mask});
   }
   if (write(wakeFd, &one, sizeof(one)) < 0) {}
+}
+
+void Client::screen(double refresh, double period, double lead)
+{
+  post([this, refresh, period, lead] {
+    if (videoDirect)
+      videoDirect->setScreen(refresh, period, lead);
+  });
 }
 
 void Client::runCommands()
@@ -289,6 +328,7 @@ void Client::run()
     vlog.error("%s", text.c_str());
 
   videoUdp.reset();
+  videoDirect.reset();
   if (audio)
     audio->stop();
   close();

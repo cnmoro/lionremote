@@ -8,6 +8,7 @@
 
 package io.github.cnmoro.lionremote.home
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Bundle
 import android.text.format.DateUtils
@@ -264,6 +265,7 @@ private fun Empty() {
 private fun ConnectionCard(c: Connection, connect: () -> Unit, edit: () -> Unit,
                            duplicate: () -> Unit, remove: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    @SuppressLint("ProduceStateDoesNotAssignValue")
     val picture by produceState<ImageBitmap?>(null, c.id, Connections.pictureVersion) {
         value = withContext(Dispatchers.IO) { Connections.loadPicture(c.id)?.asImageBitmap() }
     }

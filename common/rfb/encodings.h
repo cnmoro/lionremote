@@ -89,6 +89,10 @@ namespace rfb {
   // The client can transfer files, see FileTransfer.h
   const int pseudoEncodingLionFiles = 0x4C494F12;
 
+  // How many pictures a second the client can show, 1 to 1000, which is
+  // added to this. A client that says nothing gets no more than 60.
+  const int pseudoEncodingLionRate0 = 0x4C495000;
+
   int encodingNum(const char* name);
   const char* encodingName(int num);
 }

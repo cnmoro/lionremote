@@ -1,0 +1,112 @@
+/// Decides when a picture goes on the screen.
+///
+/// Pictures are made at an even pace, and a wireless network delivers them at an uneven one. Shown
+/// as they come, two of them share one refresh of the screen and the next refresh has none, which
+/// looks like stutter even though nothing was lost. So each is shown a fixed time after it was
+/// made. That time is as short as the network allows: it follows how late pictures really are, and
+/// on a good cable it is next to nothing.
+namespace lioncore
+
+/// All times are in milliseconds. The sender has a clock of its own, which only has to run at
+/// about the same speed.
+@repr(C)
+@derive(Copy)
+pub struct Presenter {
+    /// The quickest way from there to here, in this period and the one before.
+    pub base: f64
+    pub base_before: f64
+    pub base_since: f64
+    /// How long pictures are held back, counted from the quickest.
+    pub margin: f64
+    pub last_sent: f64
+    pub last_due: f64
+    pub started: u32
+    pub shown: u32
+}
+
+pub fn presenter_new() -> Presenter {
+    Presenter { base: 0.0, base_before: 0.0, base_since: 0.0, margin: 0.0, last_sent: 0.0, last_due: 0.0, started: 0, shown: 0 }
+}
+
+/// `sent` is when the picture was made, and `ready` when it could be shown here. Returns when it
+/// should be. Nothing waits longer than `limit`.
+pub fn present_at(mut p: Presenter, sent: f64, ready: f64, limit: f64) -> f64 {
+    let way = ready - sent
+    // The clock of the sender was changed, or it is another sender
+    let strange = p.started == 1 && (sent < p.last_sent - 1000.0 || way < p.base - 2000.0 || way > p.base + 5000.0)
+    if p.started == 0 || strange {
+        p.started = 1
+        p.base = way
+        p.base_before = way
+        p.base_since = ready
+        p.margin = 0.0
+        p.last_sent = sent
+        p.last_due = ready
+        p.shown += 1
+        return ready
+    }
+    if ready - p.base_since > 5000.0 {
+        p.base_before = p.base
+        p.base = way
+        p.base_since = ready
+    }
+    p.base = std.f64.min(p.base, way)
+    let base = std.f64.min(p.base, p.base_before)
+    let late = way - base
+    // Believes a late picture quickly, and a punctual one slowly. One that is far too late is an
+    // accident, and holding back all others wouldn't have helped it.
+    let worst = std.f64.min(late, limit)
+    let weight = if worst > p.margin { 0.25 } else { 0.01 }
+    p.margin = std.f64.clamp(p.margin + (worst - p.margin) * weight, 0.0, limit)
+
+    // After a pause there is no movement to keep even, and this is most likely the answer to what
+    // the user just did.
+    let pause = sent - p.last_sent > 150.0
+    let wanted = if pause { ready } else { std.f64.max(sent + base + p.margin, p.last_due) }
+    let due = std.f64.clamp(wanted, ready, ready + limit)
+    p.last_sent = sent
+    p.last_due = due
+    p.shown += 1
+    due
+}
+
+/// Keeps pictures away from the moment where the screen takes a new one.
+///
+/// A screen shows something new only once per refresh. If pictures are ready right around that
+/// moment, then the smallest difference puts one on this refresh or on the next, and the eye sees
+/// that as stutter. This moves all of them by the same bit, so that they fall in the middle.
+@repr(C)
+@derive(Copy)
+pub struct Phase {
+    /// Where in a refresh pictures tend to fall, as a direction on a circle.
+    pub x: f64
+    pub y: f64
+    /// What is added to every picture, in milliseconds.
+    pub shift: f64
+}
+
+pub fn phase_new() -> Phase { Phase { x: 0.0, y: 0.0, shift: 0.0 } }
+
+/// `due` is when to show a picture, `refresh` any moment at which the screen took one, and
+/// `period` the time between those. Returns the better moment.
+pub fn phase_align(mut p: Phase, due: f64, refresh: f64, period: f64) -> f64 {
+    if period <= 0.0 { return due }
+    let turns = (due - refresh) / period
+    let angle = (turns - std.f64.floor(turns)) * 6.283185307179586
+    p.x += (std.f64.cos(angle) - p.x) * 0.05
+    p.y += (std.f64.sin(angle) - p.y) * 0.05
+
+    // Pictures that don't keep step with the screen fall anywhere, and there is nothing to gain
+    let wanted = if p.x * p.x + p.y * p.y > 0.25 {
+        let mean = std.f64.atan2(p.y, p.x) / 6.283185307179586
+        (0.5 - mean) * period
+    } else {
+        0.0
+    }
+    // Whole refreshes make no difference, so go to the nearest one
+    let way = (wanted - p.shift) / period
+    p.shift += (way - std.f64.floor(way + 0.5)) * period * 0.1
+    if p.shift > period { p.shift -= period }
+    if p.shift < -0.25 * period { p.shift += period }
+    due + p.shift
+}

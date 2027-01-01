@@ -8,8 +8,12 @@
 
 package io.github.cnmoro.lionremote.session
 
+import android.annotation.SuppressLint
 import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Color
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.InputDevice
@@ -36,6 +40,7 @@ import io.github.cnmoro.lionremote.core.Connections
 import io.github.cnmoro.lionremote.core.Settings
 import io.github.cnmoro.lionremote.ui.LionTheme
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /** What is open on top of the desktop */
 enum class Panel { NONE, MENU, OPTIONS, GESTURES, FILES }
@@ -47,6 +52,7 @@ class SessionActivity : ComponentActivity() {
     private lateinit var button: FloatingButton
     private lateinit var keyRow: ComposeView
     private lateinit var layer: ComposeView
+    private lateinit var wifi: WifiManager.WifiLock
     private lateinit var bars: WindowInsetsControllerCompat
 
     var panel by mutableStateOf(Panel.NONE)
@@ -76,6 +82,10 @@ class SessionActivity : ComponentActivity() {
             return
         }
         session = Session(applicationContext, connection)
+        session.frameRate = fastestScreen()
+        wifi = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+            .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "LionRemote:session")
+        wifi.setReferenceCounted(false)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         bars = WindowCompat.getInsetsController(window, window.decorView)
@@ -187,6 +197,18 @@ class SessionActivity : ComponentActivity() {
         if (hasWindowFocus()) session.clipboardChanged()
     }
 
+    /** Asks for the highest rate at this resolution, and returns it */
+    private fun fastestScreen(): Int {
+        @Suppress("DEPRECATION")
+        val screen = if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
+        val now = screen?.mode ?: return 60
+        val best = screen.supportedModes.filter {
+            it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight
+        }.maxByOrNull { it.refreshRate } ?: now
+        window.attributes = window.attributes.also { it.preferredDisplayModeId = best.modeId }
+        return best.refreshRate.roundToInt()
+    }
+
     private fun togglePanel() {
         panel = when (panel) {
             Panel.NONE -> Panel.MENU
@@ -240,6 +262,7 @@ class SessionActivity : ComponentActivity() {
         if (button.covered != bottom + row) button.covered = bottom + row
     }
 
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK &&
             (event.isFromSource(InputDevice.SOURCE_MOUSE) ||
@@ -275,7 +298,10 @@ class SessionActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (::session.isInitialized) session.shown(true)
+        if (!::session.isInitialized) return
+        session.shown(true)
+        // Otherwise the radio sleeps between packets, and they arrive in bunches
+        wifi.acquire()
     }
 
     override fun onResume() {
@@ -292,7 +318,9 @@ class SessionActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (::session.isInitialized) session.shown(false)
+        if (!::session.isInitialized) return
+        session.shown(false)
+        wifi.release()
     }
 
     override fun onDestroy() {

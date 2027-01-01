@@ -98,6 +98,10 @@ namespace rfb {
     // comparer to be enabled.
     bool getComparerState();
 
+    // frameRate() is how many updates a second this client has a use for,
+    // or 0 if that is nothing special
+    int frameRate();
+
     // renderedCursorChange() is called whenever the server-side rendered
     // cursor changes shape or position.  It ensures that the next update will
     // clean up the old rendered cursor and if necessary draw the new rendered

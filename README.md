@@ -393,7 +393,7 @@ command line or in its configuration:
 | `VideoEncoder` | `auto` | For example `h264_nvenc`, `hevc_vaapi` or `libx264` |
 | `VideoBitrate` | 100 | Upper limit in Mbit/s |
 | `VideoSmallUpdates` | on | Send small changes losslessly instead of as video |
-| `FrameRate` | 60 | Updates per second |
+| `FrameRate` | 144 | Most updates per second. A viewer gets as many as its screen can show, up to this |
 | `FileTransfer` | on | Let viewers send, fetch and delete files. Off when `x0vncserver` or `w0vncserver` run as root |
 
 | Viewer | Default | |

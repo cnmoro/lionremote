@@ -126,6 +126,7 @@ void ClientParams::setEncodings(int nEncodings, const int32_t* encodings)
   qualityLevel = -1;
   fineQualityLevel = -1;
   subsampling = subsampleUndefined;
+  frameRate = 0;
 
   encodings_.clear();
   encodings_.insert(encodingRaw);
@@ -163,6 +164,10 @@ void ClientParams::setEncodings(int nEncodings, const int32_t* encodings)
     if (encodings[i] >= pseudoEncodingFineQualityLevel0 &&
         encodings[i] <= pseudoEncodingFineQualityLevel100)
       fineQualityLevel = encodings[i] - pseudoEncodingFineQualityLevel0;
+
+    if (encodings[i] > pseudoEncodingLionRate0 &&
+        encodings[i] <= pseudoEncodingLionRate0 + 1000)
+      frameRate = encodings[i] - pseudoEncodingLionRate0;
 
     encodings_.insert(encodings[i]);
   }

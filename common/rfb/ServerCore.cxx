@@ -58,8 +58,9 @@ core::IntParameter rfb::Server::compareFB
  2, 0, 2);
 core::IntParameter rfb::Server::frameRate
 ("FrameRate",
- _("The maximum number of updates per second sent to each client"),
- 60, 0, INT_MAX);
+ _("The maximum number of updates per second sent to each client. Viewers "
+   "that don't tell what their screen can show get no more than 60."),
+ 144, 0, INT_MAX);
 #ifdef HAVE_VIDEO
 core::BoolParameter rfb::Server::video
 ("Video",

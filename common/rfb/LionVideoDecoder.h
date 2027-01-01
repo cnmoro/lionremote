@@ -49,6 +49,10 @@ namespace rfb {
     bool open(int codec);
     void close();
 #ifdef __ANDROID__
+  public:
+    static bool pictureSize(int codec, const uint8_t* data, size_t len,
+                            int* width, int* height);
+  private:
     // hardware() returns false if this has to be decoded in software
     bool hardware(int codec, bool key, const uint8_t* data, size_t len,
                   bool* ok);

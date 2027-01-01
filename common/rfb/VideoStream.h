@@ -13,6 +13,7 @@
 #define __RFB_VIDEOSTREAM_H__
 
 #include <condition_variable>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -50,8 +51,11 @@ namespace rfb {
 
     // failed() is true when nothing on this machine can encode
     bool failed();
-    // busy() is true from submit() until the frame has been taken
-    bool busy() const { return inFlight; }
+    // active() is true from submit() until the last frame has been taken
+    bool active() const { return inFlight > 0; }
+    // busy() is true when another frame would just have to wait. A fast
+    // encoder can work on one frame while the next one is prepared.
+    bool busy();
 
     // damage() notes a change without sending it, for when the client
     // got those pixels in some other way
@@ -74,16 +78,19 @@ namespace rfb {
     void setCongested(bool value) { congested = value; }
 
     const char* encoderName();
+    // hardware() is false until there is an encoder
+    bool hardware();
 
   private:
     void worker();
     void resize(int width, int height);
-    void copyRegion(const PixelBuffer* pb, const core::Region& region);
+    void copyRegion(const PixelBuffer* pb, const core::Region& region,
+                    const VideoPicture& picture);
     // origin is where pb is in the framebuffer
     void convert(const PixelBuffer* pb, const core::Rect& r,
-                 const core::Point& origin);
+                 const core::Point& origin, const VideoPicture& picture);
     void copyCursor(const PixelBuffer* pb, const PixelBuffer* cursor,
-                    const core::Rect& r);
+                    const core::Rect& r, const VideoPicture& picture);
 
   private:
     unsigned codecs;
@@ -93,28 +100,36 @@ namespace rfb {
     std::thread thread;
     std::mutex mutex;
     std::condition_variable wake;
-    bool stop, pending;
+    std::condition_variable idle;
+    bool stop;
 
-    // Owned by whoever holds the frame: the worker while one is pending
+    // The worker uses the encoder and the picture of the first job
     std::unique_ptr<VideoEncoder> encoder;
-    std::unique_ptr<VideoFrame> job;
-    std::unique_ptr<VideoFrame> done;
+    struct Job {
+      std::unique_ptr<VideoFrame> frame;
+      double bitrate;
+    };
+    std::deque<Job> jobs;
+    std::deque<std::unique_ptr<VideoFrame>> done;
+    double averageMs;             // for encoding one
     bool broken;
     bool encoderPlanar;
 
     // Only touched by submit() and take()
-    bool inFlight;
+    int inFlight;
     bool wantKey;
     bool congested;
     uint32_t nextNumber;
-    core::Region stale;
-    core::Rect lastCursor;
 
     int width, height;            // framebuffer
-    VideoPicture picture;
-    std::vector<uint8_t> storage;
+    // Two pictures, used in turns
+    struct Slot {
+      VideoPicture picture;
+      std::vector<uint8_t> storage;
+      core::Region stale;         // not up to date
+    };
+    Slot slots[2];
 
-    double jobBitrate;
     lioncore_Quality quality;
 
     Stripes stripes;

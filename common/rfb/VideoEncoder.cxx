@@ -287,6 +287,9 @@ bool LibavEncoder::open(const VideoSettings& settings)
   av_dict_parse_string(&options, candidate.options, "=", ":", 0);
   if (isNvenc())
     av_dict_set(&options, "cq", "23", 0);
+  // Twice the pictures leave half the time for each
+  if (isNvenc() && fps > 75)
+    av_dict_set(&options, "preset", "p1", 0);
   // Lets a client decode in software on several cores
   if (candidate.codec == videoCodecH264)
     ctx->slices = 4;
@@ -356,7 +359,7 @@ bool LibavEncoder::encode(const VideoPicture& picture,
       applySettings(settings);
     }
   } else if (candidate.rate == rateQuality && !fastest &&
-             averageMs > 750.0 / fps) {
+             averageMs > 750.0 / std::min(fps, 60)) {
     // This computer can't keep up, so trade bits for time
     vlog.info(_("%s needs %.1f ms for a frame, switching to its fastest "
                 "preset"), candidate.name, averageMs);

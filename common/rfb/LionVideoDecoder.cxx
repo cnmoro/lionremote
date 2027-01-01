@@ -195,8 +195,8 @@ bool VideoDecoder::open(int codec_)
 }
 
 #ifdef __ANDROID__
-static bool pictureSize(int codec, const uint8_t* data, size_t len,
-                        int* width, int* height)
+bool VideoDecoder::pictureSize(int codec, const uint8_t* data, size_t len,
+                               int* width, int* height)
 {
   AVCodecParserContext* parser = av_parser_init(codecId(codec));
   AVCodecContext* ctx = avcodec_alloc_context3(findDecoder(codec));

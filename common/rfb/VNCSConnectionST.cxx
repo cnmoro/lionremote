@@ -1142,6 +1142,12 @@ void VNCSConnectionST::writeDataUpdate()
   }
 #endif
 
+#ifdef HAVE_VIDEO
+  // Nothing but another frame may overtake one that is being encoded
+  if (videoStream && videoStream->active() && ui.is_empty())
+    return;
+#endif
+
   // If we don't have a normal update, then try a lossless refresh
   if (ui.is_empty() && !writer()->needFakeUpdate()) {
     writeLosslessRefresh();
@@ -1184,6 +1190,16 @@ void VNCSConnectionST::writeDataUpdate()
   requested.clear();
 }
 
+int VNCSConnectionST::frameRate()
+{
+#ifdef HAVE_VIDEO
+  // The processor has better things to do than twice as many pictures
+  if (videoStream && videoStream->hardware())
+    return client.frameRate;
+#endif
+  return 0;
+}
+
 #ifdef HAVE_VIDEO
 bool VNCSConnectionST::usesVideo()
 {
@@ -1215,7 +1231,8 @@ bool VNCSConnectionST::usesVideo()
 
   videoStream.reset(new VideoStream(codecs,
                                     rfb::Server::videoEncoder.getValueStr(),
-                                    rfb::Server::frameRate));
+                                    std::min(std::max(client.frameRate, 60),
+                                             (int)rfb::Server::frameRate)));
   return true;
 }
 
@@ -1246,7 +1263,7 @@ bool VNCSConnectionST::writeVideoUpdate(const UpdateInfo& ui,
 
   // Typing or a blinking caret is a few hundred bytes without any loss,
   // and quicker than a video frame
-  if (rfb::Server::videoSmallUpdates &&
+  if (rfb::Server::videoSmallUpdates && !videoStream->active() &&
       client.supportsEncoding(encodingLionVideo)) {
     int area = 0;
     std::vector<core::Rect> rects;
@@ -1293,7 +1310,7 @@ void VNCSConnectionST::sendVideoFrame()
 
   frame = videoStream->take();
   if (!frame) {
-    if (videoStream->busy()) {
+    if (videoStream->active()) {
       videoTimer.repeat(1);
     } else {
       // The encoder broke, so send everything again without it
@@ -1302,6 +1319,9 @@ void VNCSConnectionST::sendVideoFrame()
     }
     return;
   }
+
+  if (videoStream->active())
+    videoTimer.start(1);
 
   if (frame->width != client.width() || frame->height != client.height()) {
     // Resized in the meantime, and that refreshes everything anyway

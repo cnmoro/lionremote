@@ -80,6 +80,7 @@ CConnection::CConnection()
     supportsLocalCursor(false), supportsCursorPosition(false),
     supportsDesktopResize(false), supportsLEDState(false),
     supportsAudio(false), supportsFiles(false), supportsVideo(false), videoCodec(-1),
+    frameRate(0),
     supportsVideoUdp(false), orderEpoch(0), orderFrame(0),
     lastVideoFrame(0),
     is(nullptr), os(nullptr), reader_(nullptr), writer_(nullptr),
@@ -688,7 +689,7 @@ bool CConnection::dataRect(const core::Rect& r, int encoding)
     if (encoding == encodingLionVideo) {
       // The server went back to this connection for its video
       videoUdp->restart(orderFrame);
-      while (!heldVideo.empty() && heldVideo.front().first <= orderFrame)
+      while (!heldVideo.empty() && heldVideo.front().number <= orderFrame)
         heldVideo.pop_front();
       lastVideoFrame = std::max(lastVideoFrame, orderFrame);
     } else if (orderFrame > lastVideoFrame) {
@@ -716,16 +717,21 @@ bool CConnection::drawVideo()
 {
   std::vector<uint8_t> data;
   uint32_t number;
+  double made;
   bool drawn = false;
 
   if (!videoUdp || framebuffer == nullptr)
     return false;
-  while (videoUdp->next(&data, &number))
-    heldVideo.push_back(std::make_pair(number, std::move(data)));
+#ifdef __ANDROID__
+  if (videoDirect && videoDirect->failed())
+    videoDirectFailed();
+#endif
+  while (videoUdp->next(&data, &number, &made))
+    heldVideo.push_back({ number, made, std::move(data) });
 
   while (!heldVideo.empty()) {
-    rdr::MemInStream in(heldVideo.front().second.data(),
-                        heldVideo.front().second.size());
+    rdr::MemInStream in(heldVideo.front().data.data(),
+                        heldVideo.front().data.size());
     rdr::MemOutStream out;
     std::vector<core::Rect> rects;
     core::Region region;
@@ -733,8 +739,8 @@ bool CConnection::drawVideo()
     uint32_t length;
     int w, h, codec, flags, count;
 
-    number = heldVideo.front().first;
-    if (heldVideo.front().second.size() < 20)
+    number = heldVideo.front().number;
+    if (heldVideo.front().data.size() < 20)
       throw protocol_error(_("Invalid video frame"));
 
     // Is there an older update that hasn't arrived yet?
@@ -750,7 +756,7 @@ bool CConnection::drawVideo()
     in.skip(4);
     length = in.readU32();
     if (codec >= videoCodecMax ||
-        heldVideo.front().second.size() < 20 + (size_t)count * 8 + length)
+        heldVideo.front().data.size() < 20 + (size_t)count * 8 + length)
       throw protocol_error(_("Invalid video frame"));
     while (count--) {
       int x = in.readU16();
@@ -770,6 +776,21 @@ bool CConnection::drawVideo()
       region.clear();
     while (!orderRects.empty() && orderRects.front().first <= number)
       orderRects.pop_front();
+
+#ifdef __ANDROID__
+    if (videoDirect) {
+      if (!videoDirect->decode(codec, flags & videoFlagKey,
+                               in.getptr(length), length, region,
+                               heldVideo.front().made)) {
+        videoDirectFailed();
+        break;
+      }
+      lastVideoFrame = number;
+      heldVideo.pop_front();
+      drawn = true;
+      continue;
+    }
+#endif
 
     region.get_rects(&rects);
     out.writeU8(codec);
@@ -797,6 +818,18 @@ bool CConnection::drawVideo()
     decoder.flush();
   return drawn;
 }
+
+#ifdef __ANDROID__
+// Goes on with the framebuffer, which has missed everything so far
+void CConnection::videoDirectFailed()
+{
+  MediaCodecDecoder::giveUp(videoDirect->codec());
+  videoDirect.reset();
+  heldVideo.clear();
+  videoUdp->needKeyFrame();
+  refreshFramebuffer();
+}
+#endif
 #endif
 
 void CConnection::setColourMapEntries(int /*firstColour*/,
@@ -1289,7 +1322,13 @@ void CConnection::updateEncodings()
       encodings.push_back(preferredEncoding);
   }
 
-  encodings.push_back(encodingCopyRect);
+  // Video that was drawn elsewhere can't be copied in the framebuffer
+  bool copies = true;
+#if defined(HAVE_VIDEO_UDP) && defined(__ANDROID__)
+  copies = !videoDirect;
+#endif
+  if (copies)
+    encodings.push_back(encodingCopyRect);
 
 #ifdef HAVE_VIDEO
   if (supportsVideo) {
@@ -1301,6 +1340,8 @@ void CConnection::updateEncodings()
     if (supportsVideoUdp)
       encodings.push_back(pseudoEncodingLionUdp);
   }
+  if (frameRate > 0)
+    encodings.push_back(pseudoEncodingLionRate0 + std::min(frameRate, 1000));
 #endif
 
   for (int i = encodingMax; i >= 0; i--) {

@@ -30,6 +30,7 @@ namespace network { class Socket; }
 class AudioPlayer;
 class Display;
 class FrameBuffer;
+class DisplaySink;
 
 struct Options {
   std::string host;
@@ -37,6 +38,7 @@ struct Options {
   // Certificates are remembered for this name
   std::string serverName;
   bool shared, viewOnly, video, udp, audio;
+  int frameRate;                  // of the screen, or 0
   int codec;                      // rfb::VideoCodec, or -1
   int quality, compression;       // 0 to 9, or -1
 };
@@ -64,6 +66,7 @@ public:
   virtual void connected(const char* name, int width, int height,
                          bool secure) = 0;
   virtual void resized(int width, int height) = 0;
+  // This one is called on any thread
   virtual void frame() = 0;
   virtual void cursorMoved(int x, int y) = 0;
   virtual void cursorShape(int width, int height, int hotX, int hotY,
@@ -104,6 +107,7 @@ public:
   void stop();
   void post(std::function<void()> f);
   void pointer(int x, int y, int mask);
+  void screen(double refresh, double period, double lead);
 
   // Only from post()
 
@@ -160,6 +164,7 @@ private:
   Options options;
   std::shared_ptr<Display> display;
   std::unique_ptr<Events> events;
+  std::unique_ptr<DisplaySink> videoSink;
   std::unique_ptr<network::Socket> sock;
   std::unique_ptr<AudioPlayer> audio;
   std::unique_ptr<rfb::FileClient> fileClient;

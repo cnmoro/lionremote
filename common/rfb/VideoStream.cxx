@@ -40,12 +40,13 @@ static double nowMs()
 VideoStream::VideoStream(unsigned codecs_, const std::string& encoder_,
                          int fps_)
   : codecs(codecs_), wanted(encoder_), fps(fps_),
-    stop(false), pending(false), broken(false), encoderPlanar(false),
-    inFlight(false), wantKey(true), congested(false), nextNumber(1),
-    width(0), height(0), jobBitrate(0),
+    stop(false), averageMs(0), broken(false), encoderPlanar(false),
+    inFlight(0), wantKey(true), congested(false), nextNumber(1),
+    width(0), height(0),
     frames(0), bytes(0), convertMs(0), encodeMs(0)
 {
-  memset(&picture, 0, sizeof(picture));
+  for (Slot& slot : slots)
+    memset(&slot.picture, 0, sizeof(slot.picture));
   lc_quality_init(&quality, BestQuality, WorstQuality);
   thread = std::thread(&VideoStream::worker, this);
 }
@@ -77,9 +78,25 @@ const char* VideoStream::encoderName()
   return encoder ? encoder->name() : "none";
 }
 
+bool VideoStream::hardware()
+{
+  std::lock_guard<std::mutex> lock(mutex);
+  return encoder && encoder->hardware();
+}
+
 void VideoStream::damage(const core::Region& region)
 {
-  stale.assign_union(region);
+  for (Slot& slot : slots)
+    slot.stale.assign_union(region);
+}
+
+bool VideoStream::busy()
+{
+  std::lock_guard<std::mutex> lock(mutex);
+  // If the encoder can't keep up, then a second one only adds delay
+  if (encoder && encoder->hardware() && averageMs < 1000.0 / fps)
+    return inFlight > 1;
+  return inFlight > 0;
 }
 
 void VideoStream::resize(int width_, int height_)
@@ -91,8 +108,9 @@ void VideoStream::resize(int width_, int height_)
   height = height_;
 
   {
-    // The worker is idle, or we wouldn't be here
-    std::lock_guard<std::mutex> lock(mutex);
+    std::unique_lock<std::mutex> lock(mutex);
+    idle.wait(lock, [this] { return jobs.empty(); });
+    averageMs = 0;
     encoder = VideoEncoder::create(codecs, wanted, (width + 1) & ~1,
                                    (height + 1) & ~1, fps);
     broken = !encoder;
@@ -101,22 +119,27 @@ void VideoStream::resize(int width_, int height_)
     encoderPlanar = encoder->planar();
   }
 
-  picture.width = (width + 1) & ~1;
-  picture.height = (height + 1) & ~1;
-  picture.planar = encoderPlanar;
+  for (Slot& slot : slots) {
+    VideoPicture& picture = slot.picture;
 
-  stride = (picture.width + 63) & ~63;
-  luma = (size_t)stride * picture.height;
-  storage.assign(luma + luma / 2 + 64, 0);
-  picture.planes[0] = storage.data();
-  picture.strides[0] = stride;
-  picture.planes[1] = storage.data() + luma;
-  if (encoderPlanar) {
-    picture.planes[2] = storage.data() + luma + luma / 4;
-    picture.strides[1] = picture.strides[2] = stride / 2;
-  } else {
-    picture.planes[2] = nullptr;
-    picture.strides[1] = stride;
+    picture.width = (width + 1) & ~1;
+    picture.height = (height + 1) & ~1;
+    picture.planar = encoderPlanar;
+
+    stride = (picture.width + 63) & ~63;
+    luma = (size_t)stride * picture.height;
+    slot.storage.assign(luma + luma / 2 + 64, 0);
+    picture.planes[0] = slot.storage.data();
+    picture.strides[0] = stride;
+    picture.planes[1] = slot.storage.data() + luma;
+    if (encoderPlanar) {
+      picture.planes[2] = slot.storage.data() + luma + luma / 4;
+      picture.strides[1] = picture.strides[2] = stride / 2;
+    } else {
+      picture.planes[2] = nullptr;
+      picture.strides[1] = stride;
+    }
+    slot.stale = core::Rect(0, 0, width, height);
   }
 
   wantKey = true;
@@ -125,7 +148,8 @@ void VideoStream::resize(int width_, int height_)
 // Converts one rectangle with even coordinates. It may reach one pixel
 // outside the framebuffer when that has an odd size.
 void VideoStream::convert(const PixelBuffer* pb, const core::Rect& r,
-                          const core::Point& origin)
+                          const core::Point& origin,
+                          const VideoPicture& picture)
 {
   static const PixelFormat bgrx(32, 24, false, true, 255, 255, 255, 16, 8, 0);
 
@@ -187,7 +211,8 @@ void VideoStream::convert(const PixelBuffer* pb, const core::Rect& r,
     vlog.error("Colour conversion failed: %s", blood_last_trap_msg());
 }
 
-void VideoStream::copyRegion(const PixelBuffer* pb, const core::Region& region)
+void VideoStream::copyRegion(const PixelBuffer* pb, const core::Region& region,
+                             const VideoPicture& picture)
 {
   std::vector<core::Rect> rects;
 
@@ -198,7 +223,8 @@ void VideoStream::copyRegion(const PixelBuffer* pb, const core::Region& region)
     r.br.x = (r.br.x + 1) & ~1;
     r.br.y = (r.br.y + 1) & ~1;
     stripes.run(r.height(), [&](int first, int last) {
-      convert(pb, {r.tl.x, r.tl.y + first, r.br.x, r.tl.y + last}, {0, 0});
+      convert(pb, {r.tl.x, r.tl.y + first, r.br.x, r.tl.y + last}, {0, 0},
+              picture);
     });
   }
 }
@@ -206,7 +232,8 @@ void VideoStream::copyRegion(const PixelBuffer* pb, const core::Region& region)
 // The cursor can start at an odd position, and then a bit of what is around
 // it is needed as well
 void VideoStream::copyCursor(const PixelBuffer* pb, const PixelBuffer* cursor,
-                             const core::Rect& r_)
+                             const core::Rect& r_,
+                             const VideoPicture& picture)
 {
   core::Rect r, even, inside;
   const uint8_t* src;
@@ -226,7 +253,7 @@ void VideoStream::copyCursor(const PixelBuffer* pb, const PixelBuffer* cursor,
   src = cursor->getBuffer(r, &stride);
   both.imageRect(cursor->getPF(), r.translate(inside.tl.negate()), src,
                  stride);
-  convert(&both, even, inside.tl);
+  convert(&both, even, inside.tl, picture);
 }
 
 void VideoStream::submit(const PixelBuffer* pb, const core::Region& changed_,
@@ -241,25 +268,22 @@ void VideoStream::submit(const PixelBuffer* pb, const core::Region& changed_,
     resize(pb->width(), pb->height());
     if (broken)
       return;
-    stale.assign_union(pb->getRect());
-    lastCursor.clear();
   }
 
   // The stream always shows the whole desktop, so bring the parts up to
   // date that reached the client some other way. The client only copies
   // the changed part to the screen, though.
-  stale.assign_union(changed);
-  stale.assign_union(lastCursor);
-  stale.assign_intersect(pb->getRect());
+  damage(changed);
+  Slot& slot = slots[nextNumber % 2];
+  slot.stale.assign_intersect(pb->getRect());
   started = nowMs();
-  copyRegion(pb, stale);
+  copyRegion(pb, slot.stale, slot.picture);
   convertMs += nowMs() - started;
-  stale.clear();
+  slot.stale.clear();
 
-  lastCursor.clear();
   if (cursor != nullptr && !cursorRect.is_empty()) {
-    copyCursor(pb, cursor, cursorRect);
-    lastCursor = cursorRect;
+    copyCursor(pb, cursor, cursorRect, slot.picture);
+    slot.stale = cursorRect;
   }
 
   frame.reset(new VideoFrame);
@@ -272,13 +296,11 @@ void VideoStream::submit(const PixelBuffer* pb, const core::Region& changed_,
   else
     changed.get_rects(&frame->rects);
   wantKey = false;
-  inFlight = true;
+  inFlight++;
 
   {
     std::lock_guard<std::mutex> lock(mutex);
-    job = std::move(frame);
-    jobBitrate = bitrate;
-    pending = true;
+    jobs.push_back({ std::move(frame), bitrate });
   }
   wake.notify_one();
 }
@@ -288,11 +310,12 @@ std::unique_ptr<VideoFrame> VideoStream::take()
   std::unique_ptr<VideoFrame> frame;
 
   std::lock_guard<std::mutex> lock(mutex);
-  if (broken && !pending)
-    inFlight = false;
-  if (done) {
-    frame = std::move(done);
-    inFlight = false;
+  if (broken)
+    inFlight = 0;
+  if (!done.empty()) {
+    frame = std::move(done.front());
+    done.pop_front();
+    inFlight = std::max(inFlight - 1, 0);
     frames++;
     bytes += frame->data.size();
     encodeMs += frame->encodeUs / 1000.0;
@@ -305,16 +328,17 @@ void VideoStream::worker()
   std::unique_lock<std::mutex> lock(mutex);
 
   while (true) {
-    std::unique_ptr<VideoFrame> frame;
     lioncore_Plan plan;
     VideoSettings settings;
     double start, area;
     bool ok, key;
 
-    wake.wait(lock, [this] { return stop || pending; });
+    wake.wait(lock, [this] { return stop || !jobs.empty(); });
     if (stop)
       return;
-    frame = std::move(job);
+    // It stays there, as that is what makes the picture ours
+    VideoFrame* frame = jobs.front().frame.get();
+    double bitrate = jobs.front().bitrate;
 
     area = 0;
     for (const core::Rect& r : frame->rects)
@@ -322,29 +346,35 @@ void VideoStream::worker()
     area /= (double)width * height;
 
     start = nowMs();
-    plan = lc_quality_plan(&quality, start, jobBitrate, fps,
+    plan = lc_quality_plan(&quality, start, bitrate, fps,
                            area, frame->key);
     settings.quality = plan.cq;
     settings.bitrate = plan.bitrate;
     settings.buffer = plan.buffer;
 
     lock.unlock();
-    ok = encoder->encode(picture, settings, frame->key, &frame->data, &key);
+    ok = encoder->encode(slots[frame->number % 2].picture, settings,
+                         frame->key, &frame->data, &key);
     lock.lock();
 
-    pending = false;
     if (!ok) {
       vlog.error("%s failed, falling back to classic encodings",
                  encoder->name());
       broken = true;
+      jobs.clear();
+      done.clear();
+      idle.notify_all();
       continue;
     }
 
     frame->codec = encoder->codec();
     frame->key = key;
     frame->encodeUs = (unsigned)((nowMs() - start) * 1000);
-    lc_quality_result(&quality, frame->data.size(), jobBitrate, fps,
+    lc_quality_result(&quality, frame->data.size(), bitrate, fps,
                       key, congested);
-    done = std::move(frame);
+    averageMs += (frame->encodeUs / 1000.0 - averageMs) * 0.1;
+    done.push_back(std::move(jobs.front().frame));
+    jobs.pop_front();
+    idle.notify_all();
   }
 }

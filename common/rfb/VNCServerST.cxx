@@ -111,7 +111,8 @@ VNCServerST::VNCServerST(const char* name_, SDesktop* desktop_)
     renderedCursorInvalid(false),
     keyRemapper(&KeyRemapper::defInstance),
     idleTimer(this), disconnectTimer(this), connectTimer(this),
-    msc(0), queuedMsc(0), frameTimer(this), updateTimer(this),
+    msc(0), queuedMsc(0), frameTimer(this), nextFrame(0),
+    updateTimer(this),
     firstDamage(0), lastDamage(0), lastUpdate(0)
 {
   slog.debug("Creating single-threaded server %s", name.c_str());
@@ -741,7 +742,7 @@ SConnection* VNCServerST::getConnection(network::Socket* sock) {
 void VNCServerST::handleTimeout(core::Timer* t)
 {
   if (t == &frameTimer) {
-    int timeout;
+    double interval, now;
 
     // We only run while something waits for the frame count to advance.
     // Updates have a clock of their own, see scheduleUpdate().
@@ -749,19 +750,22 @@ void VNCServerST::handleTimeout(core::Timer* t)
       return;
 
     // If this is the first iteration then we need to adjust the timeout
-    timeout = 1000/rfb::Server::frameRate;
+    interval = 1000.0 / frameRate();
 
     // If there are no clients, then slow down the clock
     if (!desktopStarted)
-      timeout = 1000;
+      interval = 1000;
 
-    frameTimer.repeat(timeout);
+    // The timer only knows whole milliseconds, which mustn't add up
+    now = nowMs();
+    nextFrame = std::max(nextFrame + interval, now);
+    frameTimer.start(std::max((int)lround(nextFrame - now), 1));
 
     msc++;
     desktop->frameTick(msc);
   } else if (t == &updateTimer) {
     double now = nowMs();
-    double interval = 1000.0 / rfb::Server::frameRate;
+    double interval = 1000.0 / frameRate();
 
     if (!desktopStarted || comparer == nullptr || comparer->is_empty())
       return;
@@ -904,6 +908,7 @@ void VNCServerST::startFrameClock()
   // Run the frame clock very slowly if there are no clients to actually
   // send updates to
   if (!desktopStarted) {
+    nextFrame = nowMs() + 1000;
     frameTimer.start(1000);
     return;
   }
@@ -911,7 +916,8 @@ void VNCServerST::startFrameClock()
   // The first iteration will be just half a frame as we get a very
   // unstable update rate if we happen to be perfectly in sync with
   // the application's update rate
-  frameTimer.start(1000/rfb::Server::frameRate/2);
+  nextFrame = nowMs() + 500 / frameRate();
+  frameTimer.start(std::max((int)(500 / frameRate()), 1));
 }
 
 void VNCServerST::stopFrameClock()
@@ -939,8 +945,17 @@ void VNCServerST::scheduleUpdate()
 
   firstDamage = now;
   updateTimer.start(std::max((int)ceil(lastUpdate - now +
-                                       1000.0 / rfb::Server::frameRate),
+                                       1000.0 / frameRate()),
                              settleMs));
+}
+
+double VNCServerST::frameRate()
+{
+  int wanted = 60;
+
+  for (VNCSConnectionST* client : clients)
+    wanted = std::max(wanted, client->frameRate());
+  return std::max(std::min(wanted, (int)rfb::Server::frameRate), 1);
 }
 
 int VNCServerST::msToNextUpdate()
@@ -949,7 +964,7 @@ int VNCServerST::msToNextUpdate()
   //        we could allow the clients more time here
 
   if (!updateTimer.isStarted())
-    return 1000/rfb::Server::frameRate/2;
+    return 500 / frameRate();
   else
     return updateTimer.getRemainingMs();
 }

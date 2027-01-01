@@ -796,7 +796,7 @@ struct VideoUdpClient::Frame {
   size_t k, rows, blocks, length;
   size_t count;                   // shards that arrived
   bool complete;
-  double firstAt, lastAt, askedAt;
+  double firstAt, lastAt, askedAt, made;
 };
 
 VideoUdpClient::VideoUdpClient(int tcp, const VideoUdpOffer& offer)
@@ -804,7 +804,7 @@ VideoUdpClient::VideoUdpClient(int tcp, const VideoUdpOffer& offer)
     needKey(true), lost(0), keyNumber(0), waitingSince(0), epoch(0), heard(false),
     started(nowMs()), lastHello(0), lastReport(0), lastHeard(0), rtt(50),
     reportNow(false), highestSeq(0), packets(0), bytes(0), lastStamp(0),
-    lastStampAt(0), haveDelay(false), delayOrigin(0), delayMin(0),
+    lastStampAt(0), wideStamp(-1), haveDelay(false), delayOrigin(0), delayMin(0),
     delayBaseAt(0), total(0), repaired(0), asked(0), dropped(0)
 {
   sockaddr_storage addr;
@@ -989,6 +989,9 @@ void VideoUdpClient::packet(const uint8_t* data, size_t len, double now)
   delayMin = std::min(delayMin, delay);
   lastStamp = sent;
   lastStampAt = now;
+  if (wideStamp < 0)
+    wideStamp = ((int64_t)1 << 32) + sent;
+  wideStamp += (int32_t)(sent - (uint32_t)wideStamp);
 
   if (number <= delivered)
     return;
@@ -1008,8 +1011,10 @@ void VideoUdpClient::packet(const uint8_t* data, size_t len, double now)
     slot->complete = false;
     slot->firstAt = now;
     slot->askedAt = 0;
+    slot->made = wideStamp / 1000.0;
   }
   Frame* frame = slot.get();
+  frame->made = std::min(frame->made, wideStamp / 1000.0);
   if (frame->complete || index >= frame->present.size() ||
       frame->k != k || frame->present[index])
     return;
@@ -1069,8 +1074,8 @@ void VideoUdpClient::advance()
   while (!frames.empty() && frames.begin()->first == delivered + 1 &&
          frames.begin()->second->complete) {
     delivered++;
-    ready.push_back(std::make_pair(
-      delivered, std::move(frames.begin()->second->shards)));
+    ready.push_back({ delivered, frames.begin()->second->made,
+                      std::move(frames.begin()->second->shards) });
     frames.erase(frames.begin());
     waitingSince = 0;
     total++;
@@ -1078,12 +1083,14 @@ void VideoUdpClient::advance()
   }
 }
 
-bool VideoUdpClient::next(std::vector<uint8_t>* data, uint32_t* number)
+bool VideoUdpClient::next(std::vector<uint8_t>* data, uint32_t* number,
+                          double* made)
 {
   if (ready.empty())
     return false;
-  *number = ready.front().first;
-  *data = std::move(ready.front().second);
+  *number = ready.front().number;
+  *made = ready.front().made;
+  *data = std::move(ready.front().data);
   ready.pop_front();
   return true;
 }
@@ -1098,6 +1105,16 @@ void VideoUdpClient::restart(uint32_t number)
   needKey = true;
   lost = 0;
   waitingSince = 0;
+}
+
+void VideoUdpClient::needKeyFrame()
+{
+  ready.clear();
+  frames.clear();
+  lost = delivered;
+  needKey = true;
+  waitingSince = 0;
+  reportNow = true;
 }
 
 void VideoUdpClient::tick()

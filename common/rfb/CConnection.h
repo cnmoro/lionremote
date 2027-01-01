@@ -35,6 +35,9 @@
 #include <rfb/CMsgHandler.h>
 #include <rfb/DecodeManager.h>
 #include <rfb/VideoUdp.h>
+#ifdef __ANDROID__
+#include <rfb/MediaCodecStream.h>
+#endif
 #include <rfb/PixelFormat.h>
 #include <rfb/SecurityClient.h>
 
@@ -336,6 +339,9 @@ namespace rfb {
     // setSupportsVideo() changes supportsVideo on an open connection
     void setSupportsVideo(bool enable);
 
+    // How many pictures the screen here can show in a second, or 0
+    int frameRate;
+
     // Set to true by a subclass that handles videoUdpOffer()
     bool supportsVideoUdp;
 #ifdef HAVE_VIDEO_UDP
@@ -344,6 +350,11 @@ namespace rfb {
     // drawVideo() draws what has arrived, and returns true if there was
     // anything. Must not be called while a message is being processed.
     bool drawVideo();
+#ifdef __ANDROID__
+    // Created by the subclass to have video over UDP decoded into a surface.
+    // The framebuffer doesn't get to see it then. Goes away if it fails.
+    std::unique_ptr<MediaCodecStream> videoDirect;
+#endif
 #endif
     void videoOrder(uint32_t epoch, uint32_t frame) override;
 
@@ -357,6 +368,9 @@ namespace rfb {
     void throwAuthError();
     void securityCompleted();
 
+#if defined(HAVE_VIDEO_UDP) && defined(__ANDROID__)
+    void videoDirectFailed();
+#endif
     void requestAudio();
     void requestNewUpdate();
     void updateEncodings();
@@ -365,7 +379,12 @@ namespace rfb {
     uint32_t orderEpoch, orderFrame;
     uint32_t lastVideoFrame;
     std::list<std::pair<uint32_t, core::Rect>> orderRects;
-    std::list<std::pair<uint32_t, std::vector<uint8_t>>> heldVideo;
+    struct HeldVideo {
+      uint32_t number;
+      double made;
+      std::vector<uint8_t> data;
+    };
+    std::list<HeldVideo> heldVideo;
 
     rdr::InStream* is;
     rdr::OutStream* os;
