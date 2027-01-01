@@ -35,7 +35,9 @@ namespace rfb {
     // outgoing stream. gotPong() must be called when the response for
     // such a marker is received.
     void sentPing();
-    void gotPong();
+    // If something else on the same connection causes delays, then
+    // measure is false and the window stays as it is.
+    void gotPong(bool measure=true);
 
     // isCongested() determines if the transport is currently congested
     // or if more data can be sent.

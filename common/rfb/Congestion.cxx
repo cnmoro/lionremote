@@ -74,6 +74,9 @@ static const unsigned MINIMUM_WINDOW = 4096;
 // limit for now...
 static const unsigned MAXIMUM_WINDOW = 4194304;
 
+// At least this much while the delay can't be measured
+static const unsigned SHARED_WINDOW = 65536;
+
 // Compare position even when wrapped around
 static inline bool isAfter(unsigned a, unsigned b) {
   return a != b && a - b <= UINT_MAX / 2;
@@ -160,7 +163,7 @@ void Congestion::sentPing()
   pings.push_back(rttInfo);
 }
 
-void Congestion::gotPong()
+void Congestion::gotPong(bool measure)
 {
   struct timeval now;
   struct RTTInfo rttInfo;
@@ -176,6 +179,12 @@ void Congestion::gotPong()
 
   lastPong = rttInfo;
   lastPongArrival = now;
+
+  if (!measure) {
+    if (congWindow < SHARED_WINDOW)
+      congWindow = SHARED_WINDOW;
+    return;
+  }
 
   rtt = core::msBetween(&rttInfo.tv, &now);
   if (rtt < 1)

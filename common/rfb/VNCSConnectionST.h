@@ -246,6 +246,9 @@ namespace rfb {
 
     std::unique_ptr<FileServer> fileServer;
     core::Timer fileTimer;
+    unsigned fileBytes;
+    struct timeval lastFileData;
+    unsigned streamPosition();
 
     time_t pointerEventTime;
     core::Point pointerEventPos;

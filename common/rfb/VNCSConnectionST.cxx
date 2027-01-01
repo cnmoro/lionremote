@@ -84,7 +84,7 @@ VNCSConnectionST::VNCSConnectionST(VNCServerST* server_, network::Socket *s,
     videoUdpTimer(this), videoOnUdp(false), videoUdpNeedsKey(false),
     videoEpoch(0), videoMinEpoch(0), videoLast(0),
 #endif
-    idleTimer(this), fileTimer(this),
+    idleTimer(this), fileTimer(this), fileBytes(0),
     pointerEventTime(0), clientHasCursor(false)
 {
 }
@@ -758,7 +758,8 @@ void VNCSConnectionST::fence(uint32_t flags, unsigned len, const uint8_t data[])
     // Initial dummy fence;
     break;
   case 1:
-    congestion.gotPong();
+    // File transfers keep a queue in the network
+    congestion.gotPong(fileBytes == 0 || core::msSince(&lastFileData) > 1000);
     break;
   default:
     vlog.error(_("Fence response of unexpected type received"));
@@ -862,6 +863,8 @@ void VNCSConnectionST::setEncodings(int nEncodings, const int32_t* encodings)
     fileServer.reset(new FileServer([this](const uint8_t* data,
                                            size_t length) {
       writer()->writeFileMessage(data, length);
+      fileBytes += length + 5;
+      gettimeofday(&lastFileData, nullptr);
     }));
     fileServer->hello();
   }
@@ -933,7 +936,7 @@ void VNCSConnectionST::writeRTTPing()
   if (!client.supportsFence())
     return;
 
-  congestion.updatePosition(getSock()->outStream().length());
+  congestion.updatePosition(streamPosition());
 
   // We need to make sure any old update are already processed by the
   // time we get the response back. This allows us to reliably throttle
@@ -943,6 +946,13 @@ void VNCSConnectionST::writeRTTPing()
                        sizeof(type), &type);
 
   congestion.sentPing();
+}
+
+// Files have their own control, and must not keep the screen waiting
+
+unsigned VNCSConnectionST::streamPosition()
+{
+  return getSock()->outStream().length() - fileBytes;
 }
 
 bool VNCSConnectionST::isCongested()
@@ -960,7 +970,7 @@ bool VNCSConnectionST::isCongested()
   if (!client.supportsFence())
     return false;
 
-  congestion.updatePosition(getSock()->outStream().length());
+  congestion.updatePosition(streamPosition());
   if (!congestion.isCongested())
     return false;
 
@@ -974,7 +984,7 @@ bool VNCSConnectionST::isCongested()
 
 void VNCSConnectionST::writeFramebufferUpdate()
 {
-  congestion.updatePosition(getSock()->outStream().length());
+  congestion.updatePosition(streamPosition());
 
   // We're in the middle of processing a command that's supposed to be
   // synchronised. Allowing an update to slip out right now might violate
@@ -1013,7 +1023,7 @@ void VNCSConnectionST::writeFramebufferUpdate()
 
   getOutStream()->cork(false);
 
-  congestion.updatePosition(getSock()->outStream().length());
+  congestion.updatePosition(streamPosition());
 }
 
 void VNCSConnectionST::writeNoDataUpdate()
@@ -1322,7 +1332,7 @@ void VNCSConnectionST::sendVideoFrame()
   orderAfter(region);
   writeRTTPing();
   getOutStream()->cork(false);
-  congestion.updatePosition(getSock()->outStream().length());
+  congestion.updatePosition(streamPosition());
 
   encodeManager.markLossy(region);
 

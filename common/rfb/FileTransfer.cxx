@@ -37,13 +37,13 @@ static const size_t jobsMax = 4;
 // What a server accepts from a client
 static const size_t transfersMax = 32;
 
-static const size_t windowMin = 32 * 1024;
+static const size_t windowMin = 16 * 1024;
 static const size_t windowMax = 4 * 1024 * 1024;
 static const size_t chunkMin = 4 * 1024;
 static const size_t chunkMax = 64 * 1024;
 static const int readsMax = 32;
 // How much longer things may take because of us, in ms
-static const unsigned delayMax = 20;
+static const unsigned delayMax = 10;
 
 // Messages
 
@@ -244,8 +244,8 @@ FileSender::FileSender(uint32_t id_, std::shared_ptr<files::InFile> file_,
                        FileWorker* worker_, FileOutput output_,
                        std::function<void(const std::string&)> failed_)
   : id(id_), file(file_), worker(worker_), output(output_), failed(failed_),
-    asked(0), sent(0), ackedBytes(0), window(windowMin * 2), reads(0),
-    ended(false), minDelay(-1), lastMinDelay(-1)
+    asked(0), sent(0), ackedBytes(0), window(windowMin), reads(0),
+    ended(false), growFast(true), minDelay(-1), lastMinDelay(-1)
 {
   gettimeofday(&minDelayTime, nullptr);
   lastShrink = minDelayTime;
@@ -335,11 +335,13 @@ void FileSender::acked(uint64_t total)
 
     unsigned best = minDelay < lastMinDelay ? minDelay : lastMinDelay;
     if (delay <= best + delayMax) {
-      window += bytes;
+      // Twice as much after each round trip, until that was too much
+      window += growFast ? bytes : bytes * chunkMax / 2 / window + 1;
       if (window > windowMax)
         window = windowMax;
     } else if (core::msBetween(&lastShrink, &now) > delay) {
       // Once per round trip, as it takes that long to see the effect
+      growFast = false;
       window = window * 3 / 4;
       if (window < windowMin)
         window = windowMin;

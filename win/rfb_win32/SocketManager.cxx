@@ -47,7 +47,7 @@ static LogWriter vlog("SocketManager");
 
 // -=- SocketManager
 
-SocketManager::SocketManager() {
+SocketManager::SocketManager() : lastCheck(0) {
 }
 
 SocketManager::~SocketManager() {
@@ -184,6 +184,8 @@ int SocketManager::checkTimeouts() {
   if (nextTimeout >= 0 && (timeout < 0 || nextTimeout < timeout))
     timeout = nextTimeout;
 
+  checkSockets();
+
   std::list<network::Socket*> shutdownSocks;
   std::map<HANDLE,ConnInfo>::iterator j, j_next;
   for (j=connections.begin(); j!=connections.end(); j=j_next) {
@@ -203,17 +205,56 @@ int SocketManager::checkTimeouts() {
   for (k=shutdownSocks.begin(); k!=shutdownSocks.end(); k++)
     remSocket(*k);
 
-  // Windows reports that a socket can be written to only after a send() has
-  // failed, but FdOutStream avoids those. It can also miss the end of a
-  // connection while the events are off. So look again after some time, which
-  // the calls of WSAEventSelect() above do.
+  // For checkSockets()
   for (j=connections.begin(); j!=connections.end(); ++j) {
-    int again = j->second.sock->outStream().hasBufferedData() ? 2 : 500;
+    int again = j->second.sock->outStream().hasBufferedData() ? 2 : 100;
     if (timeout < 0 || again < timeout)
       timeout = again;
   }
 
   return timeout;
+}
+
+
+// Windows reports that a socket can be written to only after a send() has
+// failed, but FdOutStream avoids those. It also doesn't repeat that a
+// connection was closed, if that was while the events were off. So this looks
+// at the sockets themselves.
+
+void SocketManager::checkSockets() {
+  std::list<network::Socket*> failed;
+  std::map<HANDLE,ConnInfo>::iterator i;
+  ULONGLONG now = GetTickCount64();
+  bool checkRead = now - lastCheck >= 100;
+
+  if (checkRead)
+    lastCheck = now;
+
+  for (i=connections.begin(); i!=connections.end(); ++i) {
+    network::Socket* sock = i->second.sock;
+    VNCServer* server = i->second.server;
+
+    if (sock->isShutdownRead())
+      continue;
+    try {
+      if (sock->outStream().hasBufferedData())
+        server->processSocketWriteEvent(sock);
+      if (checkRead) {
+        struct timeval none = { 0, 0 };
+        fd_set fds;
+        FD_ZERO(&fds);
+        FD_SET((SOCKET)sock->getFd(), &fds);
+        if (select(0, &fds, nullptr, nullptr, &none) > 0)
+          server->processSocketReadEvent(sock);
+      }
+    } catch (std::exception& e) {
+      vlog.error("%s", e.what());
+      failed.push_back(sock);
+    }
+  }
+
+  for (network::Socket* sock : failed)
+    remSocket(sock);
 }
 
 

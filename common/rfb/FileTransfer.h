@@ -128,6 +128,7 @@ namespace rfb {
     size_t window;
     int reads;
     bool ended;
+    bool growFast;
 
     struct Sent { uint64_t end; struct timeval time; };
     std::list<Sent> onTheWay;

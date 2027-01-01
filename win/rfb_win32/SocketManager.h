@@ -76,6 +76,8 @@ namespace rfb {
 
     protected:
       int checkTimeouts() override;
+      void checkSockets();
+      ULONGLONG lastCheck;
       void processEvent(HANDLE event) override;
       virtual void remSocket(network::Socket* sock);
 

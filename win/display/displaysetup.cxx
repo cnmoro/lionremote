@@ -188,19 +188,34 @@ static std::wstring instanceId(const SP_DEVINFO_DATA& device)
   return id;
 }
 
+static bool isDisabled(const SP_DEVINFO_DATA& device)
+{
+  ULONG status = 0, problem = 0;
+  return CM_Get_DevNode_Status(&status, &problem, device.DevInst, 0) ==
+           CR_SUCCESS &&
+         (status & DN_HAS_PROBLEM) && problem == CM_PROB_DISABLED;
+}
+
 static void enableDevice(bool enable)
 {
   SP_DEVINFO_DATA device;
-  CONFIGRET ret;
+  CONFIGRET ret = CR_SUCCESS;
 
-  if (!findDevice(&device))
-    throw std::runtime_error("The virtual display isn't installed");
-  ret = enable ? CM_Enable_DevNode(device.DevInst, 0) :
-                 CM_Disable_DevNode(device.DevInst, CM_DISABLE_UI_NOT_OK);
-  if (ret != CR_SUCCESS)
+  // This can fail while the device is still busy with starting
+  for (int i = 0; i < 50; i++) {
+    if (!findDevice(&device))
+      throw std::runtime_error("The virtual display isn't installed");
+    if (isDisabled(device) != enable)
+      return;
+    ret = enable ? CM_Enable_DevNode(device.DevInst, 0) :
+                   CM_Disable_DevNode(device.DevInst, CM_DISABLE_UI_NOT_OK);
+    if (ret != CR_SUCCESS || isDisabled(device) == enable)
+      Sleep(100);
+  }
+  if (isDisabled(device) == enable)
     throw std::runtime_error(
-      (enable ? "CM_Enable_DevNode: " : "CM_Disable_DevNode: ") +
-      std::to_string(ret));
+      (enable ? "Could not enable the display: " :
+                "Could not disable the display: ") + std::to_string(ret));
 }
 
 static void removeDevices()
@@ -390,6 +405,8 @@ static std::string useSize(const std::string& request, Sizes* sizes,
       }
     }
     if (!*enabled) {
+      // It only reads the sizes when it starts
+      enableDevice(false);
       enableDevice(true);
       *enabled = true;
     }
@@ -443,7 +460,7 @@ static void serve()
     try {
       enableDevice(false);
     } catch (std::exception&) {
-      // It is disabled already
+      // The next request tries it again
     }
 
     if (finish(pipe, &overlapped, ConnectNamedPipe(pipe, &overlapped),
