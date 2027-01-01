@@ -181,7 +181,7 @@ int SocketManager::checkTimeouts() {
   int timeout = EventManager::checkTimeouts();
 
   int nextTimeout = Timer::checkTimeouts();
-  if (nextTimeout >= 0 && nextTimeout < timeout)
+  if (nextTimeout >= 0 && (timeout < 0 || nextTimeout < timeout))
     timeout = nextTimeout;
 
   std::list<network::Socket*> shutdownSocks;
@@ -202,6 +202,16 @@ int SocketManager::checkTimeouts() {
   std::list<network::Socket*>::iterator k;
   for (k=shutdownSocks.begin(); k!=shutdownSocks.end(); k++)
     remSocket(*k);
+
+  // Windows reports that a socket can be written to only after a send() has
+  // failed, but FdOutStream avoids those. It can also miss the end of a
+  // connection while the events are off. So look again after some time, which
+  // the calls of WSAEventSelect() above do.
+  for (j=connections.begin(); j!=connections.end(); ++j) {
+    int again = j->second.sock->outStream().hasBufferedData() ? 2 : 500;
+    if (timeout < 0 || again < timeout)
+      timeout = again;
+  }
 
   return timeout;
 }
