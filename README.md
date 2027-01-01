@@ -85,7 +85,7 @@ The package is for Ubuntu 24.04, Linux Mint 22 and later. It replaces the
 `tigervnc-*` packages and uses the same configuration files.
 
 ```sh
-sudo apt install ./lionremote_1.3.1_amd64.deb    # or _arm64.deb
+sudo apt install ./lionremote_1.4.0_amd64.deb    # or _arm64.deb
 ```
 
 To give a user a virtual desktop that runs as a service:
@@ -195,6 +195,9 @@ Video works when both sides are LionRemote. With anything else it is a normal VN
 connection. For UDP, allow the same port number in the firewall for UDP as for
 TCP. If UDP is blocked, the video takes the TCP connection.
 
+With Tailscale, connect to the Tailscale address as usual. When both computers are
+in the same local network, video, sound and pointer movement go there directly.
+
 ### During a session
 
 Rest the mouse at the middle of the upper edge of the window to see the buttons for
@@ -294,7 +297,16 @@ encoder in the server, it gets as many frames per second as its screen can show.
 
 **Sound waits as little as possible.** It is sent every 5 ms. The Android and macOS
 viewers learn how much of a reserve the network needs, and keep to it by playing up
-to half a percent faster or slower.
+to half a percent faster or slower. Over UDP it doesn't wait for lost packets. Where
+packets get lost, everything is sent twice, 10 ms apart.
+
+**The pointer doesn't get stuck.** Its positions go over TCP and UDP, and whichever
+is there first counts. Buttons and keys stay on TCP, in order.
+
+**Around the VPN.** A server that is reached through Tailscale tells the viewer its
+addresses in the local network. The viewer takes one if it answers sooner, and goes
+back within a second when it stops to. The packets are encrypted either way. A server
+with `-interface` stays on that interface.
 
 **Order is kept between TCP and UDP.** Both carry a counter, so a late video
 frame never covers a newer lossless update.
@@ -423,7 +435,7 @@ command line or in its configuration:
 | `VideoEncoder` | `auto` | For example `h264_nvenc`, `hevc_vaapi` or `libx264` |
 | `VideoBitrate` | 100 | Upper limit in Mbit/s |
 | `VideoSmallUpdates` | on | Send small changes losslessly instead of as video |
-| `FrameRate` | 144 | Most updates per second. The Android app gets as many as its screen can show, up to this, and other viewers 60 |
+| `FrameRate` | 144 | Most updates per second. A viewer gets as many as its screen can show, up to this |
 | `Audio` | on | Let viewers hear the desktop |
 | `FileTransfer` | on | Let viewers send, fetch and delete files. Off when `x0vncserver` or `w0vncserver` run as root |
 
@@ -467,7 +479,8 @@ cd android && LIONREMOTE_ANDROID_DEPS=$PWD/../deps ./gradlew assembleRelease
 - Everybody connected to the same server gets their own encoder.
 - Hardware encoding was tested on NVIDIA (Linux and Windows) and Apple Silicon.
   The AMD, Intel and VA-API encoders are built in, but have not been tried on real
-  hardware.
+  hardware. The server checks whether they can change the quality with every frame,
+  and uses a fixed one otherwise.
 - The Android app was tested in the emulator with Android 15, not yet on many phones. It
   sends single files, not folders, and has no SSH tunnel of its own, no AV1 and no
   listening mode. Android keeps some shortcuts of a real keyboard for itself, such as

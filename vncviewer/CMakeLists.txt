@@ -23,6 +23,7 @@ add_executable(vncviewer
   OptionsDialog.cxx
   PasswordStore.cxx
   PlatformPixelBuffer.cxx
+  ScreenRate.cxx
   Viewport.cxx
   parameters.cxx
   touch.cxx

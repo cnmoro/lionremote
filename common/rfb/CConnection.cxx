@@ -1369,6 +1369,7 @@ void CConnection::updateEncodings()
     }
     if (supportsVideoUdp) {
       encodings.push_back(pseudoEncodingLionUdp);
+      encodings.push_back(pseudoEncodingLionPaths);
       if (supportsAudio)
         encodings.push_back(pseudoEncodingLionSound);
     }

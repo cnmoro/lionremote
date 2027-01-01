@@ -1,3 +1,20 @@
+**New in 1.4.0**
+
+Update the server and the viewer to get all of this.
+
+- **Tailscale in the same building: no detour.** Video, sound and pointer movement go
+  directly through the local network when both sides are in it, and back to the VPN
+  when they aren't anymore.
+- **Sound over UDP.** One lost packet no longer stops it. In a test with 5% loss, the worst delay
+  was 35 ms instead of 289 ms.
+- **Pointer over UDP.** It doesn't get stuck for a moment when a packet is lost.
+- **Desktop viewers get more than 60 pictures a second** if the monitor can show them,
+  as the Android app does.
+- Servers with an AMD or Intel GPU can change the quality with every frame, if the driver
+  can. This has not been tried on real hardware yet.
+- Windows and macOS servers turn the screen on when somebody connects, and keep it on.
+- A file transfer slows down when the video needs the network.
+
 **New in 1.3.1**
 
 - **Sharp while it moves, and no more wave.** When motion stopped, the picture got sharp

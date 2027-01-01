@@ -264,7 +264,19 @@ void SMsgWriter::writeDesktopSize(uint16_t reason, uint16_t result)
 
 void SMsgWriter::writeLionUdp(const VideoUdpOffer& offer)
 {
-  writeFramebufferUpdateStart(1);
+  bool paths = !offer.direct.empty() &&
+               client->supportsEncoding(pseudoEncodingLionPaths);
+
+  writeFramebufferUpdateStart(paths ? 2 : 1);
+  if (paths) {
+    startRect({}, pseudoEncodingLionPaths);
+    os->writeU8(offer.direct.size());
+    for (const VideoUdpAddress& a : offer.direct) {
+      os->writeU32(a.ip);
+      os->writeU16(a.port);
+    }
+    endRect();
+  }
   startRect({}, pseudoEncodingLionUdp);
   os->writeU16(offer.port);
   os->writeU32(offer.id);

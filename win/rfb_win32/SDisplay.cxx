@@ -122,6 +122,12 @@ void SDisplay::start()
   // Start the SDisplay core
   startCore();
 
+  // The screen has to be on, or there is nothing to send. Only input wakes it
+  // up, so pretend that the mouse moved.
+  SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED |
+                          ES_DISPLAY_REQUIRED);
+  mouse_event(MOUSEEVENTF_MOVE, 0, 0, 0, 0);
+
   vlog.debug("Started");
 
   if (statusLocation) *statusLocation = true;
@@ -130,6 +136,8 @@ void SDisplay::start()
 void SDisplay::stop()
 {
   vlog.debug("Stopping");
+
+  SetThreadExecutionState(ES_CONTINUOUS);
 
   // If we successfully start()ed then perform the DisconnectAction
   if (core) {

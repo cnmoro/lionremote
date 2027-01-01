@@ -26,7 +26,11 @@
 
 #include <stdint.h>
 
+#include <vector>
+
 #include <core/Rect.h>
+
+#include <rfb/VideoUdp.h>
 
 namespace rdr { class InStream; }
 
@@ -45,6 +49,7 @@ namespace rfb {
     bool readMsg();
 
   protected:
+    bool readLionPaths();
     bool readLionUdp();
     bool readSetColourMapEntries();
     bool readBell();
@@ -92,6 +97,8 @@ namespace rfb {
     int rectEncoding;
 
     int cursorEncoding;
+
+    std::vector<VideoUdpAddress> udpPaths;
 
     static const int maxCursorSize = 256;
   };

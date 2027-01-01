@@ -21,6 +21,8 @@
 #else
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -41,6 +43,7 @@
 #include <nettle/gcm.h>
 #include <nettle/version.h>
 
+#include <core/Configuration.h>
 #include <core/LogWriter.h>
 #include <core/i18n.h>
 
@@ -53,7 +56,7 @@ using namespace rfb;
 static core::LogWriter vlog("VideoUdp");
 
 enum { typeVideo = 1, typePong = 2, typeHello = 3, typeReport = 4,
-       typePointer = 5, typeSound = 6 };
+       typePointer = 5, typeSound = 6, typeProbe = 7, typeProbed = 8 };
 
 static const size_t shardSize = 1152;
 static const size_t outerSize = 12, tagSize = 16;
@@ -203,9 +206,106 @@ static socklen_t addrSize(const sockaddr_storage& addr)
                                    : sizeof(sockaddr_in6);
 }
 
+static bool isMapped(const sockaddr_storage& addr)
+{
+  return addr.ss_family == AF_INET6 &&
+         IN6_IS_ADDR_V4MAPPED(&((const sockaddr_in6*)&addr)->sin6_addr);
+}
+
+// The address as a number, or 0 if it is a real IPv6 one
+static uint32_t getV4(const sockaddr_storage& addr)
+{
+  uint32_t v4 = 0;
+  if (addr.ss_family == AF_INET)
+    v4 = ((const sockaddr_in*)&addr)->sin_addr.s_addr;
+  else if (isMapped(addr))
+    memcpy(&v4, (const uint8_t*)&((const sockaddr_in6*)&addr)->sin6_addr + 12,
+           4);
+  return ntohl(v4);
+}
+
+static sockaddr_storage makeV4(uint32_t ip, uint16_t port, int family)
+{
+  sockaddr_storage addr;
+
+  memset(&addr, 0, sizeof(addr));
+  addr.ss_family = family;
+  ip = htonl(ip);
+  if (family == AF_INET) {
+    ((sockaddr_in*)&addr)->sin_addr.s_addr = ip;
+  } else {
+    uint8_t* bytes = (uint8_t*)&((sockaddr_in6*)&addr)->sin6_addr;
+    bytes[10] = bytes[11] = 0xff;
+    memcpy(bytes + 12, &ip, 4);
+  }
+  setPort(&addr, port);
+  return addr;
+}
+
 //
 // Server
 //
+
+// Tailscale has its own addresses. What goes there is encrypted once more, and
+// sometimes takes the way around a relay, even inside one building.
+static bool isTailscale(const sockaddr_storage& addr)
+{
+  static const uint8_t prefix[] = { 0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0 };
+
+  if (addr.ss_family == AF_INET || isMapped(addr))
+    return (getV4(addr) & 0xffc00000) == 0x64400000;
+  return memcmp(&((const sockaddr_in6*)&addr)->sin6_addr, prefix,
+                sizeof(prefix)) == 0;
+}
+
+static bool isPrivate(uint32_t ip)
+{
+  return (ip & 0xff000000) == 0x0a000000 || (ip & 0xfff00000) == 0xac100000 ||
+         (ip & 0xffff0000) == 0xc0a80000;
+}
+
+// Our addresses in the local networks
+static std::vector<uint32_t> localAddresses()
+{
+  std::vector<uint32_t> found;
+#ifdef WIN32
+  char name[256];
+  addrinfo hints, *list = nullptr;
+
+  memset(&hints, 0, sizeof(hints));
+  hints.ai_family = AF_INET;
+  if (gethostname(name, sizeof(name)) != 0 ||
+      getaddrinfo(name, nullptr, &hints, &list) != 0)
+    return found;
+  for (addrinfo* i = list; i; i = i->ai_next)
+    found.push_back(ntohl(((sockaddr_in*)i->ai_addr)->sin_addr.s_addr));
+  freeaddrinfo(list);
+#else
+  // Those only lead to containers and virtual machines on this computer
+  static const char* const inside[] = { "docker", "br-", "veth", "virbr",
+                                        "cni", "flannel", "vmnet", "bridge" };
+  ifaddrs* list = nullptr;
+
+  if (getifaddrs(&list) != 0)
+    return found;
+  for (ifaddrs* i = list; i; i = i->ifa_next) {
+    bool skip = !i->ifa_addr || i->ifa_addr->sa_family != AF_INET ||
+                !(i->ifa_flags & IFF_RUNNING) ||
+                (i->ifa_flags & (IFF_LOOPBACK | IFF_POINTOPOINT));
+    for (const char* name : inside)
+      skip = skip || strncmp(i->ifa_name, name, strlen(name)) == 0;
+    if (!skip)
+      found.push_back(ntohl(((sockaddr_in*)i->ifa_addr)->sin_addr.s_addr));
+  }
+  freeifaddrs(list);
+#endif
+  found.erase(std::remove_if(found.begin(), found.end(),
+                             [](uint32_t ip) { return !isPrivate(ip); }),
+              found.end());
+  if (found.size() > 4)
+    found.resize(4);
+  return found;
+}
 
 namespace {
   struct SentFrame {
@@ -228,6 +328,7 @@ struct VideoUdpServer::Session {
   uint64_t sendSeq, seenSeq;
 
   sockaddr_storage peer;
+  int via;                        // the socket that the peer talks to
   bool confirmed;
   double heardAt;
 
@@ -269,6 +370,9 @@ namespace {
     static std::shared_ptr<Hub> get(int tcp);
 
     uint16_t port() const { return getPort(local); }
+    // direct() opens a socket in each local network, if this one is for
+    // Tailscale, and returns their addresses
+    std::vector<VideoUdpAddress> direct();
     void add(const std::shared_ptr<Session>& session);
     void remove(Session* session);
     // With the mutex locked
@@ -278,10 +382,16 @@ namespace {
     std::condition_variable wake;
 
   private:
-    void receiver();
+    struct Direct {
+      int fd;
+      VideoUdpAddress address;
+      std::thread thread;
+    };
+
+    void receiver(int fd);
     void sender();
     void packet(const uint8_t* data, size_t len,
-                const sockaddr_storage& from);
+                const sockaddr_storage& from, int via);
     void report(Session* s, Reader* r, double now);
     // Returns how many ms to wait before calling it again
     double pump(Session* s, double now);
@@ -292,7 +402,20 @@ namespace {
     std::map<uint32_t, std::shared_ptr<Session>> sessions;
     std::vector<uint8_t> plain, sealed;
     std::thread receiveThread, sendThread;
+    std::list<Direct> directs;
   };
+}
+
+static void setTimeout(int fd)
+{
+#ifdef WIN32
+  DWORD timeout = 100;
+#else
+  struct timeval timeout = { 0, 100000 };
+#endif
+  // So that the thread notices when it should stop
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeout,
+             sizeof(timeout));
 }
 
 static std::mutex hubsMutex;
@@ -302,11 +425,6 @@ Hub::Hub(const sockaddr_storage& addr)
   : wanted(addr), local(addr), stop(false)
 {
   socklen_t len = sizeof(local);
-#ifdef WIN32
-  DWORD timeout = 100;
-#else
-  struct timeval timeout = { 0, 100000 };
-#endif
 
   fd = socket(addr.ss_family, SOCK_DGRAM, 0);
   if (fd < 0)
@@ -321,11 +439,9 @@ Hub::Hub(const sockaddr_storage& addr)
     }
   }
   getsockname(fd, (sockaddr*)&local, &len);
-  // So that the thread notices when it should stop
-  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeout,
-             sizeof(timeout));
+  setTimeout(fd);
 
-  receiveThread = std::thread(&Hub::receiver, this);
+  receiveThread = std::thread(&Hub::receiver, this, fd);
   sendThread = std::thread(&Hub::sender, this);
 }
 
@@ -339,6 +455,56 @@ Hub::~Hub()
   receiveThread.join();
   sendThread.join();
   closeSocket(fd);
+  for (Direct& d : directs) {
+    d.thread.join();
+    closeSocket(d.fd);
+  }
+}
+
+std::vector<VideoUdpAddress> Hub::direct()
+{
+  std::vector<VideoUdpAddress> result;
+  core::Parameter* chosen = core::Configuration::getParam("interface");
+
+  // Whoever picked a network wants to stay there
+  if (!isTailscale(local) ||
+      (chosen && chosen->getValueStr() != "all"))
+    return result;
+
+  std::lock_guard<std::mutex> lock(mutex);
+  for (uint32_t ip : localAddresses()) {
+    sockaddr_storage addr = makeV4(ip, port(), AF_INET);
+    socklen_t len = sizeof(addr);
+    std::list<Direct>::iterator d;
+    int s;
+
+    for (d = directs.begin(); d != directs.end(); ++d) {
+      if (d->address.ip == ip)
+        break;
+    }
+    if (d == directs.end()) {
+      s = socket(AF_INET, SOCK_DGRAM, 0);
+      if (s < 0)
+        continue;
+      setupSocket(s);
+      if (bind(s, (const sockaddr*)&addr, addrSize(addr)) < 0) {
+        setPort(&addr, 0);
+        if (bind(s, (const sockaddr*)&addr, addrSize(addr)) < 0) {
+          closeSocket(s);
+          continue;
+        }
+      }
+      getsockname(s, (sockaddr*)&addr, &len);
+      setTimeout(s);
+      directs.emplace_back();
+      d = --directs.end();
+      d->fd = s;
+      d->address = { ip, getPort(addr) };
+      d->thread = std::thread(&Hub::receiver, this, s);
+    }
+    result.push_back(d->address);
+  }
+  return result;
 }
 
 std::shared_ptr<Hub> Hub::get(int tcp)
@@ -375,6 +541,7 @@ void Hub::add(const std::shared_ptr<Session>& session)
   std::lock_guard<std::mutex> lock(mutex);
   while (session->offer.id == 0 || sessions.count(session->offer.id))
     session->offer.id++;
+  session->via = fd;
   sessions[session->offer.id] = session;
 }
 
@@ -384,7 +551,7 @@ void Hub::remove(Session* session)
   sessions.erase(session->offer.id);
 }
 
-void Hub::receiver()
+void Hub::receiver(int socket)
 {
   std::vector<uint8_t> buffer(2048);
 
@@ -394,14 +561,14 @@ void Hub::receiver()
     int n;
 
     memset(&from, 0, sizeof(from));
-    n = recvfrom(fd, (char*)buffer.data(), buffer.size(), 0,
+    n = recvfrom(socket, (char*)buffer.data(), buffer.size(), 0,
                  (sockaddr*)&from, &len);
 
     std::unique_lock<std::mutex> lock(mutex);
     if (stop)
       break;
     if (n > 0) {
-      packet(buffer.data(), n, from);
+      packet(buffer.data(), n, from, socket);
 #ifndef WIN32
     } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
       lock.unlock();
@@ -413,7 +580,7 @@ void Hub::receiver()
 }
 
 void Hub::packet(const uint8_t* data, size_t len,
-                 const sockaddr_storage& from)
+                 const sockaddr_storage& from, int via)
 {
   std::map<uint32_t, std::shared_ptr<Session>>::iterator found;
   std::vector<uint8_t> opened;
@@ -433,12 +600,30 @@ void Hub::packet(const uint8_t* data, size_t len,
     return;
   s->seenSeq = seq;
 
+  Reader r(opened.data(), opened.size());
+  unsigned type = r.get(1);
+
+  // Somebody is only looking for a better way to get here
+  if (type == typeProbe) {
+    std::vector<uint8_t> answer(opened);
+    sockaddr_storage peer = s->peer;
+    int before = s->via;
+
+    answer[0] = typeProbed;
+    s->peer = from;
+    s->via = via;
+    transmit(s, answer);
+    s->peer = peer;
+    s->via = before;
+    return;
+  }
+
   // The client may move to another network
   s->peer = from;
+  s->via = via;
   s->heardAt = now;
 
-  Reader r(opened.data(), opened.size());
-  switch (r.get(1)) {
+  switch (type) {
   case typeHello:
     {
       std::vector<uint8_t> answer;
@@ -575,7 +760,7 @@ void Hub::transmit(Session* s, const std::vector<uint8_t>& packet)
   len = s->out.seal(s->offer.id, ++s->sendSeq, packet.data(), packet.size(),
                     sealed.data());
   // If this fails then the packet is as good as lost, which is fine
-  sendto(fd, (const char*)sealed.data(), len, 0,
+  sendto(s->via, (const char*)sealed.data(), len, 0,
          (const sockaddr*)&s->peer, addrSize(s->peer));
   s->sentBytes += len;
 }
@@ -700,6 +885,7 @@ VideoUdpServer::VideoUdpServer(int fd, double maxBitrate)
   s->overhead = 0;
   s->total = s->resent = s->losses = 0;
 
+  s->offer.direct = s->hub->direct();
   s->hub->add(session);
 }
 
@@ -868,15 +1054,21 @@ struct VideoUdpClient::Frame {
   double firstAt, lastAt, askedAt, made;
 };
 
+struct VideoUdpClient::Addresses {
+  sockaddr_storage main;
+  std::vector<sockaddr_storage> paths; // ways around a VPN
+};
+
 VideoUdpClient::VideoUdpClient(int tcp, const VideoUdpOffer& offer)
   : fd(-1), id(offer.id), crypto(new Crypto), sendSeq(0), delivered(0),
     needKey(true), lost(0), keyNumber(0), waitingSince(0), epoch(0), heard(false),
     started(nowMs()), lastHello(0), lastReport(0), lastHeard(0), rtt(50),
     reportNow(false), highestSeq(0), packets(0), bytes(0), lastStamp(0),
     lastStampAt(0), wideStamp(-1), haveDelay(false), delayOrigin(0), delayMin(0),
-    delayBaseAt(0), haveSound(false), soundPosition(0), soundGapAt(0), total(0), repaired(0), asked(0), dropped(0)
+    delayBaseAt(0), addresses(new Addresses), path(-1), probedAt(0), pathAt(0), pathsTried(0),
+    haveSound(false), soundPosition(0), soundGapAt(0), total(0), repaired(0), asked(0), dropped(0)
 {
-  sockaddr_storage addr;
+  sockaddr_storage& addr = addresses->main;
   socklen_t len = sizeof(addr);
 
   delayBase[0] = delayBase[1] = 0;
@@ -903,9 +1095,15 @@ VideoUdpClient::VideoUdpClient(int tcp, const VideoUdpOffer& offer)
 #else
   fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
 #endif
-  if (connect(fd, (const sockaddr*)&addr, addrSize(addr)) < 0) {
-    closeSocket(fd);
-    throw std::runtime_error(_("Unable to connect a UDP socket"));
+#ifdef IPV6_V6ONLY
+  int off = 0;
+  if (addr.ss_family == AF_INET6)
+    setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, (const char*)&off, sizeof(off));
+#endif
+  for (const VideoUdpAddress& a : offer.direct) {
+    // That isn't ours to send anything to
+    if (isPrivate(a.ip) && addresses->paths.size() < 4)
+      addresses->paths.push_back(makeV4(a.ip, a.port, addr.ss_family));
   }
 }
 
@@ -921,9 +1119,54 @@ VideoUdpClient::~VideoUdpClient()
 void VideoUdpClient::send(const uint8_t* data, size_t len)
 {
   std::vector<uint8_t> sealed(outerSize + len + tagSize);
+  const sockaddr_storage& to = path < 0 ? addresses->main :
+                                          addresses->paths[path];
   len = crypto->out.seal(id, ++sendSeq, data, len, sealed.data());
   // Nothing useful to do about errors, such as a port that isn't open
-  ::send(fd, (const char*)sealed.data(), len, 0);
+  sendto(fd, (const char*)sealed.data(), len, 0, (const sockaddr*)&to,
+         addrSize(to));
+}
+
+// The same server can often be reached without the VPN. Keep trying that, and
+// go back as soon as it doesn't answer.
+void VideoUdpClient::probe(double now)
+{
+  int before = path;
+
+  if (addresses->paths.empty())
+    return;
+  if (path >= 0 && now - pathAt > 800) {
+    vlog.info(_("The direct way to the server is gone"));
+    usePath(-1);
+    before = -1;
+    pathsTried = 10;
+  }
+  if (now - probedAt < (path >= 0 ? 200 : pathsTried < 10 ? 100 : 5000))
+    return;
+  probedAt = now;
+  if (path < 0)
+    pathsTried++;
+
+  for (size_t i = 0; i < addresses->paths.size(); i++) {
+    std::vector<uint8_t> out;
+    if (before >= 0 && before != (int)i)
+      continue;
+    put(&out, typeProbe, 1);
+    put(&out, stamp(now), 4);
+    put(&out, i, 1);
+    path = i;
+    send(out.data(), out.size());
+  }
+  path = before;
+}
+
+void VideoUdpClient::usePath(int to)
+{
+  path = to;
+  // Another way has another delay, which isn't a queue
+  haveDelay = false;
+  // The server follows to where this comes from
+  reportNow = true;
 }
 
 #ifdef __linux__
@@ -1021,6 +1264,21 @@ void VideoUdpClient::packet(const uint8_t* data, size_t len, double now)
         rtt = sample;
     }
     break;
+  case typeProbed:
+    {
+      double sample = (int32_t)(stamp(now) - (uint32_t)r.get(4)) / 1000.0;
+      int which = r.get(1);
+      if (r.bad || sample < 0 || which >= (int)addresses->paths.size())
+        return;
+      if (path < 0 && sample < rtt + 1 && sample < 100) {
+        vlog.info(_("Video takes the direct way to the server, %.1f ms instead "
+                    "of %.1f ms"), sample, rtt);
+        usePath(which);
+      }
+      if (which == path)
+        pathAt = now;
+    }
+    return;
   case typeSound:
     {
       uint32_t position = r.get(4);
@@ -1286,6 +1544,7 @@ void VideoUdpClient::tick()
     if (!heard)
       return;
   }
+  probe(now);
 
   // Give up on a frame that doesn't come, and ask for a key frame
   if (!frames.empty()) {

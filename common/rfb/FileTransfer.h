@@ -113,6 +113,9 @@ namespace rfb {
     void acked(uint64_t total);
     uint64_t done() const { return ackedBytes; }
 
+    // Whether something more urgent needs the network
+    std::function<bool()> crowded;
+
   private:
     void pump();
     void chunkRead(const std::vector<uint8_t>& data, size_t asked);
@@ -177,6 +180,9 @@ namespace rfb {
 
     void poll() { worker.poll(); }
     bool busy() { return worker.busy(); }
+
+    // For each FileSender
+    std::function<bool()> crowded;
 
   private:
     void result(uint32_t id, FileStatus status, const std::string& error);

@@ -47,11 +47,17 @@ namespace rfb {
 
   const size_t videoUdpKeySize = 16;
 
+  struct VideoUdpAddress {
+    uint32_t ip;
+    uint16_t port;
+  };
+
   struct VideoUdpOffer {
     uint16_t port;
     uint32_t id;
     uint8_t serverKey[videoUdpKeySize];   // for what the server sends
     uint8_t clientKey[videoUdpKeySize];
+    std::vector<VideoUdpAddress> direct; // ways around a VPN
   };
 
   // A position of the pointer. The same one is also sent over TCP, and
@@ -134,12 +140,15 @@ namespace rfb {
   private:
     struct Frame;
     struct Crypto;
+    struct Addresses;
 
     void packet(const uint8_t* data, size_t len, double now);
     void finish(Frame* frame);
     void advance();
     void report();
     void send(const uint8_t* data, size_t len);
+    void probe(double now);
+    void usePath(int to);
     void addSound(uint32_t position, const uint8_t* data, size_t length);
 
     int fd;
@@ -170,6 +179,11 @@ namespace rfb {
     bool haveDelay;
     uint32_t delayOrigin;
     double delayMin, delayBase[2], delayBaseAt;
+
+    std::unique_ptr<Addresses> addresses;
+    int path;                     // the one in use, or -1
+    double probedAt, pathAt;
+    unsigned pathsTried;
 
     bool haveSound;
     uint32_t soundPosition;       // everything before it was given out

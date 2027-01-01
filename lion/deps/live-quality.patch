@@ -1,3 +1,26 @@
+diff --git a/libavcodec/amfenc.c b/libavcodec/amfenc.c
+index a47aea6..515c2ce 100644
+--- a/libavcodec/amfenc.c
++++ b/libavcodec/amfenc.c
+@@ -760,6 +760,18 @@ int ff_amf_receive_packet(AVCodecContext *avctx, AVPacket *avpkt)
+             }
+         }
+ 
++        // The quality can change with every picture
++        if (avctx->flags & AV_CODEC_FLAG_QSCALE) {
++            int qp = av_clip(avctx->global_quality / FF_QP2LAMBDA, 1, 51);
++            if (avctx->codec->id == AV_CODEC_ID_H264) {
++                AMF_ASSIGN_PROPERTY_INT64(res, ctx->encoder, AMF_VIDEO_ENCODER_QP_I, qp);
++                AMF_ASSIGN_PROPERTY_INT64(res, ctx->encoder, AMF_VIDEO_ENCODER_QP_P, qp);
++            } else if (avctx->codec->id == AV_CODEC_ID_HEVC) {
++                AMF_ASSIGN_PROPERTY_INT64(res, ctx->encoder, AMF_VIDEO_ENCODER_HEVC_QP_I, qp);
++                AMF_ASSIGN_PROPERTY_INT64(res, ctx->encoder, AMF_VIDEO_ENCODER_HEVC_QP_P, qp);
++            }
++        }
++
+         surface->pVtbl->SetPts(surface, frame->pts);
+         AMF_ASSIGN_PROPERTY_INT64(res, surface, PTS_PROP, frame->pts);
+ 
 diff --git a/libavcodec/nvenc.c b/libavcodec/nvenc.c
 index 2cce478..27bfddb 100644
 --- a/libavcodec/nvenc.c
@@ -93,3 +116,37 @@ index 5696e14..8b1f623 100644
      { "cq",           "Set target quality level (0 to 51, 0 means automatic) for constant quality mode in VBR rate control",
                                                              OFFSET(quality),      AV_OPT_TYPE_FLOAT, { .dbl = 0.}, 0., 51., VE },
      { "aud",          "Use access unit delimiters",         OFFSET(aud),          AV_OPT_TYPE_BOOL,  { .i64 = 0 }, 0, 1, VE },
+diff --git a/libavcodec/vaapi_encode_h264.c b/libavcodec/vaapi_encode_h264.c
+index ed20b9c..9ce3add 100644
+--- a/libavcodec/vaapi_encode_h264.c
++++ b/libavcodec/vaapi_encode_h264.c
+@@ -663,6 +663,12 @@ static int vaapi_encode_h264_init_slice_params(AVCodecContext *avctx,
+     VAEncSliceParameterBufferH264 *vslice = slice->codec_slice_params;
+     int i, j;
+ 
++    // The quality can change with every picture
++    if (priv->common.va_rc_mode == VA_RC_CQP &&
++        avctx->flags & AV_CODEC_FLAG_QSCALE)
++        priv->fixed_qp_p = priv->fixed_qp_idr =
++            av_clip(avctx->global_quality / FF_QP2LAMBDA, 1, 51);
++
+     if (pic->type == FF_HW_PICTURE_TYPE_IDR) {
+         sh->nal_unit_header.nal_unit_type = H264_NAL_IDR_SLICE;
+         sh->nal_unit_header.nal_ref_idc   = 3;
+diff --git a/libavcodec/vaapi_encode_h265.c b/libavcodec/vaapi_encode_h265.c
+index 2283bcc..9fc9c26 100644
+--- a/libavcodec/vaapi_encode_h265.c
++++ b/libavcodec/vaapi_encode_h265.c
+@@ -687,6 +687,12 @@ static int vaapi_encode_h265_init_slice_params(AVCodecContext *avctx,
+     VAEncSliceParameterBufferHEVC  *vslice = slice->codec_slice_params;
+     int i;
+ 
++    // The quality can change with every picture
++    if (priv->common.va_rc_mode == VA_RC_CQP &&
++        avctx->flags & AV_CODEC_FLAG_QSCALE)
++        priv->fixed_qp_p = priv->unit_opts.fixed_qp_idr =
++            av_clip(avctx->global_quality / FF_QP2LAMBDA, 1, 51);
++
+     sh->nal_unit_header = (H265RawNALUnitHeader) {
+         .nal_unit_type         = hpic->slice_nal_unit,
+         .nuh_layer_id          = 0,

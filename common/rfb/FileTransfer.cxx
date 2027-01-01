@@ -334,7 +334,7 @@ void FileSender::acked(uint64_t total)
       minDelay = delay;
 
     unsigned best = minDelay < lastMinDelay ? minDelay : lastMinDelay;
-    if (delay <= best + delayMax) {
+    if (delay <= best + delayMax && !(crowded && crowded())) {
       // Twice as much after each round trip, until that was too much
       window += growFast ? bytes : bytes * chunkMax / 2 / window + 1;
       if (window > windowMax)
@@ -581,6 +581,7 @@ void FileServer::message(const uint8_t* bytes, size_t length)
         [this, id](const std::string& failure) {
           result(id, FileFailed, failure);
         });
+      senders[id]->crowded = crowded;
       senders[id]->start();
     });
     break;

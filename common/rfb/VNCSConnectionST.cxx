@@ -891,6 +891,12 @@ void VNCSConnectionST::setEncodings(int nEncodings, const int32_t* encodings)
       fileBytes += length + 5;
       gettimeofday(&lastFileData, nullptr);
     }));
+#ifdef HAVE_VIDEO_UDP
+    // A file can take longer, the picture can't
+    fileServer->crowded = [this] {
+      return videoOnUdp && videoUdp->congested();
+    };
+#endif
     fileServer->hello();
   }
 
@@ -1585,8 +1591,6 @@ void VNCSConnectionST::startVideoUdp()
   writer()->writeLionUdp(videoUdp->offer());
 }
 
-// checkVideoUdp() looks at what the client has told us
-
 // checkPointerUdp() looks for a position that TCP still holds back
 
 void VNCSConnectionST::checkPointerUdp()
@@ -1612,6 +1616,8 @@ void VNCSConnectionST::checkPointerUdp()
   pointerEventPos = {p.x, p.y};
   server->pointerEvent(this, pointerEventPos, pointerMask);
 }
+
+// checkVideoUdp() looks at what the client has told us
 
 void VNCSConnectionST::checkVideoUdp()
 {

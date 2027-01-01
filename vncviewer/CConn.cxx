@@ -27,6 +27,8 @@
 #include <unistd.h>
 #endif
 
+#include <thread>
+
 #ifdef HAVE_GNUTLS
 #include <gnutls/x509.h>
 #endif
@@ -73,6 +75,7 @@
 #include "PasswordStore.h"
 #include "DesktopWindow.h"
 #include "PlatformPixelBuffer.h"
+#include "ScreenRate.h"
 #include "parameters.h"
 #include "vncviewer.h"
 
@@ -140,6 +143,11 @@ CConn::CConn()
 #ifdef HAVE_VIDEO_UDP
   supportsVideoUdp = ::videoUdp;
 #endif
+  // Small computers have enough to do with 60 pictures a second
+  frameRate = screenRate();
+  if (frameRate > 60 && std::thread::hardware_concurrency() < 8)
+    frameRate = 60;
+  vlog.debug("The screen shows %d pictures a second", frameRate);
 
 #ifdef HAVE_AUDIO
   // Only ask the server to send audio if there is a device that can

@@ -76,6 +76,7 @@ private:
   core::Timer cursorTimer, slowTimer;
   std::vector<uint8_t> cursorPixels;
   long clipboardCount;
+  uint32_t awake;                 // keeps the screen on
 };
 
 #endif

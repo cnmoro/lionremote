@@ -11,6 +11,7 @@
 #endif
 
 #import <AppKit/AppKit.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
 
 #include <signal.h>
 #include <unistd.h>
@@ -39,7 +40,8 @@ core::IntParameter MacDesktop::displayNumber
 MacDesktop::MacDesktop(int wakeFd_)
   : wakeFd(wakeFd_), server(nullptr), display(kCGNullDirectDisplay),
     bounds(CGRectZero), width(0), height(0), cursorTimer(this),
-    slowTimer(this), clipboardCount(0)
+    slowTimer(this), clipboardCount(0),
+    awake(kIOPMNullAssertionID)
 {
 }
 
@@ -98,6 +100,16 @@ void MacDesktop::open()
 
 void MacDesktop::start()
 {
+  IOPMAssertionID activity = kIOPMNullAssertionID;
+
+  // There is only something to see while the screen is on
+  IOPMAssertionDeclareUserActivity(CFSTR("LionRemote session"),
+                                   kIOPMUserActiveRemote, &activity);
+  if (awake == kIOPMNullAssertionID)
+    IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep,
+                                kIOPMAssertionLevelOn,
+                                CFSTR("LionRemote session"), &awake);
+
   open();
   input.reset(new MacInput);
   cursorPixels.clear();
@@ -110,6 +122,10 @@ void MacDesktop::start()
 
 void MacDesktop::stop()
 {
+  if (awake != kIOPMNullAssertionID)
+    IOPMAssertionRelease(awake);
+  awake = kIOPMNullAssertionID;
+
   cursorTimer.stop();
   slowTimer.stop();
   input.reset();

@@ -314,6 +314,9 @@ bool CMsgReader::readMsg()
     case pseudoEncodingLionUdp:
       ret = readLionUdp();
       break;
+    case pseudoEncodingLionPaths:
+      ret = readLionPaths();
+      break;
     case pseudoEncodingLionOrder:
       ret = is->hasData(8);
       if (ret) {
@@ -339,6 +342,23 @@ bool CMsgReader::readMsg()
   }
 }
 
+bool CMsgReader::readLionPaths()
+{
+  if (!is->hasData(1))
+    return false;
+  is->setRestorePoint();
+  size_t count = is->readU8();
+  if (!is->hasDataOrRestore(count * 6))
+    return false;
+  is->clearRestorePoint();
+  udpPaths.clear();
+  while (count--) {
+    uint32_t ip = is->readU32();
+    udpPaths.push_back({ ip, is->readU16() });
+  }
+  return true;
+}
+
 bool CMsgReader::readLionUdp()
 {
   VideoUdpOffer offer;
@@ -350,6 +370,7 @@ bool CMsgReader::readLionUdp()
   offer.id = is->readU32();
   is->readBytes(offer.serverKey, sizeof(offer.serverKey));
   is->readBytes(offer.clientKey, sizeof(offer.clientKey));
+  offer.direct = udpPaths;
   handler->videoUdpOffer(offer);
   return true;
 }

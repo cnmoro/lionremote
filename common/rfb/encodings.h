@@ -93,6 +93,11 @@ namespace rfb {
   // samples go there, in the format of the QEMU audio messages.
   const int pseudoEncodingLionSound = 0x4C494F14;
 
+  // More addresses of the server for UDP, with an u8 for how many, and then an
+  // u32 for the IPv4 address and an u16 for the port of each. Sent right before
+  // pseudoEncodingLionUdp.
+  const int pseudoEncodingLionPaths = 0x4C494F15;
+
   // How many pictures a second the client can show, 1 to 1000, which is
   // added to this. A client that says nothing gets no more than 60.
   const int pseudoEncodingLionRate0 = 0x4C495000;

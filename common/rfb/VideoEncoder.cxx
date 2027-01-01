@@ -42,6 +42,7 @@ namespace {
   enum RateChange {
     rateQuality,    // new quality and limit for every frame
     rateExact,      // new quality for every frame, which it always meets
+    rateLive,       // the same, for other encoders
     rateLimit,      // new limit for every frame, fixed quality
     rateReopen,     // only by starting over, so avoid it
   };
@@ -244,6 +245,10 @@ void LibavEncoder::applySettings(const VideoSettings& settings)
                    lround(settings.quality *
                           (candidate.codec == videoCodecAV1 ? 5 : 1)), 0);
     break;
+  case rateLive:
+    ctx->flags |= AV_CODEC_FLAG_QSCALE;
+    ctx->global_quality = (int)lround(settings.quality * FF_QP2LAMBDA);
+    break;
   case rateLimit:
     // The encoder itself spends less on easy pictures. These settings stay
     // for many frames, so the buffer can't depend on a single one.
@@ -294,7 +299,7 @@ bool LibavEncoder::open(const VideoSettings& settings)
   av_dict_parse_string(&options, candidate.options, "=", ":", 0);
   if (isNvenc()) {
     // Only our own FFmpeg can change the quality without a key frame, see
-    // lion/deps/nvenc.patch. NVENC's own rate control takes many frames to
+    // lion/deps/live-quality.patch. NVENC's own rate control takes many frames to
     // react, and wastes bits on top of that.
     if (av_opt_find(ctx->priv_data, "live_quality", nullptr, 0, 0)) {
       candidate.rate = rateExact;
@@ -303,6 +308,12 @@ bool LibavEncoder::open(const VideoSettings& settings)
     } else {
       av_dict_set(&options, "cq", "23", 0);
     }
+  }
+  if (candidate.rate == rateLive) {
+    if (candidate.vaapi)
+      av_dict_set(&options, "rc_mode", "CQP", 0);
+    else
+      av_dict_set(&options, "rc", "cqp", 0);
   }
   // Twice the pictures leave half the time for each
   if (isNvenc() && fps > 75)
@@ -419,6 +430,31 @@ bool LibavEncoder::encode(const VideoPicture& picture,
   return !out->empty();
 }
 
+// Whether an encoder really follows the quality from one picture to the next.
+// That depends on the driver, and on the FFmpeg, see
+// lion/deps/live-quality.patch.
+static bool followsQuality(VideoEncoder* encoder, VideoPicture picture,
+                           VideoSettings settings)
+{
+  std::vector<uint8_t> luma(picture.width * picture.height), out;
+  size_t sizes[3];
+  uint32_t noise = 1;
+  bool key;
+
+  for (uint8_t& v : luma) {
+    noise = noise * 1664525 + 1013904223;
+    v = 64 + (noise >> 25);
+  }
+  picture.planes[0] = luma.data();
+  for (int i = 0; i < 3; i++) {
+    settings.quality = i == 1 ? 20 : 45;
+    if (!encoder->encode(picture, settings, false, &out, &key) || key)
+      return false;
+    sizes[i] = out.size();
+  }
+  return sizes[1] > sizes[0] * 1.3 && sizes[2] * 1.3 < sizes[1];
+}
+
 static std::unique_ptr<VideoEncoder> tryCandidate(const Candidate& c,
                                                   int width, int height,
                                                   int fps)
@@ -450,6 +486,12 @@ static std::unique_ptr<VideoEncoder> tryCandidate(const Candidate& c,
   if (!encoder->encode(picture, settings, true, &out, &key) || !key) {
     vlog.debug("%s opens but does not encode with low latency", c.name);
     return nullptr;
+  }
+  if (c.rate == rateLive) {
+    if (!followsQuality(encoder.get(), picture, settings)) {
+      vlog.debug("%s has to start over for another quality", c.name);
+      return nullptr;
+    }
   }
 
   return encoder;
@@ -494,7 +536,15 @@ std::unique_ptr<VideoEncoder> VideoEncoder::create(unsigned codecs,
     if (wanted == "auto" && !c.hardware && c.codec != videoCodecH264)
       continue;
 
-    encoder = tryCandidate(c, width, height, fps);
+    // Most encoders of AMD and Intel can also change the quality at any time
+    if (c.rate == rateReopen && c.codec != videoCodecAV1 &&
+        (c.vaapi || strstr(c.name, "_amf"))) {
+      Candidate live = c;
+      live.rate = rateLive;
+      encoder = tryCandidate(live, width, height, fps);
+    }
+    if (!encoder)
+      encoder = tryCandidate(c, width, height, fps);
     if (encoder) {
       vlog.info("Using %s (%s, %s)", c.name, videoCodecName(c.codec),
                 c.hardware ? "hardware" : "software");
