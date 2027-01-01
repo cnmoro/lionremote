@@ -28,6 +28,7 @@
 #define __RFB_VNCSCONNECTIONST_H__
 
 #include <map>
+#include <memory>
 
 #include <core/Timer.h>
 
@@ -37,6 +38,10 @@
 
 namespace rfb {
   class VNCServerST;
+#ifdef HAVE_VIDEO
+  class VideoStream;
+  struct VideoFrame;
+#endif
 
   class VNCSConnectionST : public SConnection,
                            public core::Timer::Callback {
@@ -165,6 +170,15 @@ namespace rfb {
     void writeDataUpdate();
     void writeLosslessRefresh();
 
+#ifdef HAVE_VIDEO
+    // Video streaming
+    bool usesVideo();
+    bool writeVideoUpdate(const UpdateInfo& ui,
+                          const RenderedCursor* cursor);
+    void sendVideoFrame();
+    void writeVideoRect(const VideoFrame& frame);
+#endif
+
     void screenLayoutChange(uint16_t reason);
     void setCursor();
     void setCursorPos();
@@ -194,6 +208,11 @@ namespace rfb {
     bool continuousUpdates;
     core::Region cuRegion;
     EncodeManager encodeManager;
+
+#ifdef HAVE_VIDEO
+    std::unique_ptr<VideoStream> videoStream;
+    core::Timer videoTimer;
+#endif
 
     std::map<uint32_t, uint32_t> pressedKeys;
 

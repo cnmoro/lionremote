@@ -1,0 +1,93 @@
+namespace lioncore
+
+/// A link of `capacity` with a queue, driven by a sender that offers `demand` of its target.
+priv fn drive(mut r: Rate, capacity: f64, rtt: f64, demand: f64, steps: u64, start_ms: f64) -> f64 {
+    let backlog = 0.0f64
+    let worst = 0.0f64
+    for i in 0..steps {
+        let now = start_ms + i.to_f64() * 50.0
+        let offered = r.target * demand
+        backlog = std.f64.max(0.0, backlog + (offered - capacity) * 0.05)
+        let queue = backlog / capacity * 1000.0
+        if i > steps / 2 { worst = std.f64.max(worst, queue) }
+        let delivered = if backlog > 0.0 { capacity } else { offered }
+        rate_report(mut r, Report {
+            now_ms: now, rtt_ms: rtt + queue, queue_ms: queue, delivered, offered, lost: 0.0, expected: 50.0,
+        })
+    }
+    worst
+}
+
+test "a busy sender finds the capacity and keeps the queue short" {
+    for capacity in [3000000.0f64, 20000000.0, 90000000.0] {
+        let r = rate_new(5000000.0, 300000.0, 200000000.0)
+        let worst = drive(mut r, capacity, 30.0, 1.0, 600, 1000.0)
+        assert r.target > 0.7 * capacity && r.target < 1.25 * capacity
+        assert worst < 60.0
+    }
+}
+
+test "the target follows a link that shrinks and recovers" {
+    let r = rate_new(5000000.0, 300000.0, 200000000.0)
+    let _ = drive(mut r, 20000000.0, 30.0, 1.0, 400, 1000.0)
+    let _ = drive(mut r, 4000000.0, 30.0, 1.0, 100, 22000.0)
+    assert r.target < 5500000.0
+    let _ = drive(mut r, 20000000.0, 30.0, 1.0, 800, 30000.0)
+    assert r.target > 12000000.0
+}
+
+test "an idle desktop does not change the target" {
+    let r = rate_new(8000000.0, 300000.0, 200000000.0)
+    let _ = drive(mut r, 20000000.0, 30.0, 0.02, 400, 1000.0)
+    assert r.target == 8000000.0
+}
+
+test "light loss is left to FEC, heavy loss slows down" {
+    let light = rate_new(8000000.0, 300000.0, 8000000.0)
+    let heavy = light
+    for i in 0..100u64 {
+        let base = Report {
+            now_ms: 1000.0 + i.to_f64() * 50.0, rtt_ms: 40.0, queue_ms: 1.0, delivered: 8000000.0,
+            offered: 8000000.0, lost: 3.0, expected: 100.0,
+        }
+        rate_report(mut light, base)
+        rate_report(mut heavy, Report { lost: 25.0, delivered: 6000000.0, ..base })
+    }
+    assert light.target == 8000000.0
+    assert heavy.target < 4000000.0
+}
+
+test "the pacer sends at its rate, whatever the packet sizes" (seed: u64, mut t: std.Tape) {
+    let p = Pacer { credit: 0.0, last_us: 0 }
+    let now: u64 = 1000
+    let sent: u64 = 0
+    for _i in 0..2000 {
+        let size = 100 + t.pick(1100)
+        now += pace(mut p, now, size.to_u32(), 8000000.0, 2.0)
+        let _ = pace(mut p, now, size.to_u32(), 8000000.0, 2.0)
+        sent += size
+    }
+    // 16 Mbit/s is 2 bytes per microsecond; the first burst is free.
+    let bytes_per_us = sent.to_f64() / (now - 1000).to_f64()
+    assert bytes_per_us > 0.9 && bytes_per_us < 2.3
+}
+
+test "quality settles where frames fit the budget" {
+    // A frame of 400 kB at cq 20, halving every 6 steps, on 20 Mbit/s at 60 fps (41.6 kB each).
+    let q = quality_new(16.0, 40.0)
+    let size = 0.0f64
+    for i in 0..200u64 {
+        let plan = quality_plan(mut q, 1000.0 + i.to_f64() * 16.6, 20000000.0, 60.0, 1.0, false)
+        size = 400000.0 * std.f64.exp2((20.0 - plan.cq) / 6.0)
+        quality_result(mut q, size.to_u32(), 20000000.0, 60.0, false, false)
+    }
+    assert size < 41600.0 && size > 15000.0
+}
+
+test "a pause restores sharpness" {
+    let q = quality_new(16.0, 40.0)
+    q.cq = 38.0
+    q.last_ms = 1000.0
+    let plan = quality_plan(mut q, 9000.0, 20000000.0, 60.0, 0.1, false)
+    assert plan.cq == 16.0
+}

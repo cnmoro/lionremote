@@ -1,0 +1,411 @@
+/* Copyright 2026 The LionRemote authors
+ *
+ * This is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ */
+
+#ifdef HAVE_CONFIG_H
+#include <config.h>
+#endif
+
+#include <math.h>
+#include <string.h>
+
+#include <algorithm>
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavutil/hwcontext.h>
+#include <libavutil/opt.h>
+}
+
+#include <core/LogWriter.h>
+
+#include <rfb/VideoEncoder.h>
+#ifdef __APPLE__
+#include <rfb/VideoToolboxEncoder.h>
+#endif
+
+using namespace rfb;
+
+static core::LogWriter vlog("VideoEncoder");
+
+namespace {
+
+  // How an encoder takes a new bitrate while it runs
+  enum RateChange {
+    rateQuality,    // new quality and limit for every frame
+    rateLimit,      // new limit for every frame, fixed quality
+    rateReopen,     // only by starting over, so avoid it
+  };
+
+  struct Candidate {
+    const char* name;
+    VideoCodec codec;
+    bool hardware;
+    bool planar;
+    bool vaapi;
+    RateChange rate;
+    const char* options;
+  };
+
+  // In order of preference within a codec
+  const Candidate candidates[] = {
+    { "av1_nvenc",   videoCodecAV1,  true, false, false, rateLimit,
+      "preset=p3:tune=ull:rc=vbr:zerolatency=1:delay=0:forced-idr=1" },
+    { "av1_amf",     videoCodecAV1,  true, false, false, rateReopen,
+      "usage=ultralowlatency:quality=speed" },
+    { "av1_qsv",     videoCodecAV1,  true, false, false, rateReopen,
+      "preset=veryfast:async_depth=1:low_power=1:forced_idr=1" },
+    { "av1_vaapi",   videoCodecAV1,  true, false, true,  rateReopen,
+      "async_depth=1" },
+    { "hevc_nvenc",  videoCodecHEVC, true, false, false, rateLimit,
+      "preset=p3:tune=ull:rc=vbr:zerolatency=1:delay=0:forced-idr=1" },
+    { "hevc_amf",    videoCodecHEVC, true, false, false, rateReopen,
+      "usage=ultralowlatency:quality=speed" },
+    { "hevc_qsv",    videoCodecHEVC, true, false, false, rateReopen,
+      "preset=veryfast:async_depth=1:low_power=1:forced_idr=1" },
+    { "hevc_vaapi",  videoCodecHEVC, true, false, true,  rateReopen,
+      "async_depth=1" },
+    { "h264_nvenc",  videoCodecH264, true, false, false, rateLimit,
+      "preset=p3:tune=ull:rc=vbr:zerolatency=1:delay=0:forced-idr=1" },
+    { "h264_amf",    videoCodecH264, true, false, false, rateReopen,
+      "usage=ultralowlatency:quality=speed" },
+    { "h264_qsv",    videoCodecH264, true, false, false, rateReopen,
+      "preset=veryfast:async_depth=1:low_power=1:forced_idr=1" },
+    { "h264_vaapi",  videoCodecH264, true, false, true,  rateReopen,
+      "async_depth=1" },
+    { "h264_mf",     videoCodecH264, true, false, false, rateReopen,
+      "hw_encoding=1:scenario=display_remoting:rate_control=ld_vbr" },
+    { "libx264",     videoCodecH264, false, false, false, rateQuality,
+      "preset=superfast:tune=zerolatency:forced-idr=1"
+      ":x264-params=scenecut=0\\:repeat-headers=1" },
+    { "libopenh264", videoCodecH264, false, true, false, rateReopen,
+      "allow_skip_frames=0" },
+    { "libsvtav1",   videoCodecAV1,  false, true, false, rateReopen,
+      "preset=11:svtav1-params=pred-struct=1\\:scm=1\\:lookahead=0"
+      "\\:fast-decode=1" },
+  };
+
+  class LibavEncoder : public VideoEncoder {
+  public:
+    LibavEncoder(const Candidate& c, int width, int height, int fps);
+    ~LibavEncoder() override;
+
+    VideoCodec codec() const override { return candidate.codec; }
+    const char* name() const override { return candidate.name; }
+    bool hardware() const override { return candidate.hardware; }
+    bool planar() const override { return candidate.planar; }
+
+    bool encode(const VideoPicture& picture, const VideoSettings& settings,
+                bool forceKey, std::vector<uint8_t>* out, bool* key) override;
+
+    bool open(const VideoSettings& settings);
+
+  private:
+    void close();
+    void applySettings(const VideoSettings& settings);
+    bool openDevice();
+    AVFrame* wrapPicture(const VideoPicture& picture);
+
+    const Candidate& candidate;
+    int width, height, fps;
+    AVCodecContext* ctx;
+    AVBufferRef* device;
+    AVPacket* packet;
+    AVFrame* frame;
+    AVFrame* hwFrame;
+    int64_t pts;
+    double openBitrate;
+  };
+
+}
+
+LibavEncoder::LibavEncoder(const Candidate& c, int width_, int height_,
+                           int fps_)
+  : candidate(c), width(width_), height(height_), fps(fps_),
+    ctx(nullptr), device(nullptr), packet(av_packet_alloc()),
+    frame(av_frame_alloc()), hwFrame(av_frame_alloc()),
+    pts(0), openBitrate(0)
+{
+}
+
+LibavEncoder::~LibavEncoder()
+{
+  close();
+  av_buffer_unref(&device);
+  av_packet_free(&packet);
+  av_frame_free(&frame);
+  av_frame_free(&hwFrame);
+}
+
+void LibavEncoder::close()
+{
+  av_frame_unref(hwFrame);
+  avcodec_free_context(&ctx);
+}
+
+bool LibavEncoder::openDevice()
+{
+  AVBufferRef* framesRef;
+  AVHWFramesContext* frames;
+
+  if (!device &&
+      av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI,
+                             nullptr, nullptr, 0) < 0)
+    return false;
+
+  framesRef = av_hwframe_ctx_alloc(device);
+  if (!framesRef)
+    return false;
+  frames = (AVHWFramesContext*)framesRef->data;
+  frames->format = AV_PIX_FMT_VAAPI;
+  frames->sw_format = AV_PIX_FMT_NV12;
+  frames->width = width;
+  frames->height = height;
+  frames->initial_pool_size = 4;
+  if (av_hwframe_ctx_init(framesRef) < 0) {
+    av_buffer_unref(&framesRef);
+    return false;
+  }
+  ctx->hw_frames_ctx = framesRef;
+  ctx->pix_fmt = AV_PIX_FMT_VAAPI;
+  return true;
+}
+
+void LibavEncoder::applySettings(const VideoSettings& settings)
+{
+  int64_t bitrate = (int64_t)settings.bitrate;
+
+  // These are limits. The quality setting normally keeps the encoder
+  // far below them.
+  ctx->rc_max_rate = bitrate;
+  ctx->rc_buffer_size = (int)std::min(settings.buffer, 2e9);
+
+  switch (candidate.rate) {
+  case rateQuality:
+    av_opt_set_double(ctx->priv_data, "crf", settings.quality, 0);
+    break;
+  case rateLimit:
+    // The encoder itself spends less on easy pictures
+    ctx->bit_rate = bitrate;
+    break;
+  case rateReopen:
+    ctx->bit_rate = bitrate;
+    break;
+  }
+}
+
+bool LibavEncoder::open(const VideoSettings& settings)
+{
+  const AVCodec* codec;
+  AVDictionary* options;
+  int ret;
+
+  close();
+
+  codec = avcodec_find_encoder_by_name(candidate.name);
+  if (!codec)
+    return false;
+
+  ctx = avcodec_alloc_context3(codec);
+  if (!ctx)
+    return false;
+
+  ctx->width = width;
+  ctx->height = height;
+  ctx->time_base = AVRational{1, fps};
+  ctx->framerate = AVRational{fps, 1};
+  ctx->pix_fmt = candidate.planar ? AV_PIX_FMT_YUV420P : AV_PIX_FMT_NV12;
+  ctx->max_b_frames = 0;
+  // Key frames are only sent when somebody needs one
+  ctx->gop_size = 1 << 20;
+  ctx->flags |= AV_CODEC_FLAG_LOW_DELAY;
+  ctx->color_range = AVCOL_RANGE_MPEG;
+  ctx->colorspace = AVCOL_SPC_BT709;
+  ctx->color_primaries = AVCOL_PRI_BT709;
+  ctx->color_trc = AVCOL_TRC_BT709;
+  ctx->refs = 1;
+
+  if (candidate.vaapi && !openDevice())
+    return false;
+
+  options = nullptr;
+  av_dict_parse_string(&options, candidate.options, "=", ":", 0);
+  if (strstr(candidate.name, "nvenc") != nullptr)
+    av_dict_set(&options, "cq", "23", 0);
+  // Lets a client decode in software on several cores
+  if (candidate.codec == videoCodecH264)
+    ctx->slices = 4;
+
+  applySettings(settings);
+  if (candidate.rate == rateQuality)
+    av_dict_set_int(&options, "crf", (int)lround(settings.quality), 0);
+  openBitrate = settings.bitrate;
+
+  ret = avcodec_open2(ctx, codec, &options);
+  av_dict_free(&options);
+  if (ret < 0) {
+    close();
+    return false;
+  }
+
+  return true;
+}
+
+AVFrame* LibavEncoder::wrapPicture(const VideoPicture& picture)
+{
+  av_frame_unref(frame);
+  frame->format = picture.planar ? AV_PIX_FMT_YUV420P : AV_PIX_FMT_NV12;
+  frame->width = width;
+  frame->height = height;
+  for (int i = 0; i < (picture.planar ? 3 : 2); i++) {
+    frame->data[i] = picture.planes[i];
+    frame->linesize[i] = picture.strides[i];
+  }
+  frame->color_range = AVCOL_RANGE_MPEG;
+  frame->colorspace = AVCOL_SPC_BT709;
+
+  if (!candidate.vaapi)
+    return frame;
+
+  av_frame_unref(hwFrame);
+  if (av_hwframe_get_buffer(ctx->hw_frames_ctx, hwFrame, 0) < 0 ||
+      av_hwframe_transfer_data(hwFrame, frame, 0) < 0)
+    return nullptr;
+  return hwFrame;
+}
+
+bool LibavEncoder::encode(const VideoPicture& picture,
+                          const VideoSettings& settings, bool forceKey,
+                          std::vector<uint8_t>* out, bool* key)
+{
+  AVFrame* input;
+  int ret;
+
+  out->clear();
+  *key = false;
+
+  if (candidate.rate == rateReopen) {
+    // Starting over costs a key frame, so wait for a real difference
+    double ratio = settings.bitrate / openBitrate;
+    if ((ratio < 0.7 || ratio > 1.8) && !open(settings))
+      return false;
+  } else {
+    applySettings(settings);
+  }
+
+  input = wrapPicture(picture);
+  if (!input)
+    return false;
+  input->pts = pts++;
+  input->pict_type = forceKey ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
+
+  ret = avcodec_send_frame(ctx, input);
+  if (ret < 0)
+    return false;
+
+  while (true) {
+    ret = avcodec_receive_packet(ctx, packet);
+    if (ret == AVERROR(EAGAIN))
+      break;
+    if (ret < 0)
+      return false;
+    out->insert(out->end(), packet->data, packet->data + packet->size);
+    if (packet->flags & AV_PKT_FLAG_KEY)
+      *key = true;
+    av_packet_unref(packet);
+  }
+
+  // Every encoder here is set up to answer right away. One that holds
+  // on to pictures would add latency without anybody noticing.
+  return !out->empty();
+}
+
+static std::unique_ptr<VideoEncoder> tryCandidate(const Candidate& c,
+                                                  int width, int height,
+                                                  int fps)
+{
+  std::unique_ptr<LibavEncoder> encoder;
+  VideoSettings settings;
+  VideoPicture picture;
+  std::vector<uint8_t> luma, chroma, out;
+  bool key;
+
+  encoder.reset(new LibavEncoder(c, width, height, fps));
+  settings.quality = 24;
+  settings.bitrate = 10e6;
+  settings.buffer = 2e6;
+  if (!encoder->open(settings))
+    return nullptr;
+
+  // Some encoders open fine and then fail on the first picture
+  luma.resize(width * height, 16);
+  chroma.resize(width * height / 2, 128);
+  picture.width = width;
+  picture.height = height;
+  picture.planar = c.planar;
+  picture.planes[0] = luma.data();
+  picture.strides[0] = width;
+  picture.planes[1] = chroma.data();
+  picture.planes[2] = chroma.data() + chroma.size() / 2;
+  picture.strides[1] = picture.strides[2] = c.planar ? width / 2 : width;
+  if (!encoder->encode(picture, settings, true, &out, &key) || !key) {
+    vlog.debug("%s opens but does not encode with low latency", c.name);
+    return nullptr;
+  }
+
+  return encoder;
+}
+
+std::unique_ptr<VideoEncoder> VideoEncoder::create(unsigned codecs,
+                                                   const std::string& wanted,
+                                                   int width, int height,
+                                                   int fps)
+{
+  static bool quiet = false;
+
+  if (!quiet) {
+    av_log_set_level(AV_LOG_QUIET);
+    quiet = true;
+  }
+
+#ifdef __APPLE__
+  if (wanted == "auto" || wanted == "videotoolbox") {
+    std::unique_ptr<VideoEncoder> native;
+    for (VideoCodec codec : { videoCodecHEVC, videoCodecH264 }) {
+      if (!(codecs & (1u << codec)))
+        continue;
+      native = createVideoToolboxEncoder(codec, width, height, fps);
+      if (native) {
+        vlog.info("Using %s (%s, hardware)", native->name(),
+                  videoCodecName(codec));
+        return native;
+      }
+    }
+  }
+#endif
+
+  for (const Candidate& c : candidates) {
+    std::unique_ptr<VideoEncoder> encoder;
+
+    if (!(codecs & (1u << c.codec)))
+      continue;
+    if (wanted != "auto" && wanted != c.name)
+      continue;
+    // Software AV1 is too slow to be a silent default
+    if (wanted == "auto" && !c.hardware && c.codec != videoCodecH264)
+      continue;
+
+    encoder = tryCandidate(c, width, height, fps);
+    if (encoder) {
+      vlog.info("Using %s (%s, %s)", c.name, videoCodecName(c.codec),
+                c.hardware ? "hardware" : "software");
+      return encoder;
+    }
+  }
+
+  return nullptr;
+}

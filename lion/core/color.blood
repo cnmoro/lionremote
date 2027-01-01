@@ -1,0 +1,232 @@
+/// BGRX to YUV 4:2:0 (BT.709, limited range), only for the rectangle that changed.
+///
+/// Every function works on `w`x`h` pixels with even sizes; the caller aligns and pads. Slices are
+/// cut to one row before the inner loop, which leaves LLVM nothing to check and lets it vectorize.
+namespace lioncore
+
+@overflow(wrap)
+priv fn luma_row(src: [u8], mut dst: [u8], w: u64) {
+    for x in 0..w {
+        let b = src[4 * x].to_u32()
+        let g = src[4 * x + 1].to_u32()
+        let r = src[4 * x + 2].to_u32()
+        dst[x] = ((47 * r + 157 * g + 16 * b + 4224) >> 8 & 255).to_u8()
+    }
+}
+
+/// The sum of a 2x2 block for one colour channel, 0..=1020.
+@inline
+@overflow(wrap)
+priv fn sum4(top: [u8], bottom: [u8], i: u64) -> i32 {
+    top[i].to_i32() + top[i + 4].to_i32() + bottom[i].to_i32() + bottom[i + 4].to_i32()
+}
+
+@overflow(wrap)
+priv fn chroma_row_nv12(top: [u8], bottom: [u8], mut uv: [u8], n: u64) {
+    for x in 0..n {
+        let b = sum4(top, bottom, 8 * x)
+        let g = sum4(top, bottom, 8 * x + 1)
+        let r = sum4(top, bottom, 8 * x + 2)
+        uv[2 * x] = ((112 * b - 86 * g - 26 * r + 131584) >> 10 & 255).to_u8()
+        uv[2 * x + 1] = ((112 * r - 102 * g - 10 * b + 131584) >> 10 & 255).to_u8()
+    }
+}
+
+@overflow(wrap)
+priv fn chroma_row_i420(top: [u8], bottom: [u8], mut u: [u8], mut v: [u8], n: u64) {
+    for x in 0..n {
+        let b = sum4(top, bottom, 8 * x)
+        let g = sum4(top, bottom, 8 * x + 1)
+        let r = sum4(top, bottom, 8 * x + 2)
+        u[x] = ((112 * b - 86 * g - 26 * r + 131584) >> 10 & 255).to_u8()
+        v[x] = ((112 * r - 102 * g - 10 * b + 131584) >> 10 & 255).to_u8()
+    }
+}
+
+priv fn luma_pair(src: [u8], src_stride: u64, mut y: [u8], y_stride: u64, row: u64, w: u64) {
+    for line in [2 * row, 2 * row + 1] {
+        let s = line * src_stride
+        let d = line * y_stride
+        luma_row(src[s..s + 4 * w], mut y[d..d + w], w)
+    }
+}
+
+/// Returns 0, or -1 when a size is odd or zero.
+pub fn bgrx_to_nv12(
+    src: [u8], src_stride: u64, mut y: [u8], y_stride: u64, mut uv: [u8], uv_stride: u64, w: u64, h: u64,
+) -> i32 {
+    if w % 2 != 0 || h % 2 != 0 || w == 0 || h == 0 { return -1 }
+    for row in 0..h / 2 {
+        luma_pair(src, src_stride, mut y, y_stride, row, w)
+        let s = 2 * row * src_stride
+        let t = s + src_stride
+        let c = row * uv_stride
+        chroma_row_nv12(src[s..s + 4 * w], src[t..t + 4 * w], mut uv[c..c + w], w / 2)
+    }
+    0
+}
+
+/// The same with separate U and V planes, for encoders that only take I420.
+pub fn bgrx_to_i420(
+    src: [u8], src_stride: u64, mut y: [u8], y_stride: u64,
+    mut u: [u8], mut v: [u8], uv_stride: u64, w: u64, h: u64,
+) -> i32 {
+    if w % 2 != 0 || h % 2 != 0 || w == 0 || h == 0 { return -1 }
+    for row in 0..h / 2 {
+        luma_pair(src, src_stride, mut y, y_stride, row, w)
+        let s = 2 * row * src_stride
+        let t = s + src_stride
+        let c = row * uv_stride
+        chroma_row_i420(src[s..s + 4 * w], src[t..t + 4 * w], mut u[c..c + w / 2], mut v[c..c + w / 2], w / 2)
+    }
+    0
+}
+
+/// The mask never changes the value, but it shows LLVM that the conversion can't fail.
+@inline
+@overflow(wrap)
+priv fn clip(x: i32) -> u8 { (std.num.min(std.num.max(x >> 8, 0i32), 255i32) & 255).to_u8() }
+
+/// What is left of a row after the vectors, `n` pairs of pixels.
+@overflow(wrap)
+priv fn rgb_tail_i420(y: [u8], u: [u8], v: [u8], mut dst: [u8], n: u64) {
+    for p in 0..n {
+        let cb = u[p].to_i32() - 128
+        let cr = v[p].to_i32() - 128
+        let db = 541 * cb + 128
+        let dg = 128 - 55 * cb - 136 * cr
+        let dr = 459 * cr + 128
+        let l = 298 * (y[2 * p].to_i32() - 16)
+        let m = 298 * (y[2 * p + 1].to_i32() - 16)
+        dst[8 * p] = clip(l + db)
+        dst[8 * p + 1] = clip(l + dg)
+        dst[8 * p + 2] = clip(l + dr)
+        dst[8 * p + 3] = 255
+        dst[8 * p + 4] = clip(m + db)
+        dst[8 * p + 5] = clip(m + dg)
+        dst[8 * p + 6] = clip(m + dr)
+        dst[8 * p + 7] = 255
+    }
+}
+
+@overflow(wrap)
+priv fn rgb_tail_nv12(y: [u8], uv: [u8], mut dst: [u8], n: u64) {
+    for p in 0..n {
+        let cb = uv[2 * p].to_i32() - 128
+        let cr = uv[2 * p + 1].to_i32() - 128
+        let db = 541 * cb + 128
+        let dg = 128 - 55 * cb - 136 * cr
+        let dr = 459 * cr + 128
+        let l = 298 * (y[2 * p].to_i32() - 16)
+        let m = 298 * (y[2 * p + 1].to_i32() - 16)
+        dst[8 * p] = clip(l + db)
+        dst[8 * p + 1] = clip(l + dg)
+        dst[8 * p + 2] = clip(l + dr)
+        dst[8 * p + 3] = 255
+        dst[8 * p + 4] = clip(m + db)
+        dst[8 * p + 5] = clip(m + dg)
+        dst[8 * p + 6] = clip(m + dr)
+        dst[8 * p + 7] = 255
+    }
+}
+
+@inline(always)
+priv fn k(x: i16) -> simd<i16, 8> { std.simd.i16x8.splat(x) }
+
+/// Eight pixels with 6 bits of fraction, which just fits in 16 bits. Only the blue and red sums can
+/// go over, and then they saturate to a value that gets clipped anyway. `cb` and `cr` are
+/// centred on zero, one lane for each pixel.
+@inline(always)
+@overflow(wrap)
+priv fn rgb8(y: simd<i16, 8>, cb: simd<i16, 8>, cr: simd<i16, 8>, mut dst: [u8], at: u64) {
+    let c = y - k(16)
+    let l = c * k(64) + ((c * k(21)) >> k(1)) + k(32)
+    let zero = k(0)
+    let full = k(255)
+    let b = (std.simd.i16x8.sat_add(l, cb * k(135)) >> k(6)).max(zero).min(full)
+    let g = ((l - ((cb * k(27) + cr * k(68)) >> k(1))) >> k(6)).max(zero).min(full)
+    let r = (std.simd.i16x8.sat_add(l, cr * k(115)) >> k(6)).max(zero).min(full)
+    let bg = (b | (g << k(8))).to_u8_bits()
+    let ra = (r | k(-256)).to_u8_bits()
+    let lo = std.simd.u8x16.from_array([0, 1, 255, 255, 2, 3, 255, 255, 4, 5, 255, 255, 6, 7, 255, 255])
+    let hi = std.simd.u8x16.from_array([8, 9, 255, 255, 10, 11, 255, 255, 12, 13, 255, 255, 14, 15, 255, 255])
+    let lo2 = std.simd.u8x16.from_array([255, 255, 0, 1, 255, 255, 2, 3, 255, 255, 4, 5, 255, 255, 6, 7])
+    let hi2 = std.simd.u8x16.from_array([255, 255, 8, 9, 255, 255, 10, 11, 255, 255, 12, 13, 255, 255, 14, 15])
+    std.simd.u8x16.store(std.simd.u8x16.swizzle(bg, lo) | std.simd.u8x16.swizzle(ra, lo2), mut dst, at)
+    std.simd.u8x16.store(std.simd.u8x16.swizzle(bg, hi) | std.simd.u8x16.swizzle(ra, hi2), mut dst, at + 16)
+}
+
+/// Widens the low or high eight bytes of `v`.
+@inline(always)
+priv fn widen(v: simd<u8, 16>, high: bool) -> simd<i16, 8> {
+    let idx = if high {
+        std.simd.u8x16.from_array([8, 255, 9, 255, 10, 255, 11, 255, 12, 255, 13, 255, 14, 255, 15, 255])
+    } else {
+        std.simd.u8x16.from_array([0, 255, 1, 255, 2, 255, 3, 255, 4, 255, 5, 255, 6, 255, 7, 255])
+    }
+    std.simd.i16x8.from_u8_bits(std.simd.u8x16.swizzle(v, idx))
+}
+
+/// Takes the four bytes `a`..`d` of `v`, each for two pixels, and centres them on zero.
+@inline(always)
+@overflow(wrap)
+priv fn chroma(v: simd<u8, 16>, a: u8, b: u8, c: u8, d: u8) -> simd<i16, 8> {
+    let idx = std.simd.u8x16.from_array([a, 255, a, 255, b, 255, b, 255, c, 255, c, 255, d, 255, d, 255])
+    std.simd.i16x8.from_u8_bits(std.simd.u8x16.swizzle(v, idx)) - std.simd.i16x8.splat(128)
+}
+
+priv fn rgb_row_i420(y: [u8], u: [u8], v: [u8], mut dst: [u8], w: u64) {
+    let blocks = w / 32
+    for i in 0..blocks {
+        let y0 = std.simd.u8x16.load(y, 32 * i)
+        let y1 = std.simd.u8x16.load(y, 32 * i + 16)
+        let cb = std.simd.u8x16.load(u, 16 * i)
+        let cr = std.simd.u8x16.load(v, 16 * i)
+        let d = 128 * i
+        rgb8(widen(y0, false), chroma(cb, 0, 1, 2, 3), chroma(cr, 0, 1, 2, 3), mut dst, d)
+        rgb8(widen(y0, true), chroma(cb, 4, 5, 6, 7), chroma(cr, 4, 5, 6, 7), mut dst, d + 32)
+        rgb8(widen(y1, false), chroma(cb, 8, 9, 10, 11), chroma(cr, 8, 9, 10, 11), mut dst, d + 64)
+        rgb8(widen(y1, true), chroma(cb, 12, 13, 14, 15), chroma(cr, 12, 13, 14, 15), mut dst, d + 96)
+    }
+    let x = blocks * 32
+    rgb_tail_i420(y[x..w], u[x / 2..w / 2], v[x / 2..w / 2], mut dst[4 * x..4 * w], (w - x) / 2)
+}
+
+priv fn rgb_row_nv12(y: [u8], uv: [u8], mut dst: [u8], w: u64) {
+    let blocks = w / 16
+    for i in 0..blocks {
+        let l = std.simd.u8x16.load(y, 16 * i)
+        let c = std.simd.u8x16.load(uv, 16 * i)
+        rgb8(widen(l, false), chroma(c, 0, 2, 4, 6), chroma(c, 1, 3, 5, 7), mut dst, 64 * i)
+        rgb8(widen(l, true), chroma(c, 8, 10, 12, 14), chroma(c, 9, 11, 13, 15), mut dst, 64 * i + 32)
+    }
+    let x = blocks * 16
+    rgb_tail_nv12(y[x..w], uv[x..w], mut dst[4 * x..4 * w], (w - x) / 2)
+}
+
+/// The way back, for the viewer. `w` is even; rows share chroma in pairs from the first one.
+pub fn i420_to_bgrx(
+    y: [u8], y_stride: u64, u: [u8], v: [u8], uv_stride: u64, mut dst: [u8], dst_stride: u64, w: u64, h: u64,
+) -> i32 {
+    if w % 2 != 0 || w == 0 { return -1 }
+    for row in 0..h {
+        let s = row * y_stride
+        let c = row / 2 * uv_stride
+        let d = row * dst_stride
+        rgb_row_i420(y[s..s + w], u[c..c + w / 2], v[c..c + w / 2], mut dst[d..d + 4 * w], w)
+    }
+    0
+}
+
+pub fn nv12_to_bgrx(
+    y: [u8], y_stride: u64, uv: [u8], uv_stride: u64, mut dst: [u8], dst_stride: u64, w: u64, h: u64,
+) -> i32 {
+    if w % 2 != 0 || w == 0 { return -1 }
+    for row in 0..h {
+        let s = row * y_stride
+        let c = row / 2 * uv_stride
+        let d = row * dst_stride
+        rgb_row_nv12(y[s..s + w], uv[c..c + w], mut dst[d..d + 4 * w], w)
+    }
+    0
+}

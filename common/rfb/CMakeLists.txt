@@ -82,6 +82,30 @@ if(UNIX)
   target_link_libraries(rfbclient PRIVATE pthread)
 endif()
 
+if(HAVE_VIDEO)
+  target_sources(rfbserver PRIVATE VideoEncoder.cxx VideoStream.cxx)
+  target_sources(rfbclient PRIVATE LionVideoDecoder.cxx)
+  target_sources(rfb PRIVATE Stripes.cxx)
+  foreach(lib rfbserver rfbclient)
+    add_dependencies(${lib} lioncore)
+    target_include_directories(${lib} SYSTEM PUBLIC
+                               ${AVCODEC_INCLUDE_DIRS}
+                               ${AVUTIL_INCLUDE_DIRS}
+                               ${LIONCORE_INCLUDE_DIR})
+    target_link_libraries(${lib} PRIVATE ${LIONCORE_LIBRARIES}
+                          ${AVCODEC_LIBRARIES} ${AVUTIL_LIBRARIES})
+    if(UNIX)
+      target_link_libraries(${lib} PRIVATE pthread m)
+    endif()
+  endforeach()
+  if(APPLE)
+    target_sources(rfbserver PRIVATE VideoToolboxEncoder.cxx)
+    target_link_libraries(rfbserver PRIVATE "-framework VideoToolbox"
+                          "-framework CoreMedia" "-framework CoreVideo"
+                          "-framework CoreFoundation")
+  endif()
+endif()
+
 if(HAVE_H264)
   target_sources(rfbclient PRIVATE
                  H264Decoder.cxx H264DecoderContext.cxx)

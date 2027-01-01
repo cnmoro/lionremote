@@ -47,6 +47,9 @@
 #include <rfb/CSecurity.h>
 #include <rfb/Exception.h>
 #include <rfb/Security.h>
+#ifdef HAVE_VIDEO
+#include <rfb/VideoProtocol.h>
+#endif
 #include <rfb/fenceTypes.h>
 #include <rfb/obfuscate.h>
 #include <rfb/screenTypes.h>
@@ -101,6 +104,16 @@ CConn::CConn()
   supportsCursorPosition = true;
   supportsDesktopResize = true;
   supportsLEDState = true;
+
+#ifdef HAVE_VIDEO
+  supportsVideo = ::video;
+  if (::videoCodec == "h264")
+    videoCodec = rfb::videoCodecH264;
+  else if (::videoCodec == "hevc")
+    videoCodec = rfb::videoCodecHEVC;
+  else if (::videoCodec == "av1")
+    videoCodec = rfb::videoCodecAV1;
+#endif
 
 #ifdef HAVE_AUDIO
   // Only ask the server to send audio if there is a device that can

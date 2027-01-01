@@ -47,6 +47,9 @@
 #include <rfb/Security.h>
 #include <rfb/SecurityClient.h>
 #include <rfb/CConnection.h>
+#ifdef HAVE_VIDEO
+#include <rfb/LionVideoDecoder.h>
+#endif
 
 #define XK_MISCELLANY
 #define XK_XKB_KEYS
@@ -74,7 +77,7 @@ CConnection::CConnection()
   : csecurity(nullptr),
     supportsLocalCursor(false), supportsCursorPosition(false),
     supportsDesktopResize(false), supportsLEDState(false),
-    supportsAudio(false),
+    supportsAudio(false), supportsVideo(false), videoCodec(-1),
     is(nullptr), os(nullptr), reader_(nullptr), writer_(nullptr),
     shared(false),
     state_(RFBSTATE_UNINITIALISED),
@@ -1158,7 +1161,19 @@ void CConnection::updateEncodings()
 
   encodings.push_back(encodingCopyRect);
 
+#ifdef HAVE_VIDEO
+  if (supportsVideo) {
+    for (int i = 0; i < videoCodecMax; i++) {
+      if (videoCodec < 0 ? VideoDecoder::fast(i) :
+          i == videoCodec && VideoDecoder::supported(i))
+        encodings.push_back(pseudoEncodingLionCodec0 + i);
+    }
+  }
+#endif
+
   for (int i = encodingMax; i >= 0; i--) {
+    if (i == encodingLionVideo && !supportsVideo)
+      continue;
     if ((i != preferredEncoding) && Decoder::supported(i)) {
       if (noJpeg && i == encodingJPEG)
         continue;

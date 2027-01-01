@@ -1,0 +1,63 @@
+/// The C ABI. Each export only forwards, so tests and other Blood code use the plain functions.
+/// All state lives in structs the caller owns: a connection can be driven from any one thread.
+namespace lioncore.abi
+
+@export("lc_bgrx_to_nv12")
+pub fn c_nv12(
+    src: [u8], src_stride: u64, mut y: [u8], y_stride: u64, mut uv: [u8], uv_stride: u64, w: u64, h: u64,
+) -> i32 { lioncore.bgrx_to_nv12(src, src_stride, mut y, y_stride, mut uv, uv_stride, w, h) }
+
+@export("lc_bgrx_to_i420")
+pub fn c_i420(
+    src: [u8], src_stride: u64, mut y: [u8], y_stride: u64,
+    mut u: [u8], mut v: [u8], uv_stride: u64, w: u64, h: u64,
+) -> i32 { lioncore.bgrx_to_i420(src, src_stride, mut y, y_stride, mut u, mut v, uv_stride, w, h) }
+
+@export("lc_i420_to_bgrx")
+pub fn c_i420_back(
+    y: [u8], y_stride: u64, u: [u8], v: [u8], uv_stride: u64, mut dst: [u8], dst_stride: u64, w: u64, h: u64,
+) -> i32 { lioncore.i420_to_bgrx(y, y_stride, u, v, uv_stride, mut dst, dst_stride, w, h) }
+
+@export("lc_nv12_to_bgrx")
+pub fn c_nv12_back(
+    y: [u8], y_stride: u64, uv: [u8], uv_stride: u64, mut dst: [u8], dst_stride: u64, w: u64, h: u64,
+) -> i32 { lioncore.nv12_to_bgrx(y, y_stride, uv, uv_stride, mut dst, dst_stride, w, h) }
+
+@export("lc_fec_encode")
+pub fn c_fec_encode(mut slots: [u8], k: u64, blocks: u64, rows: u64, size: u64) -> i32 {
+    lioncore.fec_encode(mut slots, k, blocks, rows, size)
+}
+
+@export("lc_fec_recover")
+pub fn c_fec_recover(mut slots: [u8], mut present: [u8], k: u64, blocks: u64, rows: u64, size: u64) -> i32 {
+    lioncore.fec_recover(mut slots, mut present, k, blocks, rows, size)
+}
+
+@export("lc_fec_rows")
+pub fn c_fec_rows(k: u64, loss: f64, rtt_ms: f64) -> u32 { lioncore.fec_rows(k, loss, rtt_ms) }
+
+@export("lc_rate_init")
+pub fn c_rate_init(mut r: lioncore.Rate, start: f64, floor: f64, ceiling: f64) {
+    r = lioncore.rate_new(start, floor, ceiling)
+}
+
+@export("lc_rate_report")
+pub fn c_rate_report(mut r: lioncore.Rate, p: lioncore.Report) { lioncore.rate_report(mut r, p) }
+
+@export("lc_pace")
+pub fn c_pace(mut p: lioncore.Pacer, now_us: u64, bytes: u32, target: f64, gain: f64) -> u64 {
+    lioncore.pace(mut p, now_us, bytes, target, gain)
+}
+
+@export("lc_quality_init")
+pub fn c_quality_init(mut q: lioncore.Quality, best: f64, worst: f64) { q = lioncore.quality_new(best, worst) }
+
+@export("lc_quality_plan")
+pub fn c_quality_plan(
+    mut q: lioncore.Quality, now_ms: f64, target: f64, fps: f64, changed: f64, keyframe: bool,
+) -> lioncore.Plan { lioncore.quality_plan(mut q, now_ms, target, fps, changed, keyframe) }
+
+@export("lc_quality_result")
+pub fn c_quality_result(
+    mut q: lioncore.Quality, bytes: u32, target: f64, fps: f64, keyframe: bool, congested: bool,
+) { lioncore.quality_result(mut q, bytes, target, fps, keyframe, congested) }

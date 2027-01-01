@@ -37,6 +37,9 @@
 #ifdef HAVE_H264
 #include <rfb/H264Decoder.h>
 #endif
+#ifdef HAVE_VIDEO
+#include <rfb/LionVideoDecoder.h>
+#endif
 
 using namespace rfb;
 
@@ -81,6 +84,9 @@ bool Decoder::supported(int encoding)
 #ifdef HAVE_H264
   case encodingH264:
 #endif
+#ifdef HAVE_VIDEO
+  case encodingLionVideo:
+#endif
     return true;
   default:
     return false;
@@ -107,6 +113,10 @@ Decoder* Decoder::createDecoder(int encoding)
 #ifdef HAVE_H264
   case encodingH264:
     return new H264Decoder();
+#endif
+#ifdef HAVE_VIDEO
+  case encodingLionVideo:
+    return new LionVideoDecoder();
 #endif
   default:
     return nullptr;

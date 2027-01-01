@@ -56,6 +56,10 @@ namespace rfb {
 
     void forceRefresh(const core::Region& req);
 
+    // markLossy() schedules a lossless refresh for pixels that were
+    // sent with loss by somebody else, i.e. as video
+    void markLossy(const core::Region& region);
+
     void writeUpdate(const UpdateInfo& ui, const PixelBuffer* pb,
                      const RenderedCursor* renderedCursor);
 

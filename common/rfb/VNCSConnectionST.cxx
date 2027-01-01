@@ -29,6 +29,9 @@
 #include <core/string.h>
 #include <core/time.h>
 
+#include <algorithm>
+#include <vector>
+
 #include <rdr/FdInStream.h>
 #include <rdr/FdOutStream.h>
 
@@ -45,6 +48,9 @@
 #include <rfb/VNCServerST.h>
 #include <rfb/VNCSConnectionST.h>
 #include <rfb/encodings.h>
+#ifdef HAVE_VIDEO
+#include <rfb/VideoStream.h>
+#endif
 #include <rfb/screenTypes.h>
 #include <rfb/fenceTypes.h>
 #include <rfb/ledStates.h>
@@ -68,7 +74,11 @@ VNCSConnectionST::VNCSConnectionST(VNCServerST* server_, network::Socket *s,
     fenceDataLen(0), fenceData(nullptr), congestionTimer(this),
     losslessTimer(this), server(server_),
     updateRenderedCursor(false), removeRenderedCursor(false),
-    continuousUpdates(false), encodeManager(this), idleTimer(this),
+    continuousUpdates(false), encodeManager(this),
+#ifdef HAVE_VIDEO
+    videoTimer(this),
+#endif
+    idleTimer(this),
     pointerEventTime(0), clientHasCursor(false)
 {
 }
@@ -831,6 +841,10 @@ void VNCSConnectionST::handleTimeout(core::Timer* t)
     if ((t == &congestionTimer) ||
         (t == &losslessTimer))
       writeFramebufferUpdate();
+#ifdef HAVE_VIDEO
+    if (t == &videoTimer)
+      sendVideoFrame();
+#endif
   } catch (std::exception& e) {
     close(e.what());
   }
@@ -1045,11 +1059,26 @@ void VNCSConnectionST::writeDataUpdate()
     damagedCursorRegion.assign_union(ui.changed.intersect(renderedCursorRect));
   }
 
+#ifdef HAVE_VIDEO
+  // Only one frame at a time. Everything that changes until it is done
+  // goes in the next one, which is what keeps us from building a queue.
+  if (videoStream && videoStream->busy())
+    return;
+#endif
+
   // If we don't have a normal update, then try a lossless refresh
   if (ui.is_empty() && !writer()->needFakeUpdate()) {
     writeLosslessRefresh();
     return;
   }
+
+#ifdef HAVE_VIDEO
+  if (!ui.is_empty() && usesVideo() && writeVideoUpdate(ui, cursor)) {
+    updates.subtract(req);
+    requested.clear();
+    return;
+  }
+#endif
 
   // We have something to send, so let's get to it
 
@@ -1065,6 +1094,157 @@ void VNCSConnectionST::writeDataUpdate()
 
   requested.clear();
 }
+
+#ifdef HAVE_VIDEO
+bool VNCSConnectionST::usesVideo()
+{
+  unsigned codecs;
+
+  if (!rfb::Server::video)
+    return false;
+  if (videoStream)
+    return !videoStream->failed();
+
+  codecs = 0;
+  if (client.supportsEncoding(encodingLionVideo)) {
+    for (int i = 0; i < videoCodecMax; i++) {
+      if (client.supportsEncoding(pseudoEncodingLionCodec0 + i))
+        codecs |= 1u << i;
+    }
+  } else if (prefersH264()) {
+    codecs = 1u << videoCodecH264;
+  }
+  if (codecs == 0)
+    return false;
+
+  videoStream.reset(new VideoStream(codecs,
+                                    rfb::Server::videoEncoder.getValueStr(),
+                                    rfb::Server::frameRate));
+  return true;
+}
+
+// writeVideoUpdate() starts to encode an update as video. Returns false if
+// it is better sent in the classic way.
+
+bool VNCSConnectionST::writeVideoUpdate(const UpdateInfo& ui,
+                                        const RenderedCursor* cursor)
+{
+  const PixelBuffer* pb;
+  core::Region changed;
+  core::Rect cursorRect;
+  double bitrate;
+
+  pb = server->getPixelBuffer();
+  changed = ui.changed.union_(ui.copied);
+
+  // Typing or a blinking caret is a few hundred bytes without any loss,
+  // and quicker than a video frame
+  if (rfb::Server::videoSmallUpdates &&
+      client.supportsEncoding(encodingLionVideo)) {
+    int area = 0;
+    std::vector<core::Rect> rects;
+    changed.get_rects(&rects);
+    for (const core::Rect& r : rects)
+      area += r.area();
+    if (area <= pb->getRect().area() / 50) {
+      if (cursor != nullptr)
+        changed.assign_union(cursor->getEffectiveRect());
+      videoStream->damage(changed);
+      return false;
+    }
+  }
+
+  if (cursor != nullptr)
+    cursorRect = cursor->getEffectiveRect();
+
+  bitrate = congestion.getBandwidth() * 8.0 * 0.85;
+  bitrate = std::min(bitrate, rfb::Server::videoBitrate * 1e6);
+
+  videoStream->submit(pb, changed, cursor, cursorRect, bitrate);
+  if (videoStream->failed())
+    return false;
+
+  videoTimer.start(1);
+  return true;
+}
+
+// sendVideoFrame() is called regularly while a frame is being encoded
+
+void VNCSConnectionST::sendVideoFrame()
+{
+  std::unique_ptr<VideoFrame> frame;
+  core::Region region;
+
+  if (state() != RFBSTATE_NORMAL)
+    return;
+
+  frame = videoStream->take();
+  if (!frame) {
+    if (videoStream->busy()) {
+      videoTimer.repeat(1);
+    } else {
+      // The encoder broke, so send everything again without it
+      updates.add_changed(server->getPixelBuffer()->getRect());
+      writeFramebufferUpdate();
+    }
+    return;
+  }
+
+  if (frame->width != client.width() || frame->height != client.height()) {
+    // Resized in the meantime, and that refreshes everything anyway
+    videoStream->requestKey();
+    writeFramebufferUpdate();
+    return;
+  }
+
+  getOutStream()->cork(true);
+  writeRTTPing();
+  writeVideoRect(*frame);
+  writeRTTPing();
+  getOutStream()->cork(false);
+  congestion.updatePosition(getSock()->outStream().length());
+
+  if (client.supportsEncoding(encodingLionVideo)) {
+    for (const core::Rect& r : frame->rects)
+      region.assign_union(r);
+  } else {
+    region = server->getPixelBuffer()->getRect();
+  }
+  encodeManager.markLossy(region);
+
+  writeFramebufferUpdate();
+}
+
+void VNCSConnectionST::writeVideoRect(const VideoFrame& frame)
+{
+  core::Rect rect(0, 0, frame.width, frame.height);
+  rdr::OutStream* out = getOutStream();
+
+  writer()->writeFramebufferUpdateStart(1);
+  if (client.supportsEncoding(encodingLionVideo)) {
+    writer()->startRect(rect, encodingLionVideo);
+    out->writeU8(frame.codec);
+    out->writeU8(frame.key ? videoFlagKey : 0);
+    out->writeU16(frame.rects.size());
+    out->writeU32(frame.number);
+    out->writeU32(frame.data.size());
+    for (const core::Rect& r : frame.rects) {
+      out->writeU16(r.tl.x);
+      out->writeU16(r.tl.y);
+      out->writeU16(r.width());
+      out->writeU16(r.height());
+    }
+  } else {
+    writer()->startRect(rect, encodingH264);
+    out->writeU32(frame.data.size());
+    // A key frame comes with a new decoder context
+    out->writeU32(frame.key ? 1 : 0);
+  }
+  out->writeBytes(frame.data.data(), frame.data.size());
+  writer()->endRect();
+  writer()->writeFramebufferUpdateEnd();
+}
+#endif
 
 void VNCSConnectionST::writeLosslessRefresh()
 {

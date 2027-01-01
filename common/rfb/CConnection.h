@@ -323,6 +323,9 @@ namespace rfb {
     bool supportsDesktopResize;
     bool supportsLEDState;
     bool supportsAudio;
+    bool supportsVideo;
+    // A VideoCodec, or -1 for all that can be decoded quickly
+    int videoCodec;
 
   private:
     bool processVersionMsg();

@@ -65,6 +65,7 @@ SConnection::SConnection(network::Socket* s, AccessRights accessRights_)
     reader_(nullptr), writer_(nullptr), ssecurity(nullptr),
     authFailureTimer(this, &SConnection::handleAuthFailureTimeout),
     state_(RFBSTATE_UNINITIALISED), preferredEncoding(encodingRaw),
+    wantsH264(false),
     accessRights(accessRights_), hasRemoteClipboard(false),
     hasLocalClipboard(false),
     unsolicitedClipboardAttempt(false)
@@ -408,6 +409,19 @@ void SConnection::setEncodings(int nEncodings, const int32_t* encodings)
       preferredEncoding = encodings[i];
       break;
     }
+  }
+
+  // H.264 isn't used just because a client can decode it, only if it
+  // was put ahead of everything else
+  wantsH264 = false;
+  for (i = 0;i < nEncodings;i++) {
+    if (encodings[i] == encodingH264) {
+      wantsH264 = true;
+      break;
+    }
+    if (EncodeManager::supported(encodings[i]) &&
+        encodings[i] != encodingRaw)
+      break;
   }
 
   firstFence = !client.supportsFence();

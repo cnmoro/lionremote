@@ -1,0 +1,56 @@
+namespace lioncore
+
+priv fn sample(mut t: std.Tape, k: u64, parity: u64, size: u64) -> Vec<u8> {
+    let slots: Vec<u8> = []
+    for _i in 0..k * size { slots.push(t.pick(256).to_u8()) }
+    for _i in 0..parity * size { slots.push(0) }
+    slots
+}
+
+test "every non-zero element has an inverse" {
+    for a in 1..256u64 { assert gf_mul(a.to_u8(), gf_inv(a.to_u8())) == 1 }
+}
+
+test "any losses up to the parity rows are repaired exactly" (seed: u64, mut t: std.Tape) {
+    let blocks = 1 + t.pick(3)
+    let k = blocks + t.pick(12)
+    let rows = 1 + t.pick(3)
+    let size = 1 + t.pick(40)
+    let slots = sample(mut t, k, blocks * rows, size)
+    assert fec_encode(mut slots, k, blocks, rows, size) == 0
+    let original = slots.clone()
+    let present: Vec<u8> = Vec.filled(k + blocks * rows, 1)
+    for block in 0..blocks {
+        for _n in 0..rows {
+            let members = block_len(k, blocks, block) + rows
+            let pick = t.pick(members)
+            let slot = if pick < members - rows { pick * blocks + block } else { k + (pick + rows - members) * blocks + block }
+            present[slot] = 0
+            for b in 0..size { slots[slot * size + b] = 0xEE }
+        }
+    }
+    assert fec_recover(mut slots, mut present, k, blocks, rows, size) == 0
+    for i in 0..k * size { assert slots[i] == original[i] }
+}
+
+test "too many losses are reported, not guessed" (seed: u64, mut t: std.Tape) {
+    let slots = sample(mut t, 6, 2, 8)
+    assert fec_encode(mut slots, 6, 1, 2, 8) == 0
+    let present: Vec<u8> = Vec.filled(8, 1)
+    present[0] = 0; present[2] = 0; present[5] = 0
+    assert fec_recover(mut slots, mut present, 6, 1, 2, 8) == 3
+}
+
+test "impossible layouts are refused" {
+    let slots: Vec<u8> = Vec.filled(64, 0)
+    assert fec_encode(mut slots, 0, 1, 1, 8) == -1
+    assert fec_encode(mut slots, 8, 1, 1, 8) == -1
+    assert fec_encode(mut slots, 4, 1, 17, 8) == -1
+}
+
+test "parity grows with loss and disappears on a clean LAN" {
+    assert fec_rows(40, 0.0, 1.0) == 0
+    assert fec_rows(40, 0.0, 40.0) == 1
+    assert fec_rows(40, 0.05, 40.0) > fec_rows(40, 0.01, 40.0)
+    assert fec_rows(64, 0.5, 40.0) == 16
+}

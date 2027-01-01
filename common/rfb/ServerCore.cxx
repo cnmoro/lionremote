@@ -60,6 +60,28 @@ core::IntParameter rfb::Server::frameRate
 ("FrameRate",
  _("The maximum number of updates per second sent to each client"),
  60, 0, INT_MAX);
+#ifdef HAVE_VIDEO
+core::BoolParameter rfb::Server::video
+("Video",
+ _("Send moving parts of the desktop as a video stream to viewers that "
+   "support it"),
+ true);
+core::StringParameter rfb::Server::videoEncoder
+("VideoEncoder",
+ _("The video encoder to use, such as h264_nvenc, hevc_vaapi or libx264 "
+   "(auto picks the fastest one that works)"),
+ "auto");
+core::IntParameter rfb::Server::videoBitrate
+("VideoBitrate",
+ _("The highest video bitrate in Mbit/s. The network often allows less, "
+   "which is detected automatically."),
+ 100, 1, 1000);
+core::BoolParameter rfb::Server::videoSmallUpdates
+("VideoSmallUpdates",
+ _("Send small changes, such as typed text, losslessly instead of as "
+   "video"),
+ true);
+#endif
 core::BoolParameter rfb::Server::protocol3_3
 ("Protocol3.3",
  _("Always use protocol version 3.3 for backwards compatibility with "

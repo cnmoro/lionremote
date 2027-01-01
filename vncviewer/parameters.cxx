@@ -101,6 +101,21 @@ core::StringParameter
 core::AliasParameter
   passwd("passwd", &passwordFile);
 
+#ifdef HAVE_VIDEO
+core::BoolParameter
+  video("Video",
+        _("Receive moving parts of the desktop as a video stream, if the "
+          "server supports it"),
+        true);
+core::EnumParameter
+  videoCodec("VideoCodec",
+             core::format(
+               "%s (%s)",
+               _("The video codec to ask for, auto allows all that this "
+                 "computer decodes quickly"),
+               "auto, h264, hevc, av1").c_str(),
+             {"auto", "h264", "hevc", "av1"}, "auto");
+#endif
 core::BoolParameter
   autoSelect("AutoSelect",
              _("Auto select pixel format and encoding"),
@@ -279,6 +294,10 @@ static core::Parameter* parameterArray[] = {
   &playAudio,
 #endif
   /* Compression */
+#ifdef HAVE_VIDEO
+  &video,
+  &videoCodec,
+#endif
   &autoSelect,
   &fullColour,
   &lowColourLevel,

@@ -174,6 +174,7 @@ namespace rfb {
     bool needRenderedCursor();
     void startFrameClock();
     void stopFrameClock();
+    void scheduleUpdate();
     void writeUpdate();
 
     bool getComparerState();
@@ -213,6 +214,10 @@ namespace rfb {
 
     uint64_t msc, queuedMsc;
     core::Timer frameTimer;
+
+    // When to send pending changes, in milliseconds
+    core::Timer updateTimer;
+    double firstDamage, lastDamage, lastUpdate;
   };
 
 };

@@ -1,0 +1,91 @@
+namespace lioncore
+
+priv fn solid(b: u8, g: u8, r: u8) -> Vec<u8> {
+    let src: Vec<u8> = []
+    for _i in 0..4 { src.push(b); src.push(g); src.push(r); src.push(0) }
+    src
+}
+
+priv fn yuv_of(b: u8, g: u8, r: u8) -> (u8, u8, u8) {
+    let y: Vec<u8> = Vec.filled(4, 0)
+    let uv: Vec<u8> = Vec.filled(2, 0)
+    assert bgrx_to_nv12(solid(b, g, r), 8, mut y, 2, mut uv, 2, 2, 2) == 0
+    assert y[0] == y[1] && y[1] == y[2] && y[2] == y[3]
+    (y[0], uv[0], uv[1])
+}
+
+test "greys have neutral chroma and the limited range ends" {
+    assert yuv_of(0, 0, 0) == (16, 128, 128)
+    assert yuv_of(255, 255, 255) == (235, 128, 128)
+}
+
+test "pure blue and red push their own chroma to the top" {
+    assert yuv_of(255, 0, 0).1 == 240
+    assert yuv_of(0, 0, 255).2 == 240
+}
+
+test "planar output matches the interleaved one" (seed: u64, mut t: std.Tape) {
+    let src: Vec<u8> = []
+    for _i in 0..8 * 4 * 4 { src.push(t.pick(256).to_u8()) }
+    let y1: Vec<u8> = Vec.filled(32, 0)
+    let y2: Vec<u8> = Vec.filled(32, 0)
+    let uv: Vec<u8> = Vec.filled(16, 0)
+    let u: Vec<u8> = Vec.filled(8, 0)
+    let v: Vec<u8> = Vec.filled(8, 0)
+    assert bgrx_to_nv12(src, 32, mut y1, 8, mut uv, 8, 8, 4) == 0
+    assert bgrx_to_i420(src, 32, mut y2, 8, mut u, mut v, 4, 8, 4) == 0
+    for i in 0..32 { assert y1[i] == y2[i] }
+    for i in 0..8 { assert uv[2 * i] == u[i] && uv[2 * i + 1] == v[i] }
+}
+
+test "odd sizes are refused" {
+    let y: Vec<u8> = Vec.filled(4, 0)
+    let uv: Vec<u8> = Vec.filled(2, 0)
+    assert bgrx_to_nv12(solid(1, 2, 3), 8, mut y, 2, mut uv, 2, 1, 2) == -1
+}
+
+test "smooth colours survive the round trip" (seed: u64, mut t: std.Tape) {
+    let b = t.pick(256).to_u8()
+    let g = t.pick(256).to_u8()
+    let r = t.pick(256).to_u8()
+    let y: Vec<u8> = Vec.filled(4, 0)
+    let uv: Vec<u8> = Vec.filled(2, 0)
+    assert bgrx_to_nv12(solid(b, g, r), 8, mut y, 2, mut uv, 2, 2, 2) == 0
+    let back: Vec<u8> = Vec.filled(16, 0)
+    assert nv12_to_bgrx(y, 2, uv, 2, mut back, 8, 2, 2) == 0
+    let planar: Vec<u8> = Vec.filled(16, 0)
+    assert i420_to_bgrx(y, 2, uv[0..1], uv[1..2], 1, mut planar, 8, 2, 2) == 0
+    assert back == planar
+    for (got, want) in [(back[0], b), (back[1], g), (back[2], r)] {
+        assert (got.to_i64() - want.to_i64()).abs() <= 4
+    }
+}
+
+test "vectors and the rest of the row agree" (seed: u64, mut t: std.Tape) {
+    // 50 pixels: one or three blocks, and a tail
+    let w = 50
+    let y: Vec<u8> = Vec.filled(2 * w, 0)
+    let u: Vec<u8> = Vec.filled(w / 2, 0)
+    let v: Vec<u8> = Vec.filled(w / 2, 0)
+    let uv: Vec<u8> = Vec.filled(w, 0)
+    for i in 0..2 * w { y[i] = t.pick(256).to_u8() }
+    for i in 0..w / 2 {
+        u[i] = t.pick(256).to_u8()
+        v[i] = t.pick(256).to_u8()
+        uv[2 * i] = u[i]
+        uv[2 * i + 1] = v[i]
+    }
+    let planar: Vec<u8> = Vec.filled(8 * w, 0)
+    let packed: Vec<u8> = Vec.filled(8 * w, 0)
+    assert i420_to_bgrx(y, w, u, v, w / 2, mut planar, 4 * w, w, 2) == 0
+    assert nv12_to_bgrx(y, w, uv, w, mut packed, 4 * w, w, 2) == 0
+    for i in 0..8 * w {
+        assert (planar[i].to_i64() - packed[i].to_i64()).abs() <= 2
+    }
+    // Two pixels are always the slow way
+    for p in 0..w / 2 {
+        let two: Vec<u8> = Vec.filled(8, 0)
+        assert i420_to_bgrx(y[2 * p..2 * p + 2], 2, u[p..p + 1], v[p..p + 1], 1, mut two, 8, 2, 1) == 0
+        for i in 0..8 { assert (two[i].to_i64() - packed[8 * p + i].to_i64()).abs() <= 2 }
+    }
+}

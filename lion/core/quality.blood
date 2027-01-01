@@ -1,0 +1,69 @@
+/// Picks the encoder's quality so the picture is as sharp as the link allows, frame by frame.
+///
+/// A video encoder's own rate control plans for film: it saves bits now to spend them later. On a
+/// desktop that means seconds of blur after opening a window. Here the encoder always runs at a
+/// constant quality with a hard size cap, and this controller moves the quality instead. The size
+/// of a frame roughly halves for every 6 steps of quantizer, which turns "we are 2x over budget"
+/// directly into "+6".
+namespace lioncore
+
+@repr(C)
+@derive(Copy)
+pub struct Quality {
+    /// The H.264-style constant quality, lower is sharper.
+    pub cq: f64
+    pub best: f64
+    pub worst: f64
+    /// Average bytes per frame while the picture keeps moving.
+    pub average: f64
+    pub last_ms: f64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Plan {
+    /// Quality for the next frame.
+    pub cq: f64
+    /// Bits per second and bits for the encoder's cap.
+    pub bitrate: f64
+    pub buffer: f64
+}
+
+pub fn quality_new(best: f64, worst: f64) -> Quality {
+    Quality { cq: best + 0.35 * (worst - best), best, worst, average: 0.0, last_ms: 0.0 }
+}
+
+/// Plans the next frame. `changed` is the fraction of the screen that is new, 0..1.
+pub fn quality_plan(mut q: Quality, now_ms: f64, target: f64, fps: f64, changed: f64, keyframe: bool) -> Plan {
+    let quiet = if q.last_ms == 0.0 { 1000.0 } else { now_ms - q.last_ms }
+    // After a pause the link is empty, so a single change can use the time that went by.
+    if quiet > 250.0 {
+        q.average = 0.0
+        let relaxed = q.cq - quiet / 250.0
+        q.cq = std.f64.clamp(relaxed, q.best, q.worst)
+    }
+    q.last_ms = now_ms
+    let cq = if keyframe { std.f64.clamp(q.cq + 2.0, q.best, q.worst) } else { q.cq }
+    // One frame may take up to this many intervals on the wire. A small change must not wait for
+    // a big budget, and a full-screen one is allowed to be a little late to avoid a blurry flash.
+    let intervals = if keyframe { 4.0 } else { 1.5 + 1.5 * std.f64.clamp(changed, 0.0, 1.0) }
+    Plan { cq, bitrate: target, buffer: std.f64.max(target / std.f64.max(fps, 1.0) * intervals, 80000.0) }
+}
+
+/// Learns from the size of the frame that came out.
+pub fn quality_result(mut q: Quality, bytes: u32, target: f64, fps: f64, keyframe: bool, congested: bool) {
+    if keyframe { return }
+    let size = std.f64.max(bytes.to_f64(), 1.0)
+    // Reacts to a growing frame at once, and believes a shrinking one slowly.
+    q.average = if q.average == 0.0 || size > q.average { q.average + (size - q.average) * 0.5 } else { q.average + (size - q.average) * 0.1 }
+    let budget = std.f64.max(target / std.f64.max(fps, 1.0) / 8.0 * 0.85, 1.0)
+    let over = 6.0 * std.f64.log2(q.average / budget)
+    let step = if over > 0.0 {
+        std.f64.min(over * 0.5, 4.0)
+    } else if congested {
+        0.0
+    } else {
+        std.f64.max((over + 1.5) * 0.08, -0.6).min(0.0)
+    }
+    q.cq = std.f64.clamp(q.cq + step, q.best, q.worst)
+}

@@ -45,6 +45,10 @@ extern core::EnumParameter cursorType;
 
 extern core::StringParameter passwordFile;
 
+#ifdef HAVE_VIDEO
+extern core::BoolParameter video;
+extern core::EnumParameter videoCodec;
+#endif
 extern core::BoolParameter autoSelect;
 extern core::BoolParameter fullColour;
 extern core::AliasParameter fullColourAlias;

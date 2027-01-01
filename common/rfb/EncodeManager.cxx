@@ -305,6 +305,15 @@ void EncodeManager::forceRefresh(const core::Region& req)
     pendingRefreshRegion.assign_union(req);
 }
 
+void EncodeManager::markLossy(const core::Region& region)
+{
+  lossyRegion.assign_union(region);
+  pendingRefreshRegion.assign_subtract(region);
+  recentlyChangedRegion.assign_union(region);
+  if (!recentChangeTimer.isStarted())
+    recentChangeTimer.start(RecentChangeTimeout);
+}
+
 void EncodeManager::writeUpdate(const UpdateInfo& ui, const PixelBuffer* pb,
                                 const RenderedCursor* renderedCursor)
 {

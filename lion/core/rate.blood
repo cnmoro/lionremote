@@ -1,0 +1,128 @@
+/// How fast the network can take our data, learned from what the receiver reports back.
+///
+/// Three signals feed one number, `target`:
+/// - queueing delay: time packets spend waiting beyond the best case. It rises before loss does,
+///   so it is the main brake, and it is what keeps the mouse feeling attached to the picture.
+/// - loss: only matters once it is more than FEC and retransmission can hide.
+/// - delivery rate: what really arrived. A desktop is silent most of the time, so a low delivery
+///   rate says nothing about the link unless we were trying to fill it.
+namespace lioncore
+
+/// Rates are in bits per second, times in milliseconds.
+@repr(C)
+@derive(Copy)
+pub struct Rate {
+    pub target: f64
+    pub floor: f64
+    pub ceiling: f64
+    pub loss: f64
+    pub queue_ms: f64
+    pub rtt_ms: f64
+    pub delivered: f64
+    pub last_ms: f64
+    pub hold_until_ms: f64
+    /// The rate at which the link last pushed back; growth slows down near it.
+    pub knee: f64
+    /// 1 until the first congestion: doubles every round trip.
+    pub starting: u32
+    pub congested: u32
+}
+
+/// What the receiver saw since its last report.
+@repr(C)
+@derive(Copy)
+pub struct Report {
+    pub now_ms: f64
+    pub rtt_ms: f64
+    /// Delay above the smallest one seen lately.
+    pub queue_ms: f64
+    /// Bits per second that arrived.
+    pub delivered: f64
+    /// Bits per second we offered in the same period.
+    pub offered: f64
+    /// Packets lost and expected, before repair.
+    pub lost: f64
+    pub expected: f64
+}
+
+pub fn rate_new(start: f64, floor: f64, ceiling: f64) -> Rate {
+    Rate {
+        target: std.f64.clamp(start, floor, ceiling), floor, ceiling, loss: 0.0, queue_ms: 0.0, rtt_ms: 50.0,
+        delivered: 0.0, last_ms: 0.0, hold_until_ms: 0.0, knee: 0.0, starting: 1, congested: 0,
+    }
+}
+
+priv fn smooth(old: f64, new: f64, weight: f64) -> f64 { old + (new - old) * weight }
+
+pub fn rate_report(mut r: Rate, p: Report) {
+    let first = r.last_ms == 0.0
+    let elapsed = if first { 0.0 } else { std.f64.clamp(p.now_ms - r.last_ms, 0.0, 1000.0) }
+    r.last_ms = p.now_ms
+    r.rtt_ms = if first { p.rtt_ms } else { smooth(r.rtt_ms, p.rtt_ms, 0.2) }
+    r.queue_ms = if first { p.queue_ms } else { smooth(r.queue_ms, p.queue_ms, 0.4) }
+    if p.expected > 0.0 {
+        // Few packets say little, so their weight grows with the count.
+        let weight = std.f64.min(0.3, p.expected / (p.expected + 200.0))
+        r.loss = smooth(r.loss, std.f64.clamp(p.lost / p.expected, 0.0, 1.0), weight)
+    }
+    r.delivered = p.delivered
+
+    // A long path has more natural jitter, so it gets more room before we call it a queue.
+    let limit = std.f64.clamp(8.0 + 0.15 * r.rtt_ms, 10.0, 40.0)
+    let queued = p.queue_ms > limit && r.queue_ms > 0.7 * limit
+    let lossy = r.loss > 0.10
+    let busy = p.offered > 0.6 * r.target
+    r.congested = if queued || lossy { 1 } else { 0 }
+
+    if queued || lossy {
+        if p.now_ms < r.hold_until_ms { return }
+        r.starting = 0
+        let severity = std.f64.clamp(p.queue_ms / limit, 1.0, 3.0)
+        let cut = if queued { 0.95 - 0.1 * (severity - 1.0) } else { 1.0 - 0.5 * r.loss }
+        // What arrived while the queue was building is the link's real capacity. When we were not
+        // the ones filling it, that number is meaningless and we only back off from our own target.
+        let base = if busy && p.delivered > 0.0 { std.f64.min(p.delivered, r.target) } else { r.target }
+        r.knee = base
+        r.target = std.f64.clamp(base * cut, r.floor, r.ceiling)
+        // Give the queue a round trip to drain before judging the new rate.
+        r.hold_until_ms = p.now_ms + std.f64.max(50.0, r.rtt_ms)
+        return
+    }
+    // An idle sender learns nothing about the link, so an unused target does not grow.
+    if !busy || p.now_ms < r.hold_until_ms { return }
+    let rounds = elapsed / std.f64.max(20.0, r.rtt_ms)
+    let growth = if r.starting == 1 {
+        std.f64.min(rounds, 1.0)
+    } else if r.knee > 0.0 && r.target > 0.85 * r.knee && r.target < 1.1 * r.knee {
+        0.03 * std.f64.min(rounds, 1.0)
+    } else {
+        0.12 * std.f64.min(rounds, 1.0)
+    }
+    r.target = std.f64.clamp(r.target * (1.0 + growth), r.floor, r.ceiling)
+}
+
+/// Spaces datagrams out so a large frame does not overflow a router's queue on its own.
+@repr(C)
+@derive(Copy)
+pub struct Pacer {
+    pub credit: f64
+    pub last_us: u64
+}
+
+/// Takes `bytes` from the bucket. Returns how many microseconds to wait before sending them.
+/// The bucket fills at `gain` times the target, so a frame leaves well inside its interval.
+pub fn pace(mut p: Pacer, now_us: u64, bytes: u32, target: f64, gain: f64) -> u64 {
+    let rate = std.f64.max(target * gain, 1000000.0) / 8000000.0
+    // At most 2 ms or 16 packets of burst: enough for timer slack, too little to hurt a queue.
+    let burst = std.f64.max(rate * 2000.0, 20000.0)
+    let gone = if p.last_us == 0 || now_us < p.last_us { 0u64 } else { now_us - p.last_us }
+    let credit = if p.last_us == 0 { burst } else { std.f64.min(burst, p.credit + gone.to_f64() * rate) }
+    p.last_us = now_us
+    let need = bytes.to_f64()
+    if credit >= need {
+        p.credit = credit - need
+        return 0
+    }
+    p.credit = credit
+    std.f64.ceil((need - credit) / rate).to_u64() + 1
+}

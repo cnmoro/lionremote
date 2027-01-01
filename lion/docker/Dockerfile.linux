@@ -1,0 +1,19 @@
+# Build environment for LionRemote on Linux (amd64 and arm64).
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources \
+ && apt-get update && apt-get install -y --no-install-recommends \
+    build-essential cmake ninja-build pkg-config git ca-certificates curl \
+    clang-18 lld-18 nasm gettext autoconf automake libtool dpkg-dev file \
+    libfltk1.3-dev fluid libpixman-1-dev libjpeg-turbo8-dev \
+    libgnutls28-dev nettle-dev libgmp-dev \
+    libxtst-dev libxdamage-dev libxfixes-dev libxrandr-dev libxi-dev \
+    libpam0g-dev libsystemd-dev libpwquality-dev libpulse-dev \
+    uuid-dev libglib2.0-dev libpipewire-0.3-dev libwayland-dev libxkbcommon-dev \
+    libavcodec-dev libavutil-dev libswscale-dev libx264-dev libva-dev libdrm-dev libgtest-dev \
+    libfontconfig1-dev libxft-dev \
+    xvfb x11-utils x11-apps x11-xserver-utils xauth xterm ffmpeg python3 iproute2 imagemagick xdotool \
+ && apt-get build-dep -y --no-install-recommends xorg-server \
+ && apt-get install -y --no-install-recommends xorg-server-source \
+ && ln -sf /usr/bin/clang-18 /usr/local/bin/clang && ln -sf /usr/bin/ld.lld-18 /usr/local/bin/ld.lld \
+ && rm -rf /var/lib/apt/lists/*

@@ -31,6 +31,9 @@ namespace rfb {
   const int encodingJPEG = 21;
   const int encodingH264 = 50;
 
+  // LionRemote-specific, see VideoProtocol.h
+  const int encodingLionVideo = 200;
+
   const int encodingMax = 255;
 
   const int pseudoEncodingXCursor = -240;
@@ -70,6 +73,10 @@ namespace rfb {
 
   // UltraVNC-specific
   const int pseudoEncodingExtendedClipboard = 0xC0A1E5CE;
+
+  // LionRemote-specific. The client sends one for each codec it can
+  // decode: pseudoEncodingLionCodec0 + VideoCodec
+  const int pseudoEncodingLionCodec0 = 0x4C494F00;
 
   int encodingNum(const char* name);
   const char* encodingName(int num);

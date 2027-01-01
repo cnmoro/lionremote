@@ -155,6 +155,9 @@ namespace rfb {
 
     int32_t getPreferredEncoding() { return preferredEncoding; }
 
+    // True if the client prefers standard H.264 over everything else
+    bool prefersH264() { return wantsH264; }
+
   protected:
 
     // Overridden from SMsgHandler
@@ -304,6 +307,7 @@ namespace rfb {
 
     stateEnum state_;
     int32_t preferredEncoding;
+    bool wantsH264;
     AccessRights accessRights;
     std::string userName;
 

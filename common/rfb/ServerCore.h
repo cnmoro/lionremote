@@ -37,6 +37,12 @@ namespace rfb {
     static core::IntParameter maxIdleTime;
     static core::IntParameter compareFB;
     static core::IntParameter frameRate;
+#ifdef HAVE_VIDEO
+    static core::BoolParameter video;
+    static core::StringParameter videoEncoder;
+    static core::IntParameter videoBitrate;
+    static core::BoolParameter videoSmallUpdates;
+#endif
     static core::BoolParameter protocol3_3;
     static core::BoolParameter alwaysShared;
     static core::BoolParameter neverShared;

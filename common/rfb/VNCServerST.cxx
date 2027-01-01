@@ -53,6 +53,10 @@
 #endif
 
 #include <assert.h>
+#include <math.h>
+
+#include <algorithm>
+#include <chrono>
 #include <stdlib.h>
 
 #include <core/LogWriter.h>
@@ -79,6 +83,16 @@ static const size_t MAX_UNAUTH_CLIENTS = 40;
 
 using namespace rfb;
 
+// An application that has been quiet for this long is done with its frame
+static const int settleMs = 2;
+
+static double nowMs()
+{
+  using namespace std::chrono;
+  return duration<double, std::milli>(
+    steady_clock::now().time_since_epoch()).count();
+}
+
 static core::LogWriter slog("VNCServerST");
 static core::LogWriter connectionsLog("Connections");
 
@@ -97,7 +111,8 @@ VNCServerST::VNCServerST(const char* name_, SDesktop* desktop_)
     renderedCursorInvalid(false),
     keyRemapper(&KeyRemapper::defInstance),
     idleTimer(this), disconnectTimer(this), connectTimer(this),
-    msc(0), queuedMsc(0), frameTimer(this)
+    msc(0), queuedMsc(0), frameTimer(this), updateTimer(this),
+    firstDamage(0), lastDamage(0), lastUpdate(0)
 {
   slog.debug("Creating single-threaded server %s", name.c_str());
 
@@ -271,6 +286,7 @@ void VNCServerST::blockUpdates()
   blockCounter++;
 
   stopFrameClock();
+  updateTimer.stop();
 }
 
 void VNCServerST::unblockUpdates()
@@ -279,9 +295,11 @@ void VNCServerST::unblockUpdates()
 
   blockCounter--;
 
-  // Restart the frame clock in case we have updates
-  if (blockCounter == 0)
+  // Restart the clocks in case we have updates
+  if (blockCounter == 0) {
     startFrameClock();
+    scheduleUpdate();
+  }
 }
 
 uint64_t VNCServerST::getMsc()
@@ -487,7 +505,7 @@ void VNCServerST::add_changed(const core::Region& region)
     return;
 
   comparer->add_changed(region);
-  startFrameClock();
+  scheduleUpdate();
 }
 
 void VNCServerST::add_copied(const core::Region& dest,
@@ -497,7 +515,7 @@ void VNCServerST::add_copied(const core::Region& dest,
     return;
 
   comparer->add_copied(dest, delta);
-  startFrameClock();
+  scheduleUpdate();
 }
 
 void VNCServerST::setCursor(int width, int height,
@@ -725,14 +743,10 @@ void VNCServerST::handleTimeout(core::Timer* t)
   if (t == &frameTimer) {
     int timeout;
 
-    // We keep running until we go a full interval without any updates,
-    // or there are no active clients anymore
-    if (!desktopStarted ||
-        ((comparer != nullptr) && comparer->is_empty())) {
-      // Unless something waits for us to advance the frame count
-      if (queuedMsc < msc)
-        return;
-    }
+    // We only run while something waits for the frame count to advance.
+    // Updates have a clock of their own, see scheduleUpdate().
+    if (queuedMsc < msc)
+      return;
 
     // If this is the first iteration then we need to adjust the timeout
     timeout = 1000/rfb::Server::frameRate;
@@ -743,12 +757,27 @@ void VNCServerST::handleTimeout(core::Timer* t)
 
     frameTimer.repeat(timeout);
 
-    if (desktopStarted &&
-        ((comparer != nullptr) && !comparer->is_empty()))
-      writeUpdate();
-
     msc++;
     desktop->frameTick(msc);
+  } else if (t == &updateTimer) {
+    double now = nowMs();
+    double interval = 1000.0 / rfb::Server::frameRate;
+
+    if (!desktopStarted || comparer == nullptr || comparer->is_empty())
+      return;
+
+    // Still drawing? Then a complete picture is worth a short wait.
+    if (now - lastDamage < settleMs && now - firstDamage < interval / 2) {
+      updateTimer.start(1);
+      return;
+    }
+
+    writeUpdate();
+
+    // This is the schedule rather than the real time. The slack makes
+    // sure that an application which draws at exactly our frame rate
+    // never has to wait for it.
+    lastUpdate = std::max(lastUpdate + interval, now - interval);
   } else if (t == &idleTimer) {
     slog.info(_("Maximum idle time reached, exiting"));
     desktop->terminate();
@@ -869,11 +898,8 @@ void VNCServerST::startFrameClock()
     return;
 
   // Anyone actually interested in frames?
-  if (!desktopStarted ||
-      ((comparer != nullptr) && comparer->is_empty())) {
-    if (queuedMsc < msc)
-      return;
-  }
+  if (queuedMsc < msc)
+    return;
 
   // Run the frame clock very slowly if there are no clients to actually
   // send updates to
@@ -893,15 +919,39 @@ void VNCServerST::stopFrameClock()
   frameTimer.stop();
 }
 
+// scheduleUpdate() is called for every change. Instead of sending changes
+// on a fixed clock, which makes them wait for half an interval on average,
+// we send them as soon as the application is done drawing. Only an
+// application that draws faster than the frame rate has to wait.
+
+void VNCServerST::scheduleUpdate()
+{
+  double now;
+
+  if (comparer == nullptr || comparer->is_empty())
+    return;
+
+  now = nowMs();
+  lastDamage = now;
+
+  if (updateTimer.isStarted() || blockCounter > 0 || !desktopStarted)
+    return;
+
+  firstDamage = now;
+  updateTimer.start(std::max((int)ceil(lastUpdate - now +
+                                       1000.0 / rfb::Server::frameRate),
+                             settleMs));
+}
+
 int VNCServerST::msToNextUpdate()
 {
   // FIXME: If the application is updating slower than frameRate then
   //        we could allow the clients more time here
 
-  if (!frameTimer.isStarted())
+  if (!updateTimer.isStarted())
     return 1000/rfb::Server::frameRate/2;
   else
-    return frameTimer.getRemainingMs();
+    return updateTimer.getRemainingMs();
 }
 
 // writeUpdate() is called on a regular interval in order to see what

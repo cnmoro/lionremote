@@ -1,0 +1,183 @@
+/// Reed-Solomon erasure coding over GF(256), so one lost datagram costs no round trip.
+///
+/// A video frame is `k` data packets of `size` bytes, followed by parity packets, all in one
+/// buffer of equal slots. Packets are dealt round-robin into `blocks` blocks: data packet `i`
+/// belongs to block `i % blocks`, and parity packet `p` to block `p % blocks`, row `p / blocks`.
+/// Dealing them out means a burst of losses is shared by all blocks. Any block survives as many
+/// losses as it has parity rows.
+namespace lioncore
+
+/// Most data packets in one block. Cauchy points need `MAX_ROWS + MAX_BLOCK <= 256`.
+pub const MAX_BLOCK: u64 = 64
+pub const MAX_ROWS: u64 = 16
+
+@overflow(wrap)
+priv fn gf_mul(a: u8, b: u8) -> u8 {
+    let x = a.to_u32()
+    let y = b.to_u32()
+    let acc: u32 = 0
+    for _bit in 0..8 {
+        if y & 1 == 1 { acc = acc ^ x }
+        y = y >> 1
+        x = x << 1
+        if x & 0x100 != 0 { x = x ^ 0x11d }
+    }
+    acc.to_u8()
+}
+
+/// a^254, the inverse of every non-zero element.
+priv fn gf_inv(a: u8) -> u8 {
+    let result: u8 = 1
+    let square = a
+    for _bit in 0..7 {
+        square = gf_mul(square, square)
+        result = gf_mul(result, square)
+    }
+    result
+}
+
+/// The Cauchy coefficient for parity `row` and data `column`. Every square submatrix is
+/// invertible, which is what lets any rows repair any columns.
+priv fn coefficient(row: u64, column: u64) -> u8 {
+    gf_inv((row ^ (MAX_ROWS + column)).to_u8())
+}
+
+/// slots[to] ^= factor * slots[from], using one 16-entry table per nibble.
+@overflow(wrap)
+priv fn add_scaled(mut slots: [u8], to: u64, from: u64, size: u64, factor: u8) {
+    if factor == 0 { return }
+    let low: [u8; 16] = [0; 16]
+    let high: [u8; 16] = [0; 16]
+    for i in 0..16u64 {
+        low[i] = gf_mul(factor, i.to_u8())
+        high[i] = gf_mul(factor, (i << 4).to_u8())
+    }
+    let tl = std.simd.u8x16.from_array(low)
+    let th = std.simd.u8x16.from_array(high)
+    let mask = std.simd.u8x16.splat(15)
+    let at: u64 = 0
+    while at + 16 <= size {
+        let s = std.simd.u8x16.load_slice(slots, from + at)
+        let d = std.simd.u8x16.load_slice(slots, to + at)
+        let product = std.simd.u8x16.swizzle(tl, s & mask) ^ std.simd.u8x16.swizzle(th, (s >> 4) & mask)
+        std.simd.u8x16.store_slice(d ^ product, mut slots, to + at)
+        at += 16
+    }
+    while at < size {
+        slots[to + at] = slots[to + at] ^ gf_mul(factor, slots[from + at])
+        at += 1
+    }
+}
+
+priv fn clear_slot(mut slots: [u8], at: u64, size: u64) {
+    std.slice.fill(mut slots[at..at + size], 0)
+}
+
+/// Data packets in `block`.
+priv fn block_len(k: u64, blocks: u64, block: u64) -> u64 { (k + blocks - 1 - block) / blocks }
+
+priv fn layout_ok(slots: [u8], k: u64, blocks: u64, rows: u64, size: u64) -> bool {
+    k > 0 && k <= 65535 && blocks > 0 && blocks <= k && rows <= MAX_ROWS && size > 0 && size <= 65536
+        && (k + blocks - 1) / blocks <= MAX_BLOCK && slots.len() >= (k + blocks * rows) * size
+}
+
+/// Fills the parity slots. Returns 0, or -1 when the layout is impossible.
+pub fn fec_encode(mut slots: [u8], k: u64, blocks: u64, rows: u64, size: u64) -> i32 {
+    if !layout_ok(slots, k, blocks, rows, size) { return -1 }
+    for parity in 0..blocks * rows {
+        let to = (k + parity) * size
+        clear_slot(mut slots, to, size)
+        let block = parity % blocks
+        for column in 0..block_len(k, blocks, block) {
+            add_scaled(mut slots, to, (column * blocks + block) * size, size, coefficient(parity / blocks, column))
+        }
+    }
+    0
+}
+
+/// Repairs one block. `present` has one byte per slot. False when too much is missing.
+priv fn repair_block(
+    mut slots: [u8], mut present: [u8], k: u64, blocks: u64, rows: u64, size: u64, block: u64,
+) -> bool {
+    let columns = block_len(k, blocks, block)
+    let lost: Vec<u64> = []
+    for column in 0..columns {
+        if present[column * blocks + block] == 0 { lost.push(column) }
+    }
+    let n = lost.len()
+    if n == 0 { return true }
+    let used: Vec<u64> = []
+    for row in 0..rows {
+        if used.len() < n && present[k + row * blocks + block] != 0 { used.push(row) }
+    }
+    if used.len() < n { return false }
+
+    // Take the packets we have out of each parity row. What is left depends on the lost ones only.
+    for row in used {
+        let parity = (k + row * blocks + block) * size
+        for column in 0..columns {
+            let slot = column * blocks + block
+            if present[slot] != 0 { add_scaled(mut slots, parity, slot * size, size, coefficient(row, column)) }
+        }
+        present[k + row * blocks + block] = 0
+    }
+
+    // Invert the n x n system by Gauss-Jordan elimination, with the identity on the right.
+    let width = 2 * n
+    let m: Vec<u8> = Vec.filled(n * width, 0)
+    for i in 0..n {
+        for j in 0..n { m[i * width + j] = coefficient(used[i], lost[j]) }
+        m[i * width + n + i] = 1
+    }
+    for pivot in 0..n {
+        let found = pivot
+        while found < n && m[found * width + pivot] == 0 { found += 1 }
+        if found == n { return false }
+        for j in 0..width { std.slice.swap(mut m, pivot * width + j, found * width + j) }
+        let scale = gf_inv(m[pivot * width + pivot])
+        for j in 0..width { m[pivot * width + j] = gf_mul(m[pivot * width + j], scale) }
+        for i in 0..n {
+            let factor = m[i * width + pivot]
+            if i != pivot && factor != 0 {
+                for j in 0..width {
+                    m[i * width + j] = m[i * width + j] ^ gf_mul(factor, m[pivot * width + j])
+                }
+            }
+        }
+    }
+    for i in 0..n {
+        let slot = lost[i] * blocks + block
+        clear_slot(mut slots, slot * size, size)
+        for j in 0..n {
+            let parity = (k + used[j] * blocks + block) * size
+            add_scaled(mut slots, slot * size, parity, size, m[i * width + n + j])
+        }
+        present[slot] = 1
+    }
+    true
+}
+
+/// Repairs what it can. Returns how many data packets are still missing, or -1 for a bad layout.
+/// Parity slots that were used are spent: their `present` byte goes back to 0.
+pub fn fec_recover(mut slots: [u8], mut present: [u8], k: u64, blocks: u64, rows: u64, size: u64) -> i32 {
+    if !layout_ok(slots, k, blocks, rows, size) || present.len() < k + blocks * rows { return -1 }
+    for block in 0..blocks {
+        let _ = repair_block(mut slots, mut present, k, blocks, rows, size, block)
+    }
+    let missing: i32 = 0
+    for i in 0..k { if present[i] == 0 { missing += 1 } }
+    missing
+}
+
+/// Parity rows for a block of `k` packets at `loss` (0..1). A clean link still gets one row for
+/// short frames, because a retransmission costs a whole round trip; `rtt_ms` decides how much.
+pub fn fec_rows(k: u64, loss: f64, rtt_ms: f64) -> u32 {
+    if k == 0 { return 0 }
+    let n = std.num.min(k, MAX_BLOCK).to_f64()
+    let p = std.f64.clamp(loss, 0.0, 0.5)
+    // On a LAN a retransmission is cheaper than sending parity all the time.
+    if rtt_ms < 8.0 && p < 0.002 { return 0 }
+    let expected = n * p
+    let rows = std.f64.ceil(expected + 1.6 * std.f64.sqrt(expected * (1.0 - p)) + 0.3)
+    std.f64.clamp(rows, 1.0, MAX_ROWS.to_f64()).to_u32()
+}

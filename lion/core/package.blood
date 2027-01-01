@@ -1,0 +1,9 @@
+/// The LionRemote streaming engine: everything that decides what to send, when, and how to
+/// survive the network. It does no I/O and keeps no globals, so C++ owns threads and sockets.
+Package {
+    name: "lioncore"
+    version: "0.1.0"
+    toolchain: "0.0.30"
+    caps: []
+    ffi: Ffi { symbols: ["lc_*"] }
+}
