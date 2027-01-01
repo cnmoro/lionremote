@@ -62,7 +62,13 @@ done
 
 cp "$src/LICENCE.TXT" "$stage/"
 ln -s /Applications "$stage/Applications"
-hdiutil create -quiet -fs HFS+ -volname "LionRemote $version" \
-  -srcfolder "$stage" "$out/LionRemote-$version-macos-arm64.dmg"
+
+# Something else on the computer, like the indexer, can be in the way
+for try in 1 2 3 4 5; do
+  hdiutil create -ov -fs HFS+ -volname "LionRemote $version" \
+    -srcfolder "$stage" "$out/LionRemote-$version-macos-arm64.dmg" && break
+  [ $try -lt 5 ] || exit 1
+  sleep 5
+done
 rm -rf "$stage"
 ls -l "$out"
