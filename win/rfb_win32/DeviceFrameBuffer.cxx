@@ -98,9 +98,9 @@ DeviceFrameBuffer::~DeviceFrameBuffer() {
 void
 DeviceFrameBuffer::grabRect(const Rect &rect) {
   if (source && getPF().bpp == 32) {
-    int stride;
-    uint8_t* dst = getBufferRW(rect, &stride);
-    bool ok = source->grab(rect.translate(sourceOrigin), dst, stride * 4);
+    int pitch;
+    uint8_t* dst = getBufferRW(rect, &pitch);
+    bool ok = source->grab(rect.translate(sourceOrigin), dst, pitch * 4);
     commitBufferRW(rect);
     if (ok)
       return;

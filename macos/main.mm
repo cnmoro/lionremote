@@ -25,6 +25,7 @@
 #include <vector>
 
 #include <core/Configuration.h>
+#include <core/Exception.h>
 #include <core/LogWriter.h>
 #include <core/Logger_stdio.h>
 #include <core/Timer.h>
@@ -104,7 +105,7 @@ static void serve(rfb::VNCServerST* server, MacDesktop* desktop, int wake,
     for (std::list<network::Socket*>::iterator i = sockets.begin();
          i != sockets.end();) {
       network::Socket* s = *i;
-      if (s->isShutdown()) {
+      if (s->isShutdownRead()) {
         server->removeSocket(s);
         delete s;
         i = sockets.erase(i);
@@ -136,10 +137,11 @@ static void serve(rfb::VNCServerST* server, MacDesktop* desktop, int wake,
       if (!fds[n++].revents)
         continue;
       network::Socket* s = l->accept();
-      if (s)
-        server->addSocket(s);
-      else
-        vlog.status("Client connection rejected");
+      if (s) {
+        if (!server->addSocket(s))
+          delete s;
+      } else
+        vlog.info("Client connection rejected");
     }
 
     for (network::Socket* s : sockets) {
