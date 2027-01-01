@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <chrono>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -22,6 +23,7 @@ extern "C" {
 }
 
 #include <core/LogWriter.h>
+#include <core/i18n.h>
 
 #include <rfb/VideoEncoder.h>
 #ifdef __APPLE__
@@ -119,6 +121,8 @@ namespace {
     AVFrame* hwFrame;
     int64_t pts;
     double openBitrate;
+    double averageMs;
+    bool fastest;
   };
 
 }
@@ -128,7 +132,7 @@ LibavEncoder::LibavEncoder(const Candidate& c, int width_, int height_,
   : candidate(c), width(width_), height(height_), fps(fps_),
     ctx(nullptr), device(nullptr), packet(av_packet_alloc()),
     frame(av_frame_alloc()), hwFrame(av_frame_alloc()),
-    pts(0), openBitrate(0)
+    pts(0), openBitrate(0), averageMs(0), fastest(false)
 {
 }
 
@@ -243,6 +247,8 @@ bool LibavEncoder::open(const VideoSettings& settings)
   applySettings(settings);
   if (candidate.rate == rateQuality)
     av_dict_set_int(&options, "crf", (int)lround(settings.quality), 0);
+  if (fastest)
+    av_dict_set(&options, "preset", "ultrafast", 0);
   openBitrate = settings.bitrate;
 
   ret = avcodec_open2(ctx, codec, &options);
@@ -282,6 +288,7 @@ bool LibavEncoder::encode(const VideoPicture& picture,
                           const VideoSettings& settings, bool forceKey,
                           std::vector<uint8_t>* out, bool* key)
 {
+  std::chrono::steady_clock::time_point started;
   AVFrame* input;
   int ret;
 
@@ -293,10 +300,19 @@ bool LibavEncoder::encode(const VideoPicture& picture,
     double ratio = settings.bitrate / openBitrate;
     if ((ratio < 0.7 || ratio > 1.8) && !open(settings))
       return false;
+  } else if (candidate.rate == rateQuality && !fastest &&
+             averageMs > 750.0 / fps) {
+    // This computer can't keep up, so trade bits for time
+    vlog.info(_("%s needs %.1f ms for a frame, switching to its fastest "
+                "preset"), candidate.name, averageMs);
+    fastest = true;
+    if (!open(settings))
+      return false;
   } else {
     applySettings(settings);
   }
 
+  started = std::chrono::steady_clock::now();
   input = wrapPicture(picture);
   if (!input)
     return false;
@@ -318,6 +334,10 @@ bool LibavEncoder::encode(const VideoPicture& picture,
       *key = true;
     av_packet_unref(packet);
   }
+
+  averageMs += (std::chrono::duration<double, std::milli>(
+                  std::chrono::steady_clock::now() - started).count() -
+                averageMs) * 0.05;
 
   // Every encoder here is set up to answer right away. One that holds
   // on to pictures would add latency without anybody noticing.

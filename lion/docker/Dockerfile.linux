@@ -4,7 +4,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources \
  && apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake ninja-build pkg-config git ca-certificates curl \
-    clang-18 lld-18 nasm gettext autoconf automake libtool dpkg-dev file \
+    clang-18 lld-18 nasm meson gettext autoconf automake libtool dpkg-dev file \
     libfltk1.3-dev fluid libpixman-1-dev libjpeg-turbo8-dev \
     libgnutls28-dev nettle-dev libgmp-dev \
     libxtst-dev libxdamage-dev libxfixes-dev libxrandr-dev libxi-dev \

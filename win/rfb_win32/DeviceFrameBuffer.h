@@ -64,6 +64,16 @@ namespace rfb {
     // current display data.  Individual rectangles or regions of the
     // buffer can be brought up to date by calling the grab functions.
 
+    // FrameSource is somebody else who already has the pixels
+    class FrameSource {
+    public:
+      virtual ~FrameSource() {}
+      // grab() copies 32 bit pixels. The coordinates are Screen ones,
+      // stride is in bytes.
+      virtual bool grab(const core::Rect& screen, uint8_t* dst,
+                        int stride) = 0;
+    };
+
     class DeviceFrameBuffer : public DIBSectionBuffer {
     public:
       DeviceFrameBuffer(HDC deviceContext, const core::Rect& area_={});
@@ -82,6 +92,12 @@ namespace rfb {
       // Only set this if you are sure you'll capture the errors some other way!
       void setIgnoreGrabErrors(bool ie) {ignoreGrabErrors=ie;}
       
+      // Take the pixels from there instead of from the device
+      void setSource(FrameSource* source_, const core::Point& origin) {
+        source = source_;
+        sourceOrigin = origin;
+      }
+
       static core::BoolParameter useCaptureBlt;
 
     protected:
@@ -92,6 +108,8 @@ namespace rfb {
       HDC device;
       core::Rect deviceCoords;
       bool ignoreGrabErrors;
+      FrameSource* source;
+      core::Point sourceOrigin;
     };
 
   };

@@ -183,6 +183,15 @@ if(ENABLE_NLS)
   endif()
 endif()
 
+set(FFMPEG_DIR "" CACHE PATH "Static FFmpeg made by lion/deps/build.sh")
+if(FFMPEG_DIR)
+  foreach(lib AVCodec AVUtil SWScale)
+    string(TOLOWER ${lib} name)
+    set(${lib}_INCLUDE_DIR ${FFMPEG_DIR}/include CACHE PATH "" FORCE)
+    set(${lib}_LIBRARY ${FFMPEG_DIR}/lib/lib${name}.a CACHE FILEPATH "" FORCE)
+  endforeach()
+endif()
+
 trioption(ENABLE_H264 "Enable H.264 RFB encoding")
 if(ENABLE_H264)
   if(WIN32)
@@ -210,6 +219,22 @@ option(ENABLE_VIDEO "Enable the LionVideo streaming mode" ON)
 if(ENABLE_VIDEO)
   find_package(AVCodec REQUIRED)
   find_package(AVUtil REQUIRED)
+  if(FFMPEG_DIR)
+    # Static libraries don't know what they need themselves
+    list(APPEND AVCODEC_LIBRARIES
+         ${FFMPEG_DIR}/lib/libx264.a ${FFMPEG_DIR}/lib/libdav1d.a)
+    if(WIN32)
+      list(APPEND AVUTIL_LIBRARIES mfuuid strmiids ole32 oleaut32 uuid
+           bcrypt user32)
+    elseif(APPLE)
+      list(APPEND AVUTIL_LIBRARIES
+           "-framework VideoToolbox" "-framework CoreMedia"
+           "-framework CoreVideo" "-framework CoreFoundation"
+           "-framework CoreServices" "-framework Security")
+    else()
+      list(APPEND AVUTIL_LIBRARIES va-drm va-x11 va drm X11 dl m pthread)
+    endif()
+  endif()
   include(${CMAKE_SOURCE_DIR}/cmake/Lioncore.cmake)
   set(HAVE_VIDEO 1)
 endif()
@@ -492,6 +517,8 @@ else()
   # No interest in building x related parts on Apple
   if(NOT APPLE)
     add_subdirectory(unix)
+  else()
+    add_subdirectory(macos)
   endif()
 endif()
 

@@ -16,3 +16,7 @@ install_manifest.txt
 
 /lion/core/lioncore.h
 /lion/core/.blood*
+/deps/
+/build/
+/dist/
+/engine/

@@ -18,6 +18,7 @@ add_library(rfb_win32 STATIC
   RegConfig.cxx
   Registry.cxx
   SecurityPage.cxx
+  SDisplayCoreDXGI.cxx
   SDisplayCorePolling.cxx
   SDisplayCoreWMHooks.cxx
   SDisplay.cxx
@@ -41,4 +42,5 @@ endif()
 target_include_directories(rfb_win32 PUBLIC ${CMAKE_SOURCE_DIR}/win)
 
 target_link_libraries(rfb_win32 PRIVATE rfbserver rfb network rdr core)
-target_link_libraries(rfb_win32 PRIVATE user32.lib comctl32.lib wtsapi32.lib version.lib)
+target_link_libraries(rfb_win32 PRIVATE user32.lib comctl32.lib wtsapi32.lib version.lib
+                      d3d11.lib)

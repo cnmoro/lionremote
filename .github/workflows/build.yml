@@ -1,0 +1,187 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    name: Engine tests (Blood)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/blood
+      - run: cd lion/core && blood test
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/blood
+      - uses: docker/setup-buildx-action@v3
+      - name: Build environment
+        uses: docker/build-push-action@v6
+        with:
+          context: lion/docker
+          file: lion/docker/Dockerfile.linux
+          tags: lionremote-build
+          load: true
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+      - uses: actions/cache@v5
+        with:
+          path: deps
+          key: deps-linux-${{ matrix.arch }}-${{ hashFiles('lion/deps/build.sh') }}
+      - name: Build
+        run: |
+          blood=$(dirname "$(command -v blood)")
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$PWD:$PWD" -v "$blood:/blood" -w "$PWD" lionremote-build \
+            bash -euc '
+              export PATH=/blood:$PATH
+              [ -e deps/lib/libavcodec.a ] || lion/deps/build.sh deps
+              rm -rf deps/src
+              lion/build-linux.sh build -DFFMPEG_DIR=$PWD/deps
+              ctest --test-dir build/tests/unit --output-on-failure
+              lion/package/linux.sh build dist'
+      - name: End to end
+        run: |
+          docker run --rm --cap-add NET_ADMIN -v "$PWD:$PWD" -w "$PWD" \
+            lionremote-build bash -c '
+              for mode in video type; do
+                lion/bench/run.sh build $mode 5
+              done' | tee result.txt
+          python3 - <<'EOF'
+          import json
+          for line in open("result.txt"):
+              if line.startswith("{"):
+                  r = json.loads(line)
+                  assert r["shown"] > 30, r
+          EOF
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+
+  macos:
+    name: macOS arm64
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/blood
+      - name: Dependencies
+        run: |
+          brew install fltk@1.3 pixman jpeg-turbo gnutls nettle gmp gettext \
+            googletest meson ninja dylibbundler
+          brew link --force fltk@1.3
+      - uses: actions/cache@v5
+        with:
+          path: deps
+          key: deps-macos-${{ hashFiles('lion/deps/build.sh') }}
+      - name: FFmpeg
+        run: |
+          [ -e deps/lib/libavcodec.a ] || lion/deps/build.sh deps
+          rm -rf deps/src
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix jpeg-turbo);$(brew --prefix)" \
+            -DFFMPEG_DIR="$PWD/deps" -DENABLE_AUDIO=AUTO -DBUILD_VIEWER=ON
+          ninja -C build
+          ctest --test-dir build/tests/unit --output-on-failure
+      - name: Package
+        run: lion/package/macos.sh build dist
+      - uses: actions/upload-artifact@v6
+        with:
+          name: macos-arm64
+          path: dist/*
+
+  windows-engine:
+    name: Engine for Windows
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/blood
+      - name: Build
+        run: |
+          $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
+          lion\build-lioncore.ps1 -Arch x64 -Out engine\x64
+          lion\build-lioncore.ps1 -Arch arm64 -Out engine\arm64
+      - uses: actions/upload-artifact@v6
+        with:
+          name: engine-windows
+          path: engine
+
+  windows:
+    name: Windows ${{ matrix.arch }}
+    needs: windows-engine
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-2022, system: UCRT64 }
+          - { arch: arm64, runner: windows-11-arm, system: CLANGARM64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.system }}
+          update: true
+          install: git make patch zip
+          pacboy: >-
+            toolchain:p cmake:p ninja:p meson:p pkgconf:p
+            fltk1.3:p libjpeg-turbo:p pixman:p gnutls:p nettle:p gmp:p
+            gettext-tools:p gettext-runtime:p gtest:p
+            ${{ matrix.arch == 'x64' && 'nasm:p' || '' }}
+      - uses: actions/download-artifact@v6
+        with:
+          name: engine-windows
+          path: engine
+      - uses: actions/cache@v5
+        with:
+          path: deps
+          key: deps-windows-${{ matrix.arch }}-${{ hashFiles('lion/deps/build.sh') }}
+      - name: FFmpeg
+        run: |
+          [ -e deps/lib/libavcodec.a ] || lion/deps/build.sh deps
+          rm -rf deps/src
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DLIONCORE_DIR="$(cygpath -m "$PWD/engine/${{ matrix.arch }}")" \
+            -DFFMPEG_DIR="$(cygpath -m "$PWD/deps")" -DBUILD_VIEWER=ON
+          ninja -C build
+      - name: Test
+        run: |
+          cp engine/${{ matrix.arch }}/lioncore.dll build/tests/unit/
+          ctest --test-dir build/tests/unit --output-on-failure
+      - name: Package
+        run: lion/package/windows.sh build "engine/${{ matrix.arch }}" ${{ matrix.arch }} dist
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/*

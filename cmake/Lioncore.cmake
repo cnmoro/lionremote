@@ -17,6 +17,10 @@ else()
   set(LIONCORE_FILE liblioncore.a)
 endif()
 
+if(WIN32 AND NOT LIONCORE_DIR)
+  message(FATAL_ERROR "Build lioncore with lion/build-lioncore.ps1 first and pass -DLIONCORE_DIR")
+endif()
+
 if(LIONCORE_DIR)
   add_custom_target(lioncore)
   set(LIONCORE_INCLUDE_DIR ${LIONCORE_DIR})
@@ -47,7 +51,11 @@ else()
     DEPENDS ${LIONCORE_INCLUDE_DIR}/${LIONCORE_FILE})
 endif()
 
-set(LIONCORE_LIBRARIES ${LIONCORE_INCLUDE_DIR}/${LIONCORE_FILE})
 if(WIN32)
-  install(FILES ${LIONCORE_LIBRARIES} DESTINATION ${CMAKE_INSTALL_FULL_BINDIR})
+  # The linker wants an import library, see lion/build-lioncore.ps1
+  set(LIONCORE_LIBRARIES ${LIONCORE_INCLUDE_DIR}/lioncore.lib)
+  install(FILES ${LIONCORE_INCLUDE_DIR}/${LIONCORE_FILE}
+          DESTINATION ${CMAKE_INSTALL_FULL_BINDIR})
+else()
+  set(LIONCORE_LIBRARIES ${LIONCORE_INCLUDE_DIR}/${LIONCORE_FILE})
 endif()

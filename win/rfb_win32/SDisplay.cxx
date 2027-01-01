@@ -37,6 +37,7 @@
 #include <rfb_win32/CleanDesktop.h>
 #include <rfb_win32/CurrentUser.h>
 #include <rfb_win32/MonitorInfo.h>
+#include <rfb_win32/SDisplayCoreDXGI.h>
 #include <rfb_win32/SDisplayCorePolling.h>
 #include <rfb_win32/SDisplayCoreWMHooks.h>
 #include <rfb/VNCServer.h>
@@ -53,8 +54,8 @@ static LogWriter vlog("SDisplay");
 // - SDisplay-specific configuration options
 
 IntParameter rfb::win32::SDisplay::updateMethod("UpdateMethod",
-  _("How to discover desktop updates; 0 - Polling, 1 - Application hooking, 2 - Driver hooking"),
-  0, 0, 2);
+  _("How to discover desktop updates; 0 - Polling, 1 - Application hooking, 2 - Desktop duplication (GPU)"),
+  2, 0, 2);
 BoolParameter rfb::win32::SDisplay::disableLocalInputs("DisableLocalInputs",
   _("Disable local keyboard and pointer input while the server is in use"), false);
 EnumParameter rfb::win32::SDisplay::disconnectAction("DisconnectAction",
@@ -199,11 +200,14 @@ void SDisplay::startCore() {
   int tryMethod = updateMethod_;
   while (!core) {
     try {
-      if (tryMethod == 1)
+      if (tryMethod == 2)
+        core = new SDisplayCoreDXGI(this, &updates, screenRect);
+      else if (tryMethod == 1)
         core = new SDisplayCoreWMHooks(this, &updates);
       else
         core = new SDisplayCorePolling(this, &updates);
       core->setScreenRect(screenRect);
+      pb->setSource(dynamic_cast<FrameSource*>(core), screenRect.tl);
     } catch (std::exception& e) {
       delete core; core = nullptr;
       if (tryMethod == 0)
@@ -212,7 +216,7 @@ void SDisplay::startCore() {
       vlog.error("%s", e.what());
     }
   }
-  vlog.debug("Started %s", core->methodName());
+  vlog.info(_("Capturing the desktop with %s"), core->methodName());
 
   // Start display monitor, clipboard handler and input handlers
   monitor = new WMMonitor;
@@ -241,6 +245,8 @@ void SDisplay::startCore() {
 void SDisplay::stopCore() {
   if (core)
     vlog.debug("Stopping %s", core->methodName());
+  if (pb)
+    pb->setSource(nullptr, {});
   delete core; core = nullptr;
   delete pb; pb = nullptr;
   delete device; device = nullptr;
@@ -512,8 +518,10 @@ SDisplay::recreatePixelBuffer(bool force) {
   clipper.setClipRect(pb->getRect());
 
   // Inform the core of the changes
-  if (core)
+  if (core) {
     core->setScreenRect(screenRect);
+    pb->setSource(dynamic_cast<FrameSource*>(core), screenRect.tl);
+  }
 
   // Inform the server of the changes
   if (server)
