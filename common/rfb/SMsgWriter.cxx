@@ -457,6 +457,14 @@ void SMsgWriter::endRect()
   os->flush();
 }
 
+void SMsgWriter::writeFileMessage(const uint8_t* data, size_t length)
+{
+  startMsg(msgTypeLionFiles);
+  os->writeU32(length);
+  os->writeBytes(data, length);
+  endMsg();
+}
+
 void SMsgWriter::startMsg(int type)
 {
   os->writeU8(type);

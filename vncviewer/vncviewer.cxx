@@ -75,6 +75,7 @@
 static core::LogWriter vlog("main");
 
 static std::string vncServerName;
+std::string tunnelTarget;
 
 static const char *argv0 = nullptr;
 
@@ -554,6 +555,8 @@ static void mktunnel()
   int remotePort;
 
   network::getHostAndPort(vncServerName.c_str(), &remoteHost, &remotePort);
+  tunnelTarget = core::format("%s:%d via %s", remoteHost.c_str(), remotePort,
+                              (const char*)via);
   vncServerName = core::format("localhost::%d", localPort);
   gatewayHost = (const char*)via;
   createTunnel(gatewayHost, remoteHost.c_str(), remotePort, localPort);

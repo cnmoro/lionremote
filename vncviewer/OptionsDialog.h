@@ -75,6 +75,8 @@ protected:
 
   static void handleFullScreenMode(Fl_Widget *widget, void *data);
 
+  static void handleForgetPasswords(Fl_Widget *widget, void *data);
+
   static void handleCancel(Fl_Widget *widget, void *data);
   static void handleOK(Fl_Widget *widget, void *data);
 
@@ -169,6 +171,8 @@ protected:
   /* Misc. */
   Fl_Check_Button *sharedCheckbox;
   Fl_Check_Button *reconnectCheckbox;
+  Fl_Check_Button *toolbarCheckbox;
+  Fl_Check_Button *savePasswordsCheckbox;
 #ifdef HAVE_AUDIO
   Fl_Check_Button *audioCheckbox;
 #endif

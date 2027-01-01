@@ -41,6 +41,7 @@
 
 #include "MonitorIndicesParameter.h"
 #include "OptionsDialog.h"
+#include "PasswordStore.h"
 #include "ShortcutHandler.h"
 #include "parameters.h"
 
@@ -59,6 +60,7 @@
 
 #include <FL/Fl.H>
 #include <FL/Fl_Box.H>
+#include <FL/fl_ask.H>
 #include <FL/Fl_Tabs.H>
 #include <FL/Fl_Button.H>
 #include <FL/Fl_Check_Button.H>
@@ -365,6 +367,8 @@ void OptionsDialog::loadOptions(void)
   /* Misc. */
   sharedCheckbox->value(shared);
   reconnectCheckbox->value(reconnectOnError);
+  toolbarCheckbox->value(toolbar);
+  savePasswordsCheckbox->value(savePasswords);
 #ifdef HAVE_AUDIO
   audioCheckbox->value(playAudio);
 #endif
@@ -526,6 +530,8 @@ void OptionsDialog::storeOptions(void)
   /* Misc. */
   shared.setParam(sharedCheckbox->value());
   reconnectOnError.setParam(reconnectCheckbox->value());
+  toolbar.setParam(toolbarCheckbox->value());
+  savePasswords.setParam(savePasswordsCheckbox->value());
 #ifdef HAVE_AUDIO
   playAudio.setParam(audioCheckbox->value());
 #endif
@@ -1273,6 +1279,12 @@ void OptionsDialog::createMiscPage(int tx, int ty, int tw, int th)
                                                   _("Ask to reconnect on connection errors")));
   ty += CHECK_HEIGHT + TIGHT_MARGIN;
 
+  toolbarCheckbox = new Fl_Check_Button(LBLRIGHT(tx, ty,
+                                                 CHECK_MIN_WIDTH,
+                                                 CHECK_HEIGHT,
+                                                 _("Show buttons at the upper edge of the session")));
+  ty += CHECK_HEIGHT + TIGHT_MARGIN;
+
 #ifdef HAVE_AUDIO
   audioCheckbox = new Fl_Check_Button(LBLRIGHT(tx, ty,
                                                CHECK_MIN_WIDTH,
@@ -1281,7 +1293,32 @@ void OptionsDialog::createMiscPage(int tx, int ty, int tw, int th)
   ty += CHECK_HEIGHT + TIGHT_MARGIN;
 #endif
 
+  savePasswordsCheckbox = new Fl_Check_Button(LBLRIGHT(tx, ty,
+                                                       CHECK_MIN_WIDTH,
+                                                       CHECK_HEIGHT,
+                                                       _("Offer to save passwords")));
+  ty += CHECK_HEIGHT + TIGHT_MARGIN;
+
+  Fl_Button* forget = new Fl_Button(tx + INDENT, ty,
+                                    gui_str_len(_("Forget saved passwords")) +
+                                      INNER_MARGIN * 2,
+                                    BUTTON_HEIGHT,
+                                    _("Forget saved passwords"));
+  forget->callback(handleForgetPasswords, this);
+  ty += BUTTON_HEIGHT + TIGHT_MARGIN;
+
   group->end();
+}
+
+
+void OptionsDialog::handleForgetPasswords(Fl_Widget* widget, void* /*data*/)
+{
+  try {
+    PasswordStore::forgetAll();
+    widget->deactivate();
+  } catch (std::exception& e) {
+    fl_alert("%s", e.what());
+  }
 }
 
 
@@ -1419,6 +1456,14 @@ void OptionsDialog::handleModifier(Fl_Widget* /*widget*/, void *data)
 
     label += core::format(
       _("To open the session context menu, press %sM."), prefix);
+    label += "\n\n";
+
+    label += core::format(
+      _("To open this window during a session, press %sO."), prefix);
+    label += "\n\n";
+
+    label += core::format(
+      _("To send or receive files, press %sF."), prefix);
     label += "\n\n";
 
     label += core::format(

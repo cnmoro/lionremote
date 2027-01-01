@@ -355,6 +355,14 @@ void CMsgWriter::writeQEMUAudioSetFormat(uint8_t sampleFormat,
   endMsg();
 }
 
+void CMsgWriter::writeFileMessage(const uint8_t* data, size_t length)
+{
+  startMsg(msgTypeLionFiles);
+  os->writeU32(length);
+  os->writeBytes(data, length);
+  endMsg();
+}
+
 void CMsgWriter::startMsg(int type)
 {
   os->writeU8(type);

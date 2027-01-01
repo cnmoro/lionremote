@@ -96,6 +96,9 @@ namespace rfb {
     virtual void audioEnd() = 0;
     virtual void audioData(const uint8_t* data, size_t length) = 0;
 
+    // See FileTransfer.h
+    virtual void fileMessage(const uint8_t* /*data*/, size_t /*length*/) {}
+
     ServerParams server;
   };
 }

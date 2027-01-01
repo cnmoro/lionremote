@@ -71,6 +71,7 @@ namespace rfb {
     bool readVMwareLEDState();
 
     bool readQEMUServerMessage();
+    bool readFileMessage();
 
   private:
     CMsgHandler* handler;

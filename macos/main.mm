@@ -166,6 +166,9 @@ int main(int argc, char** argv)
   core::Configuration::removeParam("AcceptSetDesktopSize");
   // The capture only reports real changes
   rfb::Server::compareFB.setParam(0);
+  // At a login screen these would be the files of root
+  if (geteuid() == 0)
+    rfb::Server::fileTransfer.setParam(false);
 
   for (int i = 1; i < argc;) {
     int used = core::Configuration::handleParamArg(argc, argv, i);

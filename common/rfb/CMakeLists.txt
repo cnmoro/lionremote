@@ -8,6 +8,8 @@ add_library(rfb STATIC
   Congestion.cxx
   ComparingUpdateTracker.cxx
   Cursor.cxx
+  FileSystem.cxx
+  FileTransfer.cxx
   d3des.c
   JpegCompressor.cxx
   JpegDecompressor.cxx
@@ -25,6 +27,11 @@ target_include_directories(rfb PUBLIC ${CMAKE_SOURCE_DIR}/common)
 target_include_directories(rfb SYSTEM PUBLIC ${JPEG_INCLUDE_DIR})
 target_link_libraries(rfb PRIVATE core rdr)
 target_link_libraries(rfb PRIVATE ${JPEG_LIBRARIES})
+if(WIN32)
+  target_link_libraries(rfb PRIVATE wtsapi32 shell32 ole32 uuid advapi32)
+else()
+  target_link_libraries(rfb PRIVATE pthread)
+endif()
 
 add_library(rfbserver STATIC
   ClientParams.cxx

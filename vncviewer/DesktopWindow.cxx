@@ -85,7 +85,8 @@ static std::set<DesktopWindow *> instances;
 
 DesktopWindow::DesktopWindow(int w, int h, CConn* cc_)
   : Fl_Window(w, h), cc(cc_), offscreen(nullptr),
-    firstUpdate(true),
+    toolbarSurface(nullptr), toolbarHover(-1), toolbarVisible(false),
+    toolbarPushed(false), firstUpdate(true),
     delayedFullscreen(false), sentDesktopSize(false),
     pendingRemoteResize(false), lastResize({0, 0}),
     keyboardGrabbed(false), mouseGrabbed(false), regrabOnFocus(false),
@@ -241,6 +242,9 @@ DesktopWindow::DesktopWindow(int w, int h, CConn* cc_)
   if (modifierMask)
     addOverlayTip(_("Press %sM to open the context menu"),
                   ShortcutHandler::modifierPrefix(modifierMask));
+  if (toolbar)
+    addOverlayTip(_("Rest the mouse at the middle of the upper edge for "
+                    "options and files"));
 
   // By default we get a slight delay when we warp the pointer, something
   // we don't want or we'll get jerky movement
@@ -272,6 +276,9 @@ DesktopWindow::~DesktopWindow()
     delete overlays.front().surface;
     overlays.pop_front();
   }
+  Fl::remove_timeout(handleToolbarTimeout, this);
+  delete toolbarSurface;
+
   delete offscreen;
 
   delete statsGraph;
@@ -499,6 +506,21 @@ void DesktopWindow::draw()
         statsGraph->blend(offscreen, ox - X, oy - Y, ox, oy, ow, oh, 204);
       else
         statsGraph->blend(ox - X, oy - Y, ox, oy, ow, oh, 204);
+    }
+  }
+
+  // Toolbar (if active)
+  int tbx, tby, tbw, tbh;
+  if (toolbarArea(&tbx, &tby, &tbw, &tbh)) {
+    int ox, oy, ow, oh;
+
+    fl_clip_box(tbx, tby, tbw, tbh, ox, oy, ow, oh);
+
+    if ((ow != 0) && (oh != 0)) {
+      if (offscreen)
+        toolbarSurface->blend(offscreen, ox - tbx, oy - tby, ox, oy, ow, oh);
+      else
+        toolbarSurface->blend(ox - tbx, oy - tby, ox, oy, ow, oh);
     }
   }
 
@@ -846,8 +868,241 @@ void DesktopWindow::updateOverlay(void *data)
 }
 
 
+// How long the mouse has to rest at the edge, so that it doesn't get in the
+// way of what is there in the session
+static const double TOOLBAR_SHOW_DELAY = 0.3;
+static const double TOOLBAR_HIDE_DELAY = 0.7;
+static const int TOOLBAR_HEIGHT = 32;
+static const int TOOLBAR_EDGE = 3;
+
+void DesktopWindow::renderToolbar()
+{
+  const Fl_Fontsize fontsize = 14;
+  const int margin = 14;
+
+  Fl_Image_Surface *surface;
+  Fl_RGB_Image *opaque, *image;
+  unsigned char *buffer, *a;
+  int w, index;
+
+#if !defined(WIN32) && !defined(__APPLE__)
+  // FLTK < 1.3.5 crashes if fl_gc is unset
+  if (!fl_gc)
+    fl_gc = XDefaultGC(fl_display, 0);
+#endif
+
+  toolbarButtons = {
+    { _("Options"),
+      [](DesktopWindow*) { OptionsDialog::showDialog(); }, 0, 0 },
+    { _("Files"),
+      [](DesktopWindow* self) { self->cc->showFiles(); }, 0, 0 },
+    { fullscreen_active() ? _("Leave full screen") : _("Full screen"),
+      [](DesktopWindow* self) {
+        if (self->fullscreen_active())
+          self->fullscreen_off();
+        else
+          self->fullscreen_on();
+      }, 0, 0 },
+    { _("Menu"),
+      [](DesktopWindow* self) { self->viewport->popupContextMenu(); }, 0, 0 },
+    { _("Disconnect"),
+      [](DesktopWindow*) { disconnect(); }, 0, 0 },
+  };
+
+  fl_font(FL_HELVETICA, fontsize);
+  w = 0;
+  for (ToolbarButton& button : toolbarButtons) {
+    button.x = w;
+    button.w = (int)fl_width(button.label) + margin * 2;
+    w += button.w;
+  }
+
+  surface = new Fl_Image_Surface(w, TOOLBAR_HEIGHT);
+  surface->set_current();
+
+  fl_rectf(0, 0, w, TOOLBAR_HEIGHT, 0x30, 0x30, 0x30);
+  fl_font(FL_HELVETICA, fontsize);
+  index = 0;
+  for (ToolbarButton& button : toolbarButtons) {
+    if (index == toolbarHover)
+      fl_rectf(button.x, 0, button.w, TOOLBAR_HEIGHT, 0x9c, 0x1b, 0x1b);
+    else if (index > 0)
+      fl_rectf(button.x, 8, 1, TOOLBAR_HEIGHT - 16, 0x60, 0x60, 0x60);
+    fl_color(FL_WHITE);
+    fl_draw(button.label, button.x, 0, button.w, TOOLBAR_HEIGHT,
+            FL_ALIGN_CENTER);
+    index++;
+  }
+
+  opaque = surface->image();
+  delete surface;
+
+  Fl_Display_Device::display_device()->set_current();
+
+  // Surfaces want an alpha channel
+  buffer = new unsigned char[w * TOOLBAR_HEIGHT * 4];
+  a = buffer;
+  for (int y = 0; y < TOOLBAR_HEIGHT; y++) {
+    int stride = opaque->ld() ? opaque->ld() : opaque->w() * opaque->d();
+    const unsigned char* b =
+      (const unsigned char*)opaque->data()[0] + y * stride;
+    for (int x = 0; x < w; x++) {
+      a[0] = b[0];
+      a[1] = b[1];
+      a[2] = b[2];
+      a[3] = 0xff;
+      a += 4;
+      b += opaque->d();
+    }
+  }
+  delete opaque;
+
+  image = new Fl_RGB_Image(buffer, w, TOOLBAR_HEIGHT, 4);
+  delete toolbarSurface;
+  toolbarSurface = new Surface(image);
+  delete image;
+  delete [] buffer;
+}
+
+void DesktopWindow::showToolbar(bool visible)
+{
+  if (visible == toolbarVisible)
+    return;
+
+  toolbarVisible = visible;
+  toolbarPushed = false;
+  toolbarHover = -1;
+  if (visible) {
+    renderToolbar();
+    cursor(FL_CURSOR_DEFAULT);
+  } else if (Fl::belowmouse() == viewport) {
+    viewport->showCursor();
+  }
+  damage(FL_DAMAGE_USER1);
+}
+
+bool DesktopWindow::toolbarArea(int* tx, int* ty, int* tw, int* th)
+{
+  int sx, sw;
+
+  if (!toolbarVisible || !toolbarSurface)
+    return false;
+
+  sx = 0;
+  sw = w();
+  *ty = 0;
+
+  // The middle can be between two monitors, so use the one with the mouse
+  if (fullscreen_active()) {
+    int mx, my, sy, sh;
+    Fl::get_mouse(mx, my);
+    Fl::screen_xywh(sx, sy, sw, sh, mx, my);
+    sx -= x();
+    *ty = sy - y();
+  }
+
+  *tw = toolbarSurface->width();
+  *th = toolbarSurface->height();
+  *tx = sx + (sw - *tw) / 2;
+  return true;
+}
+
+// Returns true if the session shouldn't see the event
+bool DesktopWindow::handleToolbar(int event)
+{
+  int tx, ty, tw, th;
+
+  if (toolbarArea(&tx, &ty, &tw, &th)) {
+    int ex = Fl::event_x() - tx;
+    int ey = Fl::event_y() - ty;
+    bool inside = ex >= 0 && ex < tw && ey >= 0 && ey < th &&
+                  event != FL_LEAVE;
+    int hover = -1, index = 0;
+    ToolbarButton pressed = { nullptr, nullptr, 0, 0 };
+
+    for (const ToolbarButton& button : toolbarButtons) {
+      if (inside && ex >= button.x && ex < button.x + button.w) {
+        hover = index;
+        pressed = button;
+      }
+      index++;
+    }
+    if (hover != toolbarHover) {
+      toolbarHover = hover;
+      renderToolbar();
+      damage(FL_DAMAGE_USER1);
+    }
+
+    if (inside) {
+      Fl::remove_timeout(handleToolbarTimeout, this);
+    } else if (!Fl::has_timeout(handleToolbarTimeout, this)) {
+      Fl::add_timeout(TOOLBAR_HIDE_DELAY, handleToolbarTimeout, this);
+    }
+
+    switch (event) {
+    case FL_PUSH:
+      toolbarPushed = inside;
+      return inside;
+    case FL_RELEASE:
+      if (!toolbarPushed)
+        return false;
+      if (inside && pressed.action) {
+        showToolbar(false);
+        pressed.action(this);
+      }
+      toolbarPushed = false;
+      return true;
+    case FL_DRAG:
+      return toolbarPushed;
+    case FL_MOVE:
+      return inside;
+    default:
+      return false;
+    }
+  }
+
+  // The middle third of the upper edge makes it show up
+  if (!toolbar || event == FL_PUSH || event == FL_RELEASE)
+    return false;
+
+  int sx = 0, sy = 0, sw = w(), sh;
+  if (fullscreen_active()) {
+    int mx, my;
+    Fl::get_mouse(mx, my);
+    Fl::screen_xywh(sx, sy, sw, sh, mx, my);
+    sx -= x();
+    sy -= y();
+  }
+  if (event == FL_MOVE && Fl::event_y() < sy + TOOLBAR_EDGE &&
+      Fl::event_x() > sx + sw / 3 && Fl::event_x() < sx + sw * 2 / 3) {
+    if (!Fl::has_timeout(handleToolbarTimeout, this))
+      Fl::add_timeout(TOOLBAR_SHOW_DELAY, handleToolbarTimeout, this);
+  } else {
+    Fl::remove_timeout(handleToolbarTimeout, this);
+  }
+  return false;
+}
+
+void DesktopWindow::handleToolbarTimeout(void *data)
+{
+  DesktopWindow *self = (DesktopWindow*)data;
+
+  self->showToolbar(!self->toolbarVisible);
+}
+
 int DesktopWindow::handle(int event)
 {
+  switch (event) {
+  case FL_PUSH:
+  case FL_RELEASE:
+  case FL_DRAG:
+  case FL_MOVE:
+  case FL_LEAVE:
+    if (handleToolbar(event))
+      return 1;
+    break;
+  }
+
   switch (event) {
   case FL_FULLSCREEN:
     fullScreen.setParam(fullscreen_active());

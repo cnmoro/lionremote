@@ -40,6 +40,7 @@
 #include <rfb/ComparingUpdateTracker.h>
 #include <rfb/Encoder.h>
 #include <rfb/Exception.h>
+#include <rfb/FileTransfer.h>
 #include <rfb/KeyRemapper.h>
 #include <rfb/KeysymStr.h>
 #include <rfb/Security.h>
@@ -83,7 +84,7 @@ VNCSConnectionST::VNCSConnectionST(VNCServerST* server_, network::Socket *s,
     videoUdpTimer(this), videoOnUdp(false), videoUdpNeedsKey(false),
     videoEpoch(0), videoMinEpoch(0), videoLast(0),
 #endif
-    idleTimer(this),
+    idleTimer(this), fileTimer(this),
     pointerEventTime(0), clientHasCursor(false)
 {
 }
@@ -840,9 +841,56 @@ void VNCSConnectionST::supportsLEDState()
   writer()->writeLEDState();
 }
 
+// File transfers. Those who may use the desktop could get at the files in
+// other ways too, and the others shouldn't.
+
+bool VNCSConnectionST::filesAllowed()
+{
+  return rfb::Server::fileTransfer &&
+         rfb::Server::acceptKeyEvents && rfb::Server::acceptPointerEvents &&
+         rfb::Server::acceptCutText && rfb::Server::sendCutText &&
+         accessCheck(AccessView) && accessCheck(AccessKeyEvents) &&
+         accessCheck(AccessPtrEvents) && accessCheck(AccessCutText);
+}
+
+void VNCSConnectionST::setEncodings(int nEncodings, const int32_t* encodings)
+{
+  SConnection::setEncodings(nEncodings, encodings);
+
+  if (!fileServer && client.supportsEncoding(pseudoEncodingLionFiles) &&
+      filesAllowed()) {
+    fileServer.reset(new FileServer([this](const uint8_t* data,
+                                           size_t length) {
+      writer()->writeFileMessage(data, length);
+    }));
+    fileServer->hello();
+  }
+}
+
+void VNCSConnectionST::fileMessage(const uint8_t* data, size_t length)
+{
+  if (!fileServer)
+    throw protocol_error(_("File transfers are not allowed"));
+  // The settings can change during a session
+  if (!filesAllowed())
+    return;
+
+  if (rfb::Server::idleTimeout)
+    idleTimer.start(core::secsToMillis(rfb::Server::idleTimeout));
+
+  fileServer->message(data, length);
+  if (fileServer->busy() && !fileTimer.isStarted())
+    fileTimer.start(2);
+}
+
 void VNCSConnectionST::handleTimeout(core::Timer* t)
 {
   try {
+    if (t == &fileTimer) {
+      fileServer->poll();
+      if (fileServer->busy())
+        fileTimer.repeat();
+    }
     if ((t == &congestionTimer) ||
         (t == &losslessTimer))
       writeFramebufferUpdate();

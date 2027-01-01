@@ -37,6 +37,7 @@
 #include <rfb/qemuTypes.h>
 #include <rfb/clipboardTypes.h>
 #include <rfb/Exception.h>
+#include <rfb/FileTransfer.h>
 #include <rfb/PixelFormat.h>
 #include <rfb/ScreenSet.h>
 #include <rfb/SMsgHandler.h>
@@ -112,6 +113,9 @@ bool SMsgReader::readMsg()
   case msgTypeQEMUClientMessage:
     ret = readQEMUMessage();
     break;
+  case msgTypeLionFiles:
+    ret = readFileMessage();
+    break;
   default:
     vlog.error(_("Unknown message type %d"), currentMsgType);
     throw protocol_error(_("Unknown message type"));
@@ -121,6 +125,30 @@ bool SMsgReader::readMsg()
     state = MSGSTATE_IDLE;
 
   return ret;
+}
+
+bool SMsgReader::readFileMessage()
+{
+  uint32_t length;
+
+  if (!is->hasData(4))
+    return false;
+
+  is->setRestorePoint();
+
+  length = is->readU32();
+  if (length > fileMessageMax)
+    throw protocol_error(_("File transfer message is too large"));
+
+  if (!is->hasDataOrRestore(length))
+    return false;
+
+  is->clearRestorePoint();
+
+  handler->fileMessage(is->getptr(length), length);
+  is->setptr(length);
+
+  return true;
 }
 
 bool SMsgReader::readSetPixelFormat()

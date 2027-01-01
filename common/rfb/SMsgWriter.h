@@ -59,6 +59,9 @@ namespace rfb {
     // writeBell() does the obvious thing.
     void writeBell();
 
+    // See FileTransfer.h
+    void writeFileMessage(const uint8_t* data, size_t length);
+
     void writeServerCutText(const char* str);
 
     void writeClipboardCaps(uint32_t caps, const uint32_t* lengths);

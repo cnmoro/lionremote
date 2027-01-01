@@ -83,7 +83,7 @@ static core::LogWriter vlog("Viewport");
 
 enum { ID_DISCONNECT, ID_FULLSCREEN, ID_MINIMIZE, ID_RESIZE,
        ID_CTRL, ID_ALT, ID_CTRLALTDEL,
-       ID_REFRESH, ID_OPTIONS, ID_INFO, ID_ABOUT };
+       ID_REFRESH, ID_FILES, ID_OPTIONS, ID_INFO, ID_ABOUT };
 
 // Used for fake key presses from the menu
 static const int FAKE_CTRL_KEY_CODE = 0x10001;
@@ -793,6 +793,14 @@ void Viewport::handleKeyPress(int systemKeyCode,
       case XK_m:
         popupContextMenu();
         break;
+      case XK_F:
+      case XK_f:
+        cc->showFiles();
+        break;
+      case XK_O:
+      case XK_o:
+        OptionsDialog::showDialog();
+        break;
       case XK_KP_Enter:
       case XK_Return:
         if (window()->fullscreen_active()) {
@@ -954,6 +962,8 @@ void Viewport::initContextMenu()
   fltk_menu_add(contextMenu, C_("ContextMenu|", "&Refresh screen"),
                 0, nullptr, (void*)ID_REFRESH, FL_MENU_DIVIDER);
 
+  fltk_menu_add(contextMenu, C_("ContextMenu|", "&Transfer files..."),
+                0, nullptr, (void*)ID_FILES, 0);
   fltk_menu_add(contextMenu, C_("ContextMenu|", "&Options..."),
                 0, nullptr, (void*)ID_OPTIONS, 0);
   fltk_menu_add(contextMenu, C_("ContextMenu|", "Connection &info..."),
@@ -1042,6 +1052,9 @@ void Viewport::popupContextMenu()
     break;
   case ID_REFRESH:
     cc->refreshFramebuffer();
+    break;
+  case ID_FILES:
+    cc->showFiles();
     break;
   case ID_OPTIONS:
     OptionsDialog::showDialog();

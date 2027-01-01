@@ -30,6 +30,8 @@
 #include <network/TcpSocket.h>
 #include <network/UnixSocket.h>
 #include <rfb/VNCServerST.h>
+#include <unistd.h>
+
 #include <rfb/ServerCore.h>
 #include <rdr/FdOutStream.h>
 #include <core/Logger_stdio.h>
@@ -121,6 +123,10 @@ int main(int argc, char** argv)
   core::LogWriter::setLogParams("*:stderr:30");
 
   core::Configuration::removeParam("AcceptSetDesktopSize");
+
+  // At a login screen these would be the files of root
+  if (geteuid() == 0)
+    rfb::Server::fileTransfer.setParam(false);
 
   for (int i = 1; i < argc;) {
     int ret;

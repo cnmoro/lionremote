@@ -73,6 +73,9 @@ namespace rfb {
     void writeQEMUAudioSetFormat(uint8_t sampleFormat, uint8_t channels,
                                  uint32_t frequency);
 
+    // See FileTransfer.h
+    void writeFileMessage(const uint8_t* data, size_t length);
+
   protected:
     void startMsg(int type);
     void endMsg();

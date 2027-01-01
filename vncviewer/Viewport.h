@@ -59,6 +59,11 @@ public:
   void handleClipboardAnnounce(bool available);
   void handleClipboardData(const char* data);
 
+  void popupContextMenu();
+
+  // Show the currently set (or system) cursor
+  void showCursor();
+
   // Fl_Widget callback methods
 
   void draw() override;
@@ -73,9 +78,6 @@ protected:
 
 private:
   bool hasFocus();
-
-  // Show the currently set (or system) cursor
-  void showCursor();
 
   static void handleClipboardChange(int source, void *data);
 
@@ -98,7 +100,6 @@ private:
   void pushLEDState();
 
   void initContextMenu();
-  void popupContextMenu();
 
   static void handleOptions(void *data);
 

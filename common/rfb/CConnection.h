@@ -327,6 +327,8 @@ namespace rfb {
     bool supportsDesktopResize;
     bool supportsLEDState;
     bool supportsAudio;
+    // Set to true by a subclass that handles fileMessage()
+    bool supportsFiles;
     bool supportsVideo;
     // A VideoCodec, or -1 for all that can be decoded quickly
     int videoCodec;

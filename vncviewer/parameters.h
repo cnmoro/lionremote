@@ -73,6 +73,8 @@ extern core::BoolParameter listenMode;
 
 extern core::BoolParameter viewOnly;
 extern core::BoolParameter shared;
+extern core::BoolParameter savePasswords;
+extern core::BoolParameter toolbar;
 
 #ifdef HAVE_AUDIO
 extern core::BoolParameter playAudio;

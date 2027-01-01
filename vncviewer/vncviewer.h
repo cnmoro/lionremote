@@ -19,6 +19,9 @@
 #ifndef __VNCVIEWER_H__
 #define __VNCVIEWER_H__
 
+#include <exception>
+#include <string>
+
 // Report a fatal issue that requires us to terminate all of vncviewer
 void abort_vncviewer(const char *error, ...)
   __attribute__((__format__ (__printf__, 1, 2)));
@@ -33,5 +36,8 @@ void abort_connection_unexpected(const std::string& serverName, const std::excep
 void disconnect();
 
 void about_vncviewer();
+
+// The name of the real server if we connect through -via, or empty
+extern std::string tunnelTarget;
 
 #endif

@@ -58,6 +58,7 @@ namespace rfb {
 
     bool readQEMUMessage();
     bool readQEMUKeyEvent();
+    bool readFileMessage();
 
   private:
     SMsgHandler* handler;

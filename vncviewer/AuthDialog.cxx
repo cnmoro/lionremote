@@ -31,14 +31,12 @@
 #include <FL/Fl_Return_Button.H>
 #include <FL/fl_ask.H>
 
-#include <core/Configuration.h>
 #include <core/i18n.h>
 
 #include "fltk/Fl_Password_Input.h"
 #include "fltk/layout.h"
 
 #include "AuthDialog.h"
-#include "parameters.h"
 
 /* xpm:s predate const, so they have invalid definitions */
 #pragma GCC diagnostic push
@@ -50,7 +48,8 @@
 static Fl_Pixmap secure_icon(secure);
 static Fl_Pixmap insecure_icon(insecure);
 
-AuthDialog::AuthDialog(bool secure_, bool needsUser, bool needsPassword)
+AuthDialog::AuthDialog(bool secure_, bool needsUser, bool needsPassword,
+                       const char* keepLabel)
   : Fl_Window(410, 0, _("VNC authentication"))
 {
   int x, y;
@@ -105,11 +104,11 @@ AuthDialog::AuthDialog(bool secure_, bool needsUser, bool needsPassword)
     passwd->align(FL_ALIGN_LEFT | FL_ALIGN_TOP);
     y += INPUT_HEIGHT + INNER_MARGIN;
 
-    if (reconnectOnError) {
+    if (keepLabel) {
       keepPasswdCheckbox = new Fl_Check_Button(LBLRIGHT(x, y,
                                                         CHECK_MIN_WIDTH,
                                                         CHECK_HEIGHT,
-                                                        _("Keep password for reconnect")));
+                                                        keepLabel));
       y += CHECK_HEIGHT + INNER_MARGIN;
     } else {
       keepPasswdCheckbox = nullptr;

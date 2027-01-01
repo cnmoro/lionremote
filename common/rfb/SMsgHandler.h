@@ -67,6 +67,9 @@ namespace rfb {
                                   const size_t* lengths,
                                   const uint8_t* const* data) = 0;
 
+    // See FileTransfer.h
+    virtual void fileMessage(const uint8_t* /*data*/, size_t /*length*/) {}
+
     ClientParams client;
   };
 }

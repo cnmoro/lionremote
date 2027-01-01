@@ -16,10 +16,12 @@ add_executable(vncviewer
   CConn.cxx
   DesktopWindow.cxx
   EmulateMB.cxx
+  FileWindow.cxx
   ServerDialog.cxx
   ShortcutHandler.cxx
   Surface.cxx
   OptionsDialog.cxx
+  PasswordStore.cxx
   PlatformPixelBuffer.cxx
   Viewport.cxx
   parameters.cxx
@@ -81,14 +83,16 @@ if(GNUTLS_FOUND)
 endif()
 
 if(WIN32)
-  target_link_libraries(vncviewer PRIVATE msimg32 winmm)
+  target_link_libraries(vncviewer PRIVATE msimg32 winmm advapi32)
 elseif(APPLE)
   target_link_libraries(vncviewer PRIVATE "-framework Cocoa")
   target_link_libraries(vncviewer PRIVATE "-framework Carbon")
   target_link_libraries(vncviewer PRIVATE "-framework IOKit")
+  target_link_libraries(vncviewer PRIVATE "-framework Security")
 else()
   target_include_directories(vncviewer SYSTEM PUBLIC ${X11_INCLUDE_DIR})
 
+  target_link_libraries(vncviewer PRIVATE ${CMAKE_DL_LIBS})
   target_link_libraries(vncviewer PRIVATE ${X11_X11_LIB})
   target_link_libraries(vncviewer PRIVATE ${X11_Xext_LIB})
   target_link_libraries(vncviewer PRIVATE ${X11_Xi_LIB})

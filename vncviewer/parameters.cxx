@@ -94,6 +94,17 @@ core::BoolParameter
                      "user to reconnect"),
                    true);
 
+core::BoolParameter
+  savePasswords("SavePasswords",
+                _("Offer to save passwords, and use the saved ones"),
+                true);
+
+core::BoolParameter
+  toolbar("Toolbar",
+          _("Show buttons for options and other functions when the mouse "
+            "is at the middle of the upper edge of the session"),
+          true);
+
 core::StringParameter
   passwordFile("PasswordFile",
                _("Password file for VNC authentication"),
@@ -294,6 +305,8 @@ static core::Parameter* parameterArray[] = {
   &rfb::SecurityClient::secTypes,
   /* Misc. */
   &reconnectOnError,
+  &savePasswords,
+  &toolbar,
   &shared,
 #ifdef HAVE_AUDIO
   &playAudio,

@@ -44,6 +44,7 @@
 #ifdef HAVE_PAM
 #include <rfb/UnixPasswordValidator.h>
 #endif
+#include <rfb/ServerCore.h>
 #include <rfb/VNCServerST.h>
 
 #include <network/TcpSocket.h>
@@ -316,6 +317,10 @@ int main(int argc, char** argv)
   // Assume different defaults when socket activated
   if (hasSystemdListeners())
     rfbport.setParam(-1);
+
+  // At a login screen these would be the files of root
+  if (geteuid() == 0)
+    rfb::Server::fileTransfer.setParam(false);
 
   for (int i = 1; i < argc;) {
     int ret;

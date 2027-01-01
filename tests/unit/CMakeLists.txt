@@ -31,6 +31,12 @@ add_executable(gesturehandler gesturehandler.cxx ../../vncviewer/GestureHandler.
 target_link_libraries(gesturehandler PRIVATE core GTest::gtest_main)
 gtest_discover_tests(gesturehandler)
 
+if(UNIX)
+  add_executable(filetransfer filetransfer.cxx)
+  target_link_libraries(filetransfer PRIVATE rfb core GTest::gtest_main)
+  gtest_discover_tests(filetransfer)
+endif()
+
 add_executable(hostport hostport.cxx)
 target_link_libraries(hostport PRIVATE network GTest::gtest_main)
 gtest_discover_tests(hostport)

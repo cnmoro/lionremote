@@ -30,6 +30,9 @@ namespace rfb {
 
   const int msgTypeServerFence = 248;
 
+  // LionRemote-specific, in both directions, see FileTransfer.h
+  const int msgTypeLionFiles = 76;
+
   // client to server
 
   const int msgTypeSetPixelFormat = 0;

@@ -91,6 +91,18 @@ private:
   void addOverlay(const char *text);
   static void updateOverlay(void *data);
 
+  // Buttons that show up at the upper edge of the session
+  struct ToolbarButton {
+    const char *label;
+    void (*action)(DesktopWindow *self);
+    int x, w;
+  };
+  void renderToolbar();
+  void showToolbar(bool visible);
+  bool toolbarArea(int* x, int* y, int* w, int* h);
+  bool handleToolbar(int event);
+  static void handleToolbarTimeout(void *data);
+
   static int fltkDispatch(int event, Fl_Window *win, void *);
   static int fltkHandle(int event);
 
@@ -134,6 +146,12 @@ private:
 
   std::list<Overlay> overlays;
   std::map<std::string, time_t> overlayTimes;
+
+  std::list<ToolbarButton> toolbarButtons;
+  Surface *toolbarSurface;
+  int toolbarHover;
+  bool toolbarVisible;
+  bool toolbarPushed;
 
   bool firstUpdate;
   bool delayedFullscreen;

@@ -86,6 +86,9 @@ namespace rfb {
   // video frame that is older than the next one of those updates.
   const int pseudoEncodingLionOrder = 0x4C494F11;
 
+  // The client can transfer files, see FileTransfer.h
+  const int pseudoEncodingLionFiles = 0x4C494F12;
+
   int encodingNum(const char* name);
   const char* encodingName(int num);
 }

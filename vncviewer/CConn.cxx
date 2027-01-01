@@ -46,6 +46,7 @@
 #include <rfb/CMsgWriter.h>
 #include <rfb/CSecurity.h>
 #include <rfb/Exception.h>
+#include <rfb/FileTransfer.h>
 #include <rfb/Security.h>
 #ifdef HAVE_VIDEO
 #include <rfb/VideoProtocol.h>
@@ -67,7 +68,9 @@
 #include "AudioOutput.h"
 #include "AuthDialog.h"
 #include "CConn.h"
+#include "FileWindow.h"
 #include "OptionsDialog.h"
+#include "PasswordStore.h"
 #include "DesktopWindow.h"
 #include "PlatformPixelBuffer.h"
 #include "parameters.h"
@@ -99,6 +102,7 @@ CConn::CConn()
 #endif
     desktop(nullptr),
     audioOutput(nullptr),
+    fileTimer(this, &CConn::fileTick), fileWindow(nullptr),
     updateCount(0), pixelCount(0),
     lastServerEncoding((unsigned int)-1), bpsEstimate(20000000)
 {
@@ -108,6 +112,21 @@ CConn::CConn()
   supportsCursorPosition = true;
   supportsDesktopResize = true;
   supportsLEDState = true;
+
+  supportsFiles = true;
+  fileClient.reset(new rfb::FileClient(
+    [this](const uint8_t* data, size_t length) {
+      // It can be a message from before the end
+      if (state() == RFBSTATE_NORMAL)
+        writer()->writeFileMessage(data, length);
+      // Requests from the window also need this
+      if (!fileTicking && !fileTimer.isStarted())
+        fileTimer.start(2);
+    }));
+  fileClient->setStarted([this] {
+    if (!fileTicking && !fileTimer.isStarted())
+      fileTimer.start(2);
+  });
 
 #ifdef HAVE_VIDEO
   supportsVideo = ::video;
@@ -146,6 +165,8 @@ CConn::~CConn()
 
   OptionsDialog::removeCallback(handleOptions);
   Fl::remove_timeout(handleUpdateTimeout, this);
+
+  delete fileWindow;
 
   if (desktop)
     delete desktop;
@@ -205,6 +226,7 @@ void CConn::connect(const char* vncServerName, network::Socket* socket)
       if (strchr(vncServerName, '/') != nullptr) {
         sock = new network::UnixSocket(vncServerName);
         serverHost = sock->getPeerAddress();
+        storeName = serverHost;
         vlog.info(_("Connected to socket %s"), serverHost.c_str());
       } else
 #endif
@@ -212,6 +234,11 @@ void CConn::connect(const char* vncServerName, network::Socket* socket)
         network::getHostAndPort(vncServerName, &serverHost, &serverPort);
 
         sock = new network::TcpSocket(serverHost.c_str(), serverPort);
+        // The port of a tunnel is a different one every time
+        if (!tunnelTarget.empty())
+          storeName = tunnelTarget;
+        else
+          storeName = core::format("%s:%d", serverHost.c_str(), serverPort);
         vlog.info(_("Connected to host %s port %d"),
                   serverHost.c_str(), serverPort);
       }
@@ -341,6 +368,14 @@ void CConn::processNextMsg(core::Timer*)
   } catch (rfb::auth_error& e) {
     savedUsername.clear();
     savedPassword.clear();
+    // Ask for it the next time
+    if (usedStore) {
+      try {
+        PasswordStore::forget(storeName);
+      } catch (std::exception& e2) {
+        vlog.error("%s", e2.what());
+      }
+    }
     vlog.error(_("Authentication failed: %s"), e.what());
     abort_connection(_("Authentication with %s failed. Reason "
                        "given by the server:\n\n%s"), getServerName(), e.what());
@@ -370,6 +405,50 @@ void CConn::processNextMsg(core::Timer*)
     when |= FL_WRITE;
 
   Fl::add_fd(sock->getFd(), when, socketEvent, this);
+}
+
+void CConn::showFiles()
+{
+  if (!fileClient->available()) {
+    fl_message_title(_("File transfer"));
+    fl_alert("%s", _("This server doesn't offer file transfers. It has to be "
+                     "LionRemote 1.1 or newer, with the FileTransfer "
+                     "parameter on, and you need full access to it."));
+    return;
+  }
+  if (!fileWindow)
+    fileWindow = new FileWindow(fileClient.get(), server.name(), isSecure());
+  fileWindow->show();
+  if (!fileTimer.isStarted())
+    fileTimer.start(2);
+}
+
+void CConn::fileMessage(const uint8_t* data, size_t length)
+{
+  fileClient->message(data, length);
+  if (!fileTimer.isStarted())
+    fileTimer.start(2);
+}
+
+void CConn::fileTick(core::Timer*)
+{
+  try {
+    fileTicking = true;
+    fileClient->poll();
+    fileTicking = false;
+
+    if (sock->outStream().hasBufferedData() && !msgTimer.isStarted())
+      Fl::add_fd(sock->getFd(), FL_READ | FL_WRITE | FL_EXCEPT,
+                 socketEvent, this);
+  } catch (std::exception& e) {
+    fileTicking = false;
+    vlog.error("%s", e.what());
+    abort_connection_unexpected(getServerName(), e);
+    return;
+  }
+
+  if (fileClient->busy())
+    fileTimer.repeat();
 }
 
 #ifdef HAVE_VIDEO_UDP
@@ -468,19 +547,30 @@ void CConn::getUserPasswd(std::string *user, std::string *password)
     return;
   }
 
-  AuthDialog d(isSecure(), user != nullptr, password != nullptr);
+  bool canSave = savePasswords && !storeName.empty();
+  if (canSave) {
+    std::string storedUser, storedPassword;
+    if (PasswordStore::load(storeName, &storedUser, &storedPassword) &&
+        storedUser.empty() == (user == nullptr)) {
+      vlog.info(_("Using the saved password"));
+      if (user)
+        *user = storedUser;
+      *password = storedPassword;
+      usedStore = true;
+      return;
+    }
+  }
+
+  AuthDialog d(isSecure(), user != nullptr, password != nullptr,
+               canSave ? _("Save password") :
+               reconnectOnError ? _("Keep password for reconnect") : nullptr);
   d.show();
   while (d.shown())
     Fl::wait();
   ret_val = d.result();
 
   if (ret_val == 1) {
-    bool keepPasswd;
-
-    if (reconnectOnError)
-      keepPasswd = d.getKeepPassword();
-    else
-      keepPasswd = false;
+    bool keepPasswd = d.getKeepPassword();
 
     if (user) {
       *user = d.getUser();
@@ -490,6 +580,12 @@ void CConn::getUserPasswd(std::string *user, std::string *password)
     *password = d.getPassword();
     if (keepPasswd)
       savedPassword = d.getPassword();
+    // It is saved when the server has accepted it
+    if (keepPasswd && canSave) {
+      saveToStore = true;
+      enteredUsername = user ? *user : "";
+      enteredPassword = *password;
+    }
   }
 
   if (ret_val != 1)
@@ -501,6 +597,17 @@ void CConn::getUserPasswd(std::string *user, std::string *password)
 // server the pixel format and encodings to use and request the first update.
 void CConn::initDone()
 {
+  if (saveToStore) {
+    saveToStore = false;
+    try {
+      PasswordStore::save(storeName, enteredUsername, enteredPassword);
+    } catch (std::exception& e) {
+      vlog.error("%s", e.what());
+      fl_alert(_("The password could not be saved:\n\n%s"), e.what());
+    }
+    enteredPassword.clear();
+  }
+
   desktop = new DesktopWindow(server.width(), server.height(), this);
 
   // Force a switch to the format and encoding we'd like

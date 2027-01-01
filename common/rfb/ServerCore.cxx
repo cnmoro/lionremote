@@ -87,6 +87,12 @@ core::BoolParameter rfb::Server::videoSmallUpdates
    "video"),
  true);
 #endif
+core::BoolParameter rfb::Server::fileTransfer
+("FileTransfer",
+ _("Let viewers send and receive files, with the rights of the user of the "
+   "session. This also needs AcceptKeyEvents, AcceptPointerEvents, "
+   "AcceptCutText and SendCutText."),
+ true);
 core::BoolParameter rfb::Server::protocol3_3
 ("Protocol3.3",
  _("Always use protocol version 3.3 for backwards compatibility with "

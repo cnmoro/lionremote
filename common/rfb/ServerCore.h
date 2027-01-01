@@ -37,6 +37,7 @@ namespace rfb {
     static core::IntParameter maxIdleTime;
     static core::IntParameter compareFB;
     static core::IntParameter frameRate;
+    static core::BoolParameter fileTransfer;
 #ifdef HAVE_VIDEO
     static core::BoolParameter video;
     static core::BoolParameter videoUdp;

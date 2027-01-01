@@ -40,6 +40,7 @@
 
 namespace rfb {
   class VNCServerST;
+  class FileServer;
 #ifdef HAVE_VIDEO
   class VideoStream;
   struct VideoFrame;
@@ -152,11 +153,15 @@ namespace rfb {
     void supportsFence() override;
     void supportsContinuousUpdates() override;
     void supportsLEDState() override;
+    void setEncodings(int nEncodings, const int32_t* encodings) override;
+    void fileMessage(const uint8_t* data, size_t length) override;
 
     // Timer callbacks
     void handleTimeout(core::Timer* t) override;
 
     // Internal methods
+
+    bool filesAllowed();
 
     bool isShiftPressed();
 
@@ -238,6 +243,9 @@ namespace rfb {
     std::map<uint32_t, uint32_t> pressedKeys;
 
     core::Timer idleTimer;
+
+    std::unique_ptr<FileServer> fileServer;
+    core::Timer fileTimer;
 
     time_t pointerEventTime;
     core::Point pointerEventPos;

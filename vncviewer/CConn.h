@@ -20,6 +20,8 @@
 #ifndef __CCONN_H__
 #define __CCONN_H__
 
+#include <memory>
+
 #include <FL/Fl.H>
 
 #include <core/Timer.h>
@@ -30,6 +32,9 @@ namespace network { class Socket; }
 
 class AudioOutput;
 class DesktopWindow;
+class FileWindow;
+
+namespace rfb { class FileClient; }
 
 class CConn : public rfb::CConnection
 {
@@ -92,6 +97,9 @@ protected:
   void updateVideo();
 #endif
 
+  void fileMessage(const uint8_t* data, size_t length) override;
+  void fileTick(core::Timer*);
+
   void handleAudioBegin() override;
   void handleAudioEnd() override;
   void handleAudioData(const uint8_t* data, size_t length) override;
@@ -109,6 +117,10 @@ private:
 
   static void handleUpdateTimeout(void *data);
 
+public:
+  // Opens the window for file transfers
+  void showFiles();
+
 private:
   std::string serverHost;
   int serverPort;
@@ -122,6 +134,11 @@ private:
 
   AudioOutput *audioOutput;
 
+  std::unique_ptr<rfb::FileClient> fileClient;
+  core::MethodTimer<CConn> fileTimer;
+  bool fileTicking = false;
+  FileWindow *fileWindow;
+
   unsigned updateCount;
   unsigned pixelCount;
 
@@ -133,6 +150,13 @@ private:
 
   static std::string savedUsername;
   static std::string savedPassword;
+
+  // For the passwords that are kept between runs. The name is empty if
+  // there is none that will still be valid the next time.
+  std::string storeName;
+  bool usedStore = false;
+  bool saveToStore = false;
+  std::string enteredUsername, enteredPassword;
 };
 
 #endif
