@@ -133,6 +133,10 @@ bool VNCSConnectionST::accessCheck(AccessRights ar) const
 
 void VNCSConnectionST::close(const char* reason)
 {
+  // There is no one to write to after this
+  enableAudio(false);
+  audioOffered = false;
+
   // Just shutdown the socket and mark our state as closing.  Eventually the
   // calling code will call VNCServerST's removeSocket() method causing us to
   // be deleted.
@@ -966,6 +970,10 @@ void VNCSConnectionST::fileMessage(const uint8_t* data, size_t length)
 
 void VNCSConnectionST::handleTimeout(core::Timer* t)
 {
+  // Nobody is left to write to. This is deleted soon.
+  if (state() == RFBSTATE_CLOSING)
+    return;
+
   try {
     if (t == &audioTimer) {
       sendAudio();
