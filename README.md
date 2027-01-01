@@ -50,7 +50,9 @@ Measured on a 20 Mbit/s link with 30 ms round trip, 1920x1080
 | UDP with loss recovery | yes | no | yes |
 | Hardware encoding | NVENC, AMF, VA-API, Media Foundation, VideoToolbox | no | NVENC, AMF, QuickSync, VA-API, VideoToolbox |
 | Virtual desktop on a Linux server | yes (Xvnc) | yes (Xvnc) | yes (Wayland compositors) |
-| Session follows the viewer's window size | yes | yes | yes |
+| Session follows the viewer's window size | Linux, Windows | Linux | yes |
+| File transfer in both directions | yes | no | yes |
+| Viewer keeps the password in the system's store | yes | no | — |
 | Shares an existing X11 session | yes | yes | no |
 | macOS server | yes | no | yes |
 | Viewer | native | native | browser and native |
@@ -78,7 +80,7 @@ The package is for Ubuntu 24.04, Linux Mint 22 and later. It replaces the
 `tigervnc-*` packages and uses the same configuration files.
 
 ```sh
-sudo apt install ./lionremote_1.0.0_amd64.deb    # or _arm64.deb
+sudo apt install ./lionremote_1.1.0_amd64.deb    # or _arm64.deb
 ```
 
 To give a user a virtual desktop that runs as a service:
@@ -112,6 +114,22 @@ winvnc4.exe -start
 
 The programs are not signed, so SmartScreen asks before the first start.
 
+#### A desktop with the size of the viewer's window
+
+Windows only accepts the sizes that the driver of a monitor offers. For any other
+size it needs a virtual monitor, so run `virtual-display-setup.exe` from the same
+directory once. It asks for administrator rights and installs the
+[Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver)
+(MIT licence, signed by the SignPath Foundation), which is in the zip, and a small
+service that controls it.
+
+From then on the desktop gets the size of the viewer's window, to the pixel, and
+changes along with it. While that is so, **the real monitors are off** and all
+windows are on the virtual one. They come back when the last viewer disconnects. To
+keep them on, start the viewer with `-RemoteResize=0`. A new size takes a moment, as the driver has to start again with it.
+
+Run the program again to remove everything.
+
 ### macOS
 
 Copy the two apps from the disk image to Applications. They are not signed with
@@ -139,6 +157,37 @@ vncviewer server.example.com:1                   # or start it and type the addr
 Video works when both sides are LionRemote. With anything else it is a normal VNC
 connection. For UDP, allow the same port number in the firewall for UDP as for
 TCP. If UDP is blocked, the video takes the TCP connection.
+
+### During a session
+
+Rest the mouse at the middle of the upper edge of the window to see the buttons for
+the options, files, full screen, the menu and to disconnect. They can be turned off
+in the options, under Miscellaneous.
+
+| Shortcut | |
+| :--- | :--- |
+| Ctrl+Alt+O | Options of the connection |
+| Ctrl+Alt+F | Files |
+| Ctrl+Alt+M | Menu |
+| Ctrl+Alt+Enter | Full screen |
+
+**Passwords.** Tick "Save password" when you are asked for it, and the next
+connection to that server goes through without a question. It is saved once the
+server has accepted it, and forgotten when the server refuses it. Windows keeps it
+in the Credential Manager, macOS in the Keychain, and Linux in the keyring of the
+desktop (Secret Service). Without a keyring it goes to a file that only your user can
+read, but that is not encrypted. "Forget saved passwords" is in the options.
+
+**Files.** The file window has the local computer on the left and the server on the
+right, and a list of transfers below. Files and folders go in both directions, and
+can be dropped on the server's side from a file manager. It uses the same connection,
+so it needs no other port and is encrypted if the session is. A transfer slows down
+when it starts to fill the link, to leave room for the picture. It doesn't resume
+after the connection is lost, but an incomplete file never replaces a complete one.
+
+The viewer can do with files what the user who runs the server can do. A server
+that only lets a viewer watch doesn't allow it, and `-FileTransfer=0` turns it
+off for everybody.
 
 ## How it works
 
@@ -309,12 +358,15 @@ command line or in its configuration:
 | `VideoBitrate` | 100 | Upper limit in Mbit/s |
 | `VideoSmallUpdates` | on | Send small changes losslessly instead of as video |
 | `FrameRate` | 60 | Updates per second |
+| `FileTransfer` | on | Let viewers send, fetch and delete files. Off when `x0vncserver` or `w0vncserver` run as root |
 
 | Viewer | Default | |
 | :--- | :--- | :--- |
 | `Video` | on | Ask for video. Also in the options, as "Stream motion as video" |
 | `VideoUdp` | on | Accept video over UDP |
 | `VideoCodec` | `auto` | `h264`, `hevc` or `av1` |
+| `SavePasswords` | on | Offer to remember passwords |
+| `Toolbar` | on | Show the buttons at the upper edge |
 
 All other parameters are TigerVNC's and are described in the manual pages.
 `-Log '*:stderr:30'` shows which encoder is used and whether UDP works.

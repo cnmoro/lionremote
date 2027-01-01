@@ -27,12 +27,20 @@ Get-Service LionRemoteDisplay | Format-List Name, Status
 pnputil /enum-devices /class Display
 
 $server = Start-Process "$Dir\winvnc4.exe" "-SecurityTypes", "None", "-localhost", "-PortNumber", "5918",
-  "-Log", "*:stderr:30" -PassThru -NoNewWindow -RedirectStandardError resize.log
+  "-Log", "*:stderr:100" -PassThru -NoNewWindow -RedirectStandardError resize.log
 Start-Sleep 5
 python "$PSScriptRoot\resize.py" 127.0.0.1 5918 1280x720 1601x901 1111x777 800x600 1919x1079 1280x720 2560x1300 640x480 500x400
 $result = $LASTEXITCODE
-Start-Sleep 3
-Get-Content resize.log
+
+# The real monitors have to come back
+$start = Get-Date
+while ((Get-PnpDevice -FriendlyName "Virtual Display Driver").Status -eq "OK" -and ((Get-Date) - $start).TotalSeconds -lt 30) {
+  Start-Sleep -Milliseconds 200
+}
+$taken = ((Get-Date) - $start).TotalSeconds
+Write-Host "The virtual display was off after $taken s"
+if ($taken -ge 30) { $result = 1 }
+Get-Content resize.log | Where-Object { $_ -notmatch "MsgWindow|DeviceContext" } | Select-Object -Last 150
 Show-Displays "After"
 $server | Stop-Process
 

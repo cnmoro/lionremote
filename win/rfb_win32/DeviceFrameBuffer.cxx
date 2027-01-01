@@ -80,8 +80,9 @@ DeviceFrameBuffer::DeviceFrameBuffer(HDC deviceContext, const Rect& wRect)
   int w = deviceCoords.width();
   int h = deviceCoords.height();
 
-  // We can't handle uneven widths :(
-  if (w % 2) w--;
+  // Each line of a DIB takes a multiple of four bytes, which are always whole
+  // pixels only if a pixel has that size
+  if (w % 2 && DeviceContext::getPF(device).bpp != 32) w--;
 
   // Configure the underlying DIB to match the device
   initBuffer(DeviceContext::getPF(device), w, h);

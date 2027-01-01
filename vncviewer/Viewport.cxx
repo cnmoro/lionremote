@@ -727,6 +727,10 @@ void Viewport::handleKeyPress(int systemKeyCode,
 
         switch (*iter) {
         case XK_space:
+        case XK_F:
+        case XK_f:
+        case XK_O:
+        case XK_o:
         case XK_G:
         case XK_g:
         case XK_M:

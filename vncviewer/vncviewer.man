@@ -93,6 +93,14 @@ Releases control of the keyboard and allows system keys to be used
 locally.
 .
 .TP
+Ctrl+Alt+F
+Opens the window for file transfer, if the server allows it.
+.
+.TP
+Ctrl+Alt+O
+Opens the options of the connection.
+.
+.TP
 Ctrl+Alt+G
 Grabs control of the keyboard and allows system keys (like Alt+Tab) to
 be sent to the remote session.
@@ -306,6 +314,12 @@ Dynamically resize the remote desktop size as the size of the local client
 window changes. Note that this may not work with all VNC servers.
 .
 .TP
+.B \-SavePasswords
+Offer to save the password when asking for it, and use saved passwords. They are
+in the keyring of the desktop, or without one in a file that only the user can
+read. Default is on.
+.
+.TP
 .B \-SecurityTypes \fIsec-types\fP
 Specify which security schemes to attempt to use when authenticating with
 the server.  Valid values are a comma separated list of \fBNone\fP,
@@ -340,6 +354,11 @@ The combination of modifier keys that triggers special actions in the
 viewer instead of being sent to the remote session. Possible values are
 a combination of \fBCtrl\fP, \fBShift\fP, \fBAlt\fP, and \fBSuper\fP.
 Default is \fBCtrl,Alt\fP.
+.
+.TP
+.B \-Toolbar
+Show buttons for the options, files and other functions when the mouse rests at
+the middle of the upper edge of the session. Default is on.
 .
 .TP
 .B \-UseIPv4

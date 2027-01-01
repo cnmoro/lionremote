@@ -12,7 +12,7 @@ set_source_files_properties(displaysetup.rc PROPERTIES OBJECT_DEPENDS
 # The service is copied elsewhere, without any DLLs
 target_link_options(virtual-display-setup PRIVATE -static -municode)
 target_link_libraries(virtual-display-setup PRIVATE
-                      setupapi newdev cfgmgr32 advapi32 shell32 ole32 uuid)
+                      setupapi cfgmgr32 advapi32 shell32 ole32 uuid)
 
 install(TARGETS virtual-display-setup
   RUNTIME DESTINATION ${CMAKE_INSTALL_FULL_BINDIR}

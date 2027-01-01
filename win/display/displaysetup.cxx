@@ -20,7 +20,6 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <cfgmgr32.h>
-#include <newdev.h>
 #include <sddl.h>
 #include <setupapi.h>
 #include <shlobj.h>
@@ -78,6 +77,18 @@ static std::runtime_error failure(const std::string& what,
   char number[32];
   snprintf(number, sizeof(number), " (0x%lx)", err);
   return std::runtime_error(message + number);
+}
+
+// Not all versions of MinGW have a library for this DLL
+template<typename T>
+static T newdevFunction(const char* name)
+{
+  HMODULE newdev = LoadLibraryExW(L"newdev.dll", nullptr,
+                                  LOAD_LIBRARY_SEARCH_SYSTEM32);
+  void* function = newdev ? (void*)GetProcAddress(newdev, name) : nullptr;
+  if (!function)
+    throw failure(name);
+  return (T)function;
 }
 
 static std::wstring installDir()
@@ -229,8 +240,10 @@ static void createDevice(const std::wstring& inf)
   if (err != ERROR_SUCCESS)
     throw failure("Could not create the device", err);
 
-  if (!UpdateDriverForPlugAndPlayDevicesW(nullptr, hardwareId, inf.c_str(),
-                                          INSTALLFLAG_FORCE, &reboot)) {
+  typedef BOOL (WINAPI *Update)(HWND, LPCWSTR, LPCWSTR, DWORD, PBOOL);
+  const DWORD force = 1;
+  if (!newdevFunction<Update>("UpdateDriverForPlugAndPlayDevicesW")(
+        nullptr, hardwareId, inf.c_str(), force, &reboot)) {
     err = GetLastError();
     try {
       removeDevices();
@@ -615,13 +628,9 @@ static void uninstall()
   removeService();
   removeDevices();
   // This also removes it from the driver store
-  // (not all versions of MinGW know this function)
   typedef BOOL (WINAPI *Uninstall)(HWND, LPCWSTR, DWORD, PBOOL);
-  HMODULE newdev = GetModuleHandleW(L"newdev.dll");
-  Uninstall uninstallDriver = newdev ?
-    (Uninstall)(void*)GetProcAddress(newdev, "DiUninstallDriverW") : nullptr;
-  if (uninstallDriver)
-    uninstallDriver(nullptr, (config + L"\\MttVDD.inf").c_str(), 0, nullptr);
+  newdevFunction<Uninstall>("DiUninstallDriverW")(
+    nullptr, (config + L"\\MttVDD.inf").c_str(), 0, nullptr);
   RegDeleteTreeW(HKEY_LOCAL_MACHINE, driverKey);
   RegDeleteTreeW(HKEY_LOCAL_MACHINE, ourKey);
 

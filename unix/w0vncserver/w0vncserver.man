@@ -89,6 +89,14 @@ be refused while there is a client active.  When combined with
 \fBNeverShared\fP this means only one client is allowed at a time.
 .
 .TP
+.B \-FileTransfer
+Let clients send, fetch, rename and delete files, with the rights of the user who
+runs the server. Only the LionRemote viewer can do this. It also needs
+\fBAcceptKeyEvents\fP, \fBAcceptPointerEvents\fP, \fBAcceptCutText\fP and
+\fBSendCutText\fP. Default is on, except when it
+runs as root.
+.
+.TP
 .B \-FrameRate \fIfps\fP
 The maximum number of updates per second sent to each client. If the screen
 updates any faster then those changes will be aggregated and sent in a single
