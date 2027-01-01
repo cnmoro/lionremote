@@ -126,7 +126,8 @@ service that controls it.
 From then on the desktop gets the size of the viewer's window, to the pixel, and
 changes along with it. While that is so, **the real monitors are off** and all
 windows are on the virtual one. They come back when the last viewer disconnects. To
-keep them on, start the viewer with `-RemoteResize=0`. A new size takes a moment, as the driver has to start again with it.
+keep them on, start the viewer with `-RemoteResize=0`. A new size takes about a
+second, as the driver has to start again with it.
 
 Run the program again to remove everything.
 
