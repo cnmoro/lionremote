@@ -52,10 +52,13 @@ using namespace rfb;
 
 static core::LogWriter vlog("VideoUdp");
 
-enum { typeVideo = 1, typePong = 2, typeHello = 3, typeReport = 4 };
+enum { typeVideo = 1, typePong = 2, typeHello = 3, typeReport = 4,
+       typePointer = 5, typeSound = 6 };
 
 static const size_t shardSize = 1152;
 static const size_t outerSize = 12, tagSize = 16;
+// 6 ms, and always whole samples
+static const size_t soundSize = 1152;
 static const size_t videoHeader = 20;
 // Fits the smallest MTU that IPv6 allows, with room for a VPN
 static const size_t maxPacket = outerSize + videoHeader + shardSize + tagSize;
@@ -242,6 +245,12 @@ struct VideoUdpServer::Session {
   uint32_t reportSeq, reportPackets, reportBytes;
   double overhead;                // parity for each byte of video
 
+  VideoUdpPointer pointer;        // the newest one
+  bool havePointer;
+
+  uint32_t soundPosition;         // in the stream, in bytes
+  std::deque<std::vector<uint8_t>> soundSent;
+
   unsigned total, resent, losses;
 
   double rtt() const { return reported ? rate.rtt_ms : 50; }
@@ -262,6 +271,8 @@ namespace {
     uint16_t port() const { return getPort(local); }
     void add(const std::shared_ptr<Session>& session);
     void remove(Session* session);
+    // With the mutex locked
+    void transmit(Session* s, const std::vector<uint8_t>& plain);
 
     std::mutex mutex;
     std::condition_variable wake;
@@ -272,7 +283,6 @@ namespace {
     void packet(const uint8_t* data, size_t len,
                 const sockaddr_storage& from);
     void report(Session* s, Reader* r, double now);
-    void transmit(Session* s, const std::vector<uint8_t>& plain);
     // Returns how many ms to wait before calling it again
     double pump(Session* s, double now);
 
@@ -443,6 +453,20 @@ void Hub::packet(const uint8_t* data, size_t len,
     s->confirmed = true;
     report(s, &r, now);
     wake.notify_all();
+    break;
+  case typePointer:
+    {
+      VideoUdpPointer p;
+      p.count = r.get(4);
+      p.buttonsAt = r.get(4);
+      p.x = r.get(2);
+      p.y = r.get(2);
+      p.mask = r.get(2);
+      if (!r.bad && p.count > s->pointer.count) {
+        s->pointer = p;
+        s->havePointer = true;
+      }
+    }
     break;
   }
 }
@@ -666,6 +690,9 @@ VideoUdpServer::VideoUdpServer(int fd, double maxBitrate)
   s->heardAt = 0;
   s->newest = s->newestKey = s->acked = s->epoch = 0;
   s->lost = false;
+  s->havePointer = false;
+  s->soundPosition = 0;
+  memset(&s->pointer, 0, sizeof(s->pointer));
   lc_rate_init(&s->rate, 15e6, 5e5, maxBitrate);
   memset(&s->pacer, 0, sizeof(s->pacer));
   s->sentBytes = 0;
@@ -765,6 +792,46 @@ double VideoUdpServer::bitrate()
   return session->rate.target / (1 + std::min(session->overhead, 1.0));
 }
 
+void VideoUdpServer::sendSound(const uint8_t* data, size_t length)
+{
+  Session* s = session.get();
+  std::lock_guard<std::mutex> lock(s->hub->mutex);
+
+  // It doesn't wait for video, and is small enough not to get in its way
+  while (length > 0) {
+    size_t n = std::min(length, soundSize);
+    std::vector<uint8_t> out;
+
+    put(&out, typeSound, 1);
+    put(&out, s->soundPosition, 4);
+    out.insert(out.end(), data, data + n);
+    s->hub->transmit(s, out);
+
+    // There is no time to ask for it again, so send everything twice where
+    // packets get lost. Not right away, as they get lost in groups.
+    s->soundSent.push_back(std::move(out));
+    if (s->soundSent.size() > 2) {
+      if (s->rate.loss > 0.002)
+        s->hub->transmit(s, s->soundSent.front());
+      s->soundSent.pop_front();
+    }
+
+    s->soundPosition += n;
+    data += n;
+    length -= n;
+  }
+}
+
+bool VideoUdpServer::takePointer(VideoUdpPointer* pointer)
+{
+  std::lock_guard<std::mutex> lock(session->hub->mutex);
+  if (!session->havePointer)
+    return false;
+  *pointer = session->pointer;
+  session->havePointer = false;
+  return true;
+}
+
 uint32_t VideoUdpServer::acked()
 {
   std::lock_guard<std::mutex> lock(session->hub->mutex);
@@ -807,7 +874,7 @@ VideoUdpClient::VideoUdpClient(int tcp, const VideoUdpOffer& offer)
     started(nowMs()), lastHello(0), lastReport(0), lastHeard(0), rtt(50),
     reportNow(false), highestSeq(0), packets(0), bytes(0), lastStamp(0),
     lastStampAt(0), wideStamp(-1), haveDelay(false), delayOrigin(0), delayMin(0),
-    delayBaseAt(0), total(0), repaired(0), asked(0), dropped(0)
+    delayBaseAt(0), haveSound(false), soundPosition(0), soundGapAt(0), total(0), repaired(0), asked(0), dropped(0)
 {
   sockaddr_storage addr;
   socklen_t len = sizeof(addr);
@@ -952,6 +1019,13 @@ void VideoUdpClient::packet(const uint8_t* data, size_t len, double now)
       double sample = (int32_t)(stamp(now) - (uint32_t)r.get(4)) / 1000.0;
       if (!r.bad && sample >= 0)
         rtt = sample;
+    }
+    break;
+  case typeSound:
+    {
+      uint32_t position = r.get(4);
+      if (!r.bad && plain.size() > 5)
+        addSound(position, &plain[5], plain.size() - 5);
     }
     return;
   case typeVideo:
@@ -1117,6 +1191,81 @@ void VideoUdpClient::needKeyFrame()
   needKey = true;
   waitingSince = 0;
   reportNow = true;
+}
+
+void VideoUdpClient::addSound(uint32_t position, const uint8_t* data,
+                              size_t length)
+{
+  int32_t ahead;
+
+  if (!haveSound)
+    soundPosition = position;
+  haveSound = true;
+
+  ahead = (int32_t)(position - soundPosition);
+  if (ahead > 0) {
+    if (soundAhead.empty())
+      soundGapAt = nowMs();
+    if (soundAhead.size() < 64)
+      soundAhead[position].assign(data, data + length);
+    return;
+  }
+  if (ahead + (int64_t)length <= 0)
+    return;
+  // Nobody wants it
+  if (sound.size() > 200000)
+    sound.clear();
+  sound.insert(sound.end(), data - ahead, data + length);
+  soundPosition = position + length;
+
+  while (!soundAhead.empty() &&
+         (int32_t)(soundAhead.begin()->first - soundPosition) <= 0) {
+    std::vector<uint8_t> next(std::move(soundAhead.begin()->second));
+    int32_t behind = (int32_t)(soundPosition - soundAhead.begin()->first);
+
+    soundAhead.erase(soundAhead.begin());
+    if (behind < (int32_t)next.size()) {
+      sound.insert(sound.end(), next.begin() + behind, next.end());
+      soundPosition += next.size() - behind;
+    }
+  }
+}
+
+bool VideoUdpClient::takeSound(std::vector<uint8_t>* data)
+{
+  // What is still missing by now would come too late. The player fades around
+  // the hole, which is only as long as what was lost.
+  if (!soundAhead.empty() && nowMs() - soundGapAt > 15) {
+    uint32_t first = soundAhead.begin()->first;
+    uint32_t missing = first - soundPosition;
+
+    if (missing < 20000)
+      sound.insert(sound.end(), missing, 0);
+    soundPosition = first;
+    std::vector<uint8_t> next(std::move(soundAhead.begin()->second));
+    soundAhead.erase(soundAhead.begin());
+    addSound(first, next.data(), next.size());
+    soundGapAt = nowMs();
+  }
+
+  data->clear();
+  data->swap(sound);
+  return !data->empty();
+}
+
+void VideoUdpClient::sendPointer(const VideoUdpPointer& p)
+{
+  std::vector<uint8_t> out;
+
+  if (!heard)
+    return;
+  put(&out, typePointer, 1);
+  put(&out, p.count, 4);
+  put(&out, p.buttonsAt, 4);
+  put(&out, p.x, 2);
+  put(&out, p.y, 2);
+  put(&out, p.mask, 2);
+  send(out.data(), out.size());
 }
 
 void VideoUdpClient::tick()

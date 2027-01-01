@@ -350,6 +350,9 @@ namespace rfb {
     // drawVideo() draws what has arrived, and returns true if there was
     // anything. Must not be called while a message is being processed.
     bool drawVideo();
+    // playSound() plays what has arrived. To be called after receive(), and
+    // after tick() as well, as it doesn't wait forever for what got lost.
+    void playSound();
 #ifdef __ANDROID__
     // Created by the subclass to have video over UDP decoded into a surface.
     // The framebuffer doesn't get to see it then. Goes away if it fails.
@@ -377,6 +380,8 @@ namespace rfb {
 
     // Order between video over UDP and everything else
     uint32_t orderEpoch, orderFrame;
+    VideoUdpPointer pointerLast;
+    bool audioRunning;
     uint32_t lastVideoFrame;
     std::list<std::pair<uint32_t, core::Rect>> orderRects;
     struct HeldVideo {

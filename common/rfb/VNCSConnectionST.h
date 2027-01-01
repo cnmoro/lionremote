@@ -205,6 +205,7 @@ namespace rfb {
 #ifdef HAVE_VIDEO_UDP
     void startVideoUdp();
     void checkVideoUdp();
+    void checkPointerUdp();
     void sendVideoUdp(const VideoFrame& frame, const core::Region& region);
     void resendVideoUdp();
 #endif
@@ -274,6 +275,11 @@ namespace rfb {
 
     time_t pointerEventTime;
     core::Point pointerEventPos;
+    uint16_t pointerMask;
+    uint32_t pointerCount;        // that came in over TCP
+    uint32_t pointerNewest;       // the newest one we know, from TCP or UDP
+    bool pointerBusy;             // moved a moment ago
+    struct timeval pointerAt;
     bool clientHasCursor;
 
     std::string closeReason;

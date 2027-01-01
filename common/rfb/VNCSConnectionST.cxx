@@ -88,7 +88,9 @@ VNCSConnectionST::VNCSConnectionST(VNCServerST* server_, network::Socket *s,
     idleTimer(this), fileTimer(this), fileBytes(0),
     audioOffered(false), audioStarted(false), audioSource(nullptr),
     audioTimer(this),
-    pointerEventTime(0), clientHasCursor(false)
+    pointerEventTime(0), pointerMask(0), pointerCount(0),
+    pointerNewest(0), pointerBusy(false), pointerAt(),
+    clientHasCursor(false)
 {
 }
 
@@ -531,6 +533,20 @@ void VNCSConnectionST::pointerEvent(const core::Point& pos,
   if (rfb::Server::idleTimeout)
     idleTimer.start(core::secsToMillis(rfb::Server::idleTimeout));
   pointerEventTime = time(nullptr);
+  pointerCount++;
+#ifdef HAVE_VIDEO_UDP
+  if (videoUdp) {
+    gettimeofday(&pointerAt, nullptr);
+    pointerBusy = true;
+    if (!videoUdpTimer.isStarted())
+      videoUdpTimer.start(5);
+  }
+#endif
+  // Something newer was quicker over UDP
+  if (buttonMask == pointerMask && pointerCount < pointerNewest)
+    return;
+  pointerMask = buttonMask;
+  pointerNewest = std::max(pointerNewest, pointerCount);
   if (!accessCheck(AccessPtrEvents)) return;
   pointerEventPos = pos;
   server->pointerEvent(this, pointerEventPos, buttonMask);
@@ -934,8 +950,14 @@ void VNCSConnectionST::sendAudio()
   std::vector<uint8_t> data;
   bool active;
 
+  bool udp = false;
+#ifdef HAVE_VIDEO_UDP
+  udp = videoUdp && client.supportsEncoding(pseudoEncodingLionSound) &&
+        videoUdp->ready();
+#endif
+
   // It can wait where it is, and will be dropped there if that takes long
-  if (getSock()->outStream().hasBufferedData())
+  if (!udp && getSock()->outStream().hasBufferedData())
     return;
 
   active = audioFeed->take(&data);
@@ -943,7 +965,12 @@ void VNCSConnectionST::sendAudio()
     if (!audioStarted)
       writer()->writeAudioBegin();
     audioStarted = true;
-    writer()->writeAudioData(data.data(), data.size());
+#ifdef HAVE_VIDEO_UDP
+    if (udp)
+      videoUdp->sendSound(data.data(), data.size());
+    else
+#endif
+      writer()->writeAudioData(data.data(), data.size());
   }
   if (!active && audioStarted) {
     writer()->writeAudioEnd();
@@ -993,6 +1020,7 @@ void VNCSConnectionST::handleTimeout(core::Timer* t)
 #endif
 #ifdef HAVE_VIDEO_UDP
     if (t == &videoUdpTimer) {
+      checkPointerUdp();
       checkVideoUdp();
       writeFramebufferUpdate();
     }
@@ -1558,6 +1586,32 @@ void VNCSConnectionST::startVideoUdp()
 }
 
 // checkVideoUdp() looks at what the client has told us
+
+// checkPointerUdp() looks for a position that TCP still holds back
+
+void VNCSConnectionST::checkPointerUdp()
+{
+  VideoUdpPointer p;
+
+  if (!videoUdp || !pointerBusy)
+    return;
+  if (core::msSince(&pointerAt) > 1000)
+    pointerBusy = false;
+  else
+    videoUdpTimer.start(5);
+
+  // Not before all buttons are as they were on the client
+  if (!videoUdp->takePointer(&p) || p.count <= pointerNewest ||
+      p.buttonsAt > pointerCount || p.mask != pointerMask)
+    return;
+  pointerNewest = p.count;
+  gettimeofday(&pointerAt, nullptr);
+  pointerBusy = true;
+  if (!accessCheck(AccessPtrEvents))
+    return;
+  pointerEventPos = {p.x, p.y};
+  server->pointerEvent(this, pointerEventPos, pointerMask);
+}
 
 void VNCSConnectionST::checkVideoUdp()
 {

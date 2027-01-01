@@ -54,6 +54,14 @@ namespace rfb {
     uint8_t clientKey[videoUdpKeySize];
   };
 
+  // A position of the pointer. The same one is also sent over TCP, and
+  // whichever is there first counts.
+  struct VideoUdpPointer {
+    uint32_t count;               // of pointer events on this connection
+    uint32_t buttonsAt;           // the last of them with another mask
+    uint16_t x, y, mask;
+  };
+
 #ifdef HAVE_VIDEO_UDP
 
   // The server's side of one connection. A thread does the actual work.
@@ -80,6 +88,10 @@ namespace rfb {
     uint32_t acked();
     // epoch() is the last epoch that the client has reported
     uint32_t epoch();
+    // sendSound() sends a piece of the sound right away
+    void sendSound(const uint8_t* data, size_t length);
+    // takePointer() gives out each new position once
+    bool takePointer(VideoUdpPointer* pointer);
     // takeLost() is true, once, if the client misses a frame for good
     bool takeLost();
 
@@ -115,6 +127,10 @@ namespace rfb {
 
     void setEpoch(uint32_t value) { epoch = value; }
 
+    void sendPointer(const VideoUdpPointer& pointer);
+    // takeSound() gives out what has arrived, in order
+    bool takeSound(std::vector<uint8_t>* data);
+
   private:
     struct Frame;
     struct Crypto;
@@ -124,6 +140,7 @@ namespace rfb {
     void advance();
     void report();
     void send(const uint8_t* data, size_t len);
+    void addSound(uint32_t position, const uint8_t* data, size_t length);
 
     int fd;
     uint32_t id;
@@ -153,6 +170,12 @@ namespace rfb {
     bool haveDelay;
     uint32_t delayOrigin;
     double delayMin, delayBase[2], delayBaseAt;
+
+    bool haveSound;
+    uint32_t soundPosition;       // everything before it was given out
+    std::vector<uint8_t> sound;
+    std::map<uint32_t, std::vector<uint8_t>> soundAhead;
+    double soundGapAt;
 
     unsigned total, repaired, asked, dropped;
   };

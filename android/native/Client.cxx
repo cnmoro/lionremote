@@ -360,6 +360,7 @@ void Client::loop()
         videoUdp->tick();
         tickAt = now;
       }
+      playSound();
       if (drawVideo()) {
         videoAt = now;
         frames++;

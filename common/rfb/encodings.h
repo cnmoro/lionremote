@@ -89,6 +89,10 @@ namespace rfb {
   // The client can transfer files, see FileTransfer.h
   const int pseudoEncodingLionFiles = 0x4C494F12;
 
+  // The client also takes sound over UDP, where the server has that. Only the
+  // samples go there, in the format of the QEMU audio messages.
+  const int pseudoEncodingLionSound = 0x4C494F14;
+
   // How many pictures a second the client can show, 1 to 1000, which is
   // added to this. A client that says nothing gets no more than 60.
   const int pseudoEncodingLionRate0 = 0x4C495000;

@@ -81,7 +81,8 @@ CConnection::CConnection()
     supportsDesktopResize(false), supportsLEDState(false),
     supportsAudio(false), supportsFiles(false), supportsVideo(false), videoCodec(-1),
     frameRate(0),
-    supportsVideoUdp(false), orderEpoch(0), orderFrame(0),
+    supportsVideoUdp(false), orderEpoch(0), orderFrame(0), pointerLast(),
+    audioRunning(false),
     lastVideoFrame(0),
     is(nullptr), os(nullptr), reader_(nullptr), writer_(nullptr),
     shared(false),
@@ -661,6 +662,7 @@ void CConnection::audioBegin()
     throw protocol_error(_("Unexpected audio message"));
 
   handleAudioBegin();
+  audioRunning = true;
 }
 
 void CConnection::audioEnd()
@@ -668,6 +670,10 @@ void CConnection::audioEnd()
   if (!server.supportsQEMUAudio)
     throw protocol_error(_("Unexpected audio message"));
 
+#ifdef HAVE_VIDEO_UDP
+  playSound();
+#endif
+  audioRunning = false;
   handleAudioEnd();
 }
 
@@ -713,6 +719,14 @@ void CConnection::videoOrder(uint32_t epoch, uint32_t frame)
 }
 
 #ifdef HAVE_VIDEO_UDP
+void CConnection::playSound()
+{
+  std::vector<uint8_t> data;
+
+  if (videoUdp && audioRunning && videoUdp->takeSound(&data))
+    handleAudioData(data.data(), data.size());
+}
+
 bool CConnection::drawVideo()
 {
   std::vector<uint8_t> data;
@@ -1136,6 +1150,22 @@ void CConnection::sendPointerEvent(const core::Point& pos,
                                    uint16_t buttonMask)
 {
   writer()->writePointerEvent(pos, buttonMask);
+
+  pointerLast.count++;
+  if (buttonMask != pointerLast.mask) {
+    // Buttons must never be seen out of order, so they only go over TCP
+    pointerLast.mask = buttonMask;
+    pointerLast.buttonsAt = pointerLast.count;
+    return;
+  }
+#ifdef HAVE_VIDEO_UDP
+  // One lost packet would hold up every position after it
+  if (videoUdp) {
+    pointerLast.x = std::min(std::max(pos.x, 0), server.width() - 1);
+    pointerLast.y = std::min(std::max(pos.y, 0), server.height() - 1);
+    videoUdp->sendPointer(pointerLast);
+  }
+#endif
 }
 
 void CConnection::refreshFramebuffer()
@@ -1337,8 +1367,11 @@ void CConnection::updateEncodings()
           i == videoCodec && VideoDecoder::supported(i))
         encodings.push_back(pseudoEncodingLionCodec0 + i);
     }
-    if (supportsVideoUdp)
+    if (supportsVideoUdp) {
       encodings.push_back(pseudoEncodingLionUdp);
+      if (supportsAudio)
+        encodings.push_back(pseudoEncodingLionSound);
+    }
   }
   if (frameRate > 0)
     encodings.push_back(pseudoEncodingLionRate0 + std::min(frameRate, 1000));

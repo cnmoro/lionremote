@@ -473,12 +473,14 @@ void CConn::videoUdpEvent(FL_SOCKET /*fd*/, void* data)
 {
   CConn* self = (CConn*)data;
   self->CConnection::videoUdp->receive();
+  self->playSound();
   self->updateVideo();
 }
 
 void CConn::videoUdpTick(core::Timer*)
 {
   CConnection::videoUdp->tick();
+  playSound();
   videoUdpTimer.repeat();
 }
 
