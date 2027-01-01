@@ -1,0 +1,371 @@
+<div align="center">
+
+<img src="media/icons/lionremote.svg" width="180" alt="LionRemote: the open mouth of a lion, with blood on its teeth">
+
+# LionRemote
+
+**TigerVNC, with the desktop streamed as low-latency video.**
+
+[![Build](https://github.com/cnmoro/lionremote/actions/workflows/build.yml/badge.svg)](https://github.com/cnmoro/lionremote/actions/workflows/build.yml)
+[Download](https://github.com/cnmoro/lionremote/releases/latest) ·
+[How it works](#how-it-works) ·
+[Measurements](#measurements) ·
+[Settings](#settings)
+
+</div>
+
+LionRemote is a remote desktop for Linux, Windows and macOS. It is a fork of
+[TigerVNC](https://github.com/TigerVNC/tigervnc) and keeps what TigerVNC does:
+virtual desktops that start on the server without a monitor, a session that
+resizes along with the viewer's window, clipboard, TLS and password
+authentication, and compatibility with every other VNC program.
+
+What it changes is how moving pictures travel. Classic VNC compresses each
+changed rectangle as a separate image, which takes a lot of bandwidth as soon as
+something scrolls or plays. LionRemote encodes the desktop as one H.264, HEVC or
+AV1 stream, on the GPU where there is one, and sends it over UDP. Once the
+picture stands still, it is replaced with a sharp copy, so text stays as crisp as
+in VNC.
+
+The idea of treating a desktop as a real-time video call comes from
+[TailRemote](https://github.com/LewisOrton/tailremote). No code was taken from it.
+
+Measured on a 20 Mbit/s link with 30 ms round trip, 1920x1080
+([details](#measurements)):
+
+| | TigerVNC | LionRemote (NVENC) |
+| :--- | ---: | ---: |
+| Full-screen video | 8 fps, 185 ms | **60 fps, 44 ms** |
+| Scrolling text | 29 fps, 74 ms | **59 fps, 38 ms** |
+| Bandwidth for scrolling | 15.9 Mbit/s | **7.2 Mbit/s** |
+| Typing | 20 ms | **18 ms** |
+
+## What you get
+
+| | LionRemote | TigerVNC | TailRemote |
+| :--- | :---: | :---: | :---: |
+| Video stream for motion (H.264, HEVC) | yes | no¹ | yes |
+| AV1 | yes | no | no |
+| Exact text once the picture is still | yes | yes | no² |
+| UDP with loss recovery | yes | no | yes |
+| Hardware encoding | NVENC, AMF, VA-API, Media Foundation, VideoToolbox | no | NVENC, AMF, QuickSync, VA-API, VideoToolbox |
+| Virtual desktop on a Linux server | yes (Xvnc) | yes (Xvnc) | yes (Wayland compositors) |
+| Session follows the viewer's window size | yes | yes | yes |
+| Shares an existing X11 session | yes | yes | no |
+| macOS server | yes | no | yes |
+| Viewer | native | native | browser and native |
+| Works with other VNC viewers and servers | yes | yes | no |
+| Licence | GPL-2.0-or-later | GPL-2.0-or-later | AGPL-3.0 |
+
+¹ TigerVNC's viewer can decode H.264 from other servers. Its own servers don't send it.
+² It refines the video after motion instead.  
+The TailRemote column is from its documentation, as of commit `322f71e`.
+
+| | Viewer | Server | Processors |
+| :--- | :---: | :--- | :--- |
+| **Linux** | yes | `Xvnc` (virtual desktops), `x0vncserver` (existing X11 session), `w0vncserver` (Wayland) | amd64, arm64 |
+| **Windows** 10, 11 | yes | `winvnc4`, captures with DXGI Desktop Duplication | x64, arm64 |
+| **macOS** 15 or later | yes | LionRemote Server, captures with ScreenCaptureKit | Apple Silicon |
+
+## Install
+
+Get the files from the [latest release](https://github.com/cnmoro/lionremote/releases/latest).
+`SHA256SUMS` has their checksums.
+
+### Linux
+
+The package is for Ubuntu 24.04, Linux Mint 22 and later. It replaces the
+`tigervnc-*` packages and uses the same configuration files.
+
+```sh
+sudo apt install ./lionremote_1.0.0_amd64.deb    # or _arm64.deb
+```
+
+To give a user a virtual desktop that runs as a service:
+
+```sh
+vncpasswd                                        # as that user
+echo ':1=alice' | sudo tee -a /etc/tigervnc/vncserver.users
+sudo systemctl enable --now vncserver@:1         # port 5901
+```
+
+To try it without a service, start `Xvnc` and then your desktop in it:
+
+```sh
+Xvnc :1 -geometry 1920x1080 -SecurityTypes VncAuth -PasswordFile ~/.config/tigervnc/passwd &
+DISPLAY=:1 startxfce4
+```
+
+`x0vncserver` shares the X11 session that is already on the screen. The
+`.tar.gz` has the same files for other distributions.
+
+### Windows
+
+Unpack the zip. `vncviewer.exe` is the viewer and `winvnc4.exe` is the server.
+Set a password with `vncconfig.exe` first. To run the server as a service, which
+also covers the login screen, use an administrator prompt:
+
+```bat
+winvnc4.exe -register
+winvnc4.exe -start
+```
+
+The programs are not signed, so SmartScreen asks before the first start.
+
+### macOS
+
+Copy the two apps from the disk image to Applications. They are not signed with
+an Apple certificate, so the first start has to be allowed in System Settings →
+Privacy & Security.
+
+The server also needs **Screen Recording** and **Accessibility** in the same
+place. Without the first there is no picture, and without the second it ignores
+the keyboard and mouse.
+
+```sh
+cd "/Applications/LionRemote Server.app/Contents/MacOS"
+./vncpasswd
+./macvncserver -rfbport 5900
+```
+
+It shares the existing screen. It does not make virtual ones.
+
+### Connect
+
+```sh
+vncviewer server.example.com:1                   # or start it and type the address
+```
+
+Video works when both sides are LionRemote. With anything else it is a normal VNC
+connection. For UDP, allow the same port number in the firewall for UDP as for
+TCP. If UDP is blocked, the video takes the TCP connection.
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph Server
+    A[Xvnc, X11, Wayland,<br>DXGI, ScreenCaptureKit] --> B{What changed?}
+    B -->|small change| C[Tight, lossless]
+    B -->|motion| D[BGRX to NV12<br>Blood] --> E[NVENC, AMF, VA-API,<br>VideoToolbox, x264]
+    E --> F[Parity packets, pacing<br>Blood]
+    B -->|still again| C
+  end
+  subgraph Viewer
+    G[Repair] --> H[Decode] --> I[YUV to BGRX<br>Blood] --> J[Window]
+    K[Tight] --> J
+  end
+  F -->|"UDP, AES-128-GCM"| G
+  C -->|TCP| K
+  G -.->|"loss, arrival times"| F
+```
+
+**Each change takes the cheaper way.** Typing and blinking cursors, up to 2% of
+the screen, go as lossless rectangles, which is faster than any video encoder.
+Larger changes go into the video. The viewer only draws the parts of a video
+frame that changed, so the rest of the screen stays lossless.
+
+**No queues.** At most one frame waits for the encoder. If the network is slower
+than the desktop, old frames are skipped before they are encoded, not delivered
+late. Encoders run without B-frames or lookahead.
+
+**Quality follows the link.** The server estimates bandwidth from the arrival
+times of packets and changes the quality frame by frame, with a hard limit on
+the size of each frame.
+
+**Lost packets are repaired.** Every frame carries Reed-Solomon parity, more of
+it when the link loses more. What parity can't repair is sent again, and a key
+frame follows only if that fails as well.
+
+**Sharp when still.** When motion stops, the affected area is sent again with
+TigerVNC's Tight encoding. Text and user interfaces become exact. Photo-like
+areas use JPEG at the highest quality, or are exact too with `-NoJPEG` in the
+viewer.
+
+**Order is kept between TCP and UDP.** Both carry a counter, so a late video
+frame never covers a newer lossless update.
+
+### Security
+
+Everything starts on the normal RFB connection, with TigerVNC's security types.
+The keys for the UDP packets, which use AES-128-GCM, are sent over that
+connection. They are only secret if the connection is encrypted, so use a `TLS` or
+`X509` type, or a VPN such as WireGuard or Tailscale. `VncAuth` and `None` do
+not encrypt anything.
+
+### Blood
+
+The parts that do arithmetic for each pixel or packet are written in
+[Blood](https://github.com/anomalyco/blood): colour conversion, Reed-Solomon
+coding, bandwidth estimation, pacing and quality control. They are in
+[`lion/core`](lion/core) and compile to a library with a C interface. The rest is
+C++, like TigerVNC.
+
+| 1920x1080, Ryzen 7 3700X | Blood | swscale |
+| :--- | ---: | ---: |
+| BGRX to NV12 | 3.0 ms | 5.3 ms |
+| YUV 4:2:0 to BGRX | 1.8 ms | 1.0 ms |
+| Parity for 100 + 16 packets | 0.1 ms | |
+| Recovery of 4 lost packets | 0.03 ms | |
+
+## Measurements
+
+These numbers compare LionRemote with TigerVNC built from commit `79a35c58` with
+the same compiler and options, both with default settings. They are the median of
+three runs of 8 seconds.
+
+*Latency* is the time from drawing something on the server's display until
+that change is visible on the viewer's display. It covers capture, encoding,
+network, decoding and drawing, but not the monitor or the keyboard. Server and
+viewer ran on the same computer (Ryzen 7 3700X, GeForce RTX 2060 SUPER), and
+`tc netem` shaped the network between them. The desktop was 1920x1080 and changed
+60 times per second. Decoding was in software.
+
+- **Video**: smooth moving colours that fill the screen
+- **Scrolling**: a page of text that scrolls across the whole screen
+- **Window**: the same colours in an area of 640x360
+- **Typing**: a strip of 256x16 pixels that changes, like a line being typed
+
+Each cell has the median / 95th percentile latency in ms, the frames per second that
+arrived, and the bandwidth in Mbit/s.
+
+#### No limits (loopback)
+
+| | TigerVNC | LionRemote, x264 | LionRemote, NVENC |
+| :--- | ---: | ---: | ---: |
+| Video | 20.5 / 25.1 ms<br>60 fps, 143.7 | 19.1 / 21.8 ms<br>60 fps, 14.3 | 20.2 / 22.6 ms<br>60 fps, 12.1 |
+| Scrolling | 21.7 / 26.7 ms<br>60 fps, 34.3 | 18.4 / 21.7 ms<br>60 fps, 4.9 | 19.4 / 20.7 ms<br>60 fps, 6.0 |
+| Window | 7.3 / 11.3 ms<br>60 fps, 14.6 | 8.6 / 10.0 ms<br>60 fps, 3.2 | 8.6 / 9.1 ms<br>60 fps, 2.1 |
+| Typing | 4.6 / 8.6 ms<br>60 fps, 0.09 | 2.5 / 2.7 ms<br>60 fps, 0.14 | 2.5 / 2.8 ms<br>60 fps, 0.14 |
+
+#### 100 Mbit/s, 10 ms round trip
+
+| | TigerVNC | LionRemote, x264 | LionRemote, NVENC |
+| :--- | ---: | ---: | ---: |
+| Video | 47.9 / 55.9 ms<br>37 fps, 88.8 | 27.4 / 30.2 ms<br>60 fps, 14.9 | 27.3 / 29.1 ms<br>60 fps, 12.7 |
+| Scrolling | 31.2 / 36.7 ms<br>59 fps, 33.9 | 24.5 / 28.7 ms<br>60 fps, 5.5 | 24.5 / 27.1 ms<br>59 fps, 6.6 |
+| Window | 14.8 / 18.6 ms<br>60 fps, 14.6 | 14.3 / 15.8 ms<br>60 fps, 3.8 | 14.1 / 14.9 ms<br>60 fps, 2.7 |
+| Typing | 9.7 / 13.5 ms<br>60 fps, 0.09 | 7.5 / 7.8 ms<br>60 fps, 0.17 | 7.6 / 7.8 ms<br>60 fps, 0.17 |
+
+#### 20 Mbit/s, 30 ms round trip
+
+| | TigerVNC | LionRemote, x264 | LionRemote, NVENC |
+| :--- | ---: | ---: | ---: |
+| Video | 184.8 / 255.9 ms<br>8 fps, 20.2 | 45.9 / 48.6 ms<br>60 fps, 15.0 | 44.2 / 46.0 ms<br>60 fps, 12.9 |
+| Scrolling | 74.0 / 94.7 ms<br>29 fps, 15.9 | 37.0 / 51.9 ms<br>60 fps, 5.6 | 38.0 / 46.5 ms<br>59 fps, 7.2 |
+| Window | 34.4 / 38.3 ms<br>59 fps, 14.4 | 26.0 / 27.7 ms<br>60 fps, 3.9 | 25.1 / 25.7 ms<br>60 fps, 2.8 |
+| Typing | 19.8 / 23.7 ms<br>60 fps, 0.09 | 17.6 / 17.9 ms<br>60 fps, 0.32 | 17.6 / 17.9 ms<br>60 fps, 0.32 |
+
+#### 20 Mbit/s, 30 ms round trip, 1% loss
+
+| | TigerVNC | LionRemote, x264 | LionRemote, NVENC |
+| :--- | ---: | ---: | ---: |
+| Video | 183.1 / 301.8 ms<br>8 fps, 20.2 | 45.9 / 48.7 ms<br>60 fps, 15.0 | 44.3 / 46.2 ms<br>59 fps, 12.2 |
+| Scrolling | 74.0 / 105.7 ms<br>26 fps, 14.4 | 37.1 / 51.6 ms<br>59 fps, 5.6 | 37.7 / 52.9 ms<br>57 fps, 7.1 |
+| Window | 35.1 / 49.5 ms<br>56 fps, 13.7 | 26.1 / 28.1 ms<br>60 fps, 4.2 | 25.1 / 26.1 ms<br>60 fps, 3.2 |
+| Typing | 19.8 / 23.7 ms<br>59 fps, 0.09 | 18.0 / 37.0 ms<br>60 fps, 0.62 | 18.5 / 40.0 ms<br>60 fps, 0.67 |
+
+#### 20 Mbit/s, 80 ms round trip, 1% loss
+
+| | TigerVNC | LionRemote, x264 | LionRemote, NVENC |
+| :--- | ---: | ---: | ---: |
+| Video | 181.2 / 418.3 ms<br>6 fps, 15.4 | 69.5 / 72.7 ms<br>59 fps, 13.9 | 69.1 / 71.6 ms<br>56 fps, 11.8 |
+| Scrolling | 102.7 / 197.7 ms<br>17 fps, 9.3 | 63.0 / 73.0 ms<br>59 fps, 5.6 | 62.2 / 76.7 ms<br>59 fps, 6.9 |
+| Window | 61.0 / 70.1 ms<br>37 fps, 9.2 | 51.2 / 53.2 ms<br>59 fps, 3.9 | 50.2 / 51.6 ms<br>59 fps, 2.8 |
+| Typing | 45.5 / 54.0 ms<br>58 fps, 0.09 | 48.5 / 104.5 ms<br>57 fps, 0.42 | 46.2 / 106.4 ms<br>57 fps, 0.43 |
+
+#### Processor use without limits, in % of one core
+
+| | TigerVNC<br>server / viewer | x264<br>server / viewer | NVENC<br>server / viewer |
+| :--- | ---: | ---: | ---: |
+| Video | 74 / 82 | 244 / 71 | 54 / 72 |
+| Scrolling | 77 / 41 | 176 / 50 | 43 / 41 |
+| Window | 12 / 11 | 138 / 35 | 12 / 25 |
+| Typing | 1 / 1 | 1 / 2 | 1 / 2 |
+
+TigerVNC is still better at some things:
+
+- On a fast local network a small moving window arrives about a millisecond sooner.
+- Encoding in software costs processor time, up to 2.5 cores here. Use a GPU where
+  there is one.
+- With packet loss, one in twenty typed changes takes longer than with TigerVNC
+  (37 instead of 24 ms at 30 ms round trip, 105 instead of 54 ms at 80 ms).
+  These changes go over TCP in both programs.
+- The longest pause while scrolling without limits was 41 to 65 ms, instead of 27 ms.
+
+To repeat them: `lion/bench/run.sh <build> video|scroll|window|type 8`, with for
+example `NETEM="delay 15ms rate 20mbit loss 1%"`.
+
+### Why not SVT-AV2
+
+[SVT-AV2](https://github.com/AOMediaCodec/SVT-AV2) was tried at v0.1-rc2 with
+120 frames of scrolling text in 1920x1080, on the same computer:
+
+| Encoder | Speed | Size | SSIM |
+| :--- | ---: | ---: | ---: |
+| x264 ultrafast, zerolatency | 103 fps | 1,173 kB | 0.9969 |
+| x264 veryfast | 41 fps | 658 kB | 0.9942 |
+| SVT-AV1 preset 12, low delay | 34 fps | 1,056 kB | 0.9991 |
+| SVT-AV2 preset 5, random access | 5.2 fps | 505 kB | |
+| SVT-AV2 preset 5, low delay | 2.1 fps | 460 kB | |
+
+It makes the smallest files, but one frame takes about 400 ms in low delay mode,
+where 16 ms are available. Its real-time mode is not implemented yet, and no GPU
+encodes AV2. It is worth another look when that changes. The codec is negotiated
+when connecting, so adding one does not break older versions.
+
+## Settings
+
+The defaults are meant to be right. These can be given to any server, on the
+command line or in its configuration:
+
+| Server | Default | |
+| :--- | :--- | :--- |
+| `Video` | on | Send motion as video |
+| `VideoUdp` | on | Use UDP where it gets through |
+| `VideoEncoder` | `auto` | For example `h264_nvenc`, `hevc_vaapi` or `libx264` |
+| `VideoBitrate` | 100 | Upper limit in Mbit/s |
+| `VideoSmallUpdates` | on | Send small changes losslessly instead of as video |
+| `FrameRate` | 60 | Updates per second |
+
+| Viewer | Default | |
+| :--- | :--- | :--- |
+| `Video` | on | Ask for video. Also in the options, as "Stream motion as video" |
+| `VideoUdp` | on | Accept video over UDP |
+| `VideoCodec` | `auto` | `h264`, `hevc` or `av1` |
+
+All other parameters are TigerVNC's and are described in the manual pages.
+`-Log '*:stderr:30'` shows which encoder is used and whether UDP works.
+
+## Build
+
+Every push is built and tested for all platforms in
+[`build.yml`](.github/workflows/build.yml), which is also the reference for the
+packages that are needed. For Linux, with Docker and Blood 0.0.30:
+
+```sh
+docker build -t lionremote-build -f lion/docker/Dockerfile.linux lion/docker
+docker run --rm -v "$PWD:$PWD" -v "$(dirname "$(command -v blood)"):/blood" -w "$PWD" \
+  lionremote-build bash -c 'export PATH=/blood:$PATH
+    lion/deps/build.sh deps
+    lion/build-linux.sh build -DFFMPEG_DIR=$PWD/deps
+    lion/package/linux.sh build dist'
+```
+
+## Limits
+
+- Video is 8 bit with 4:2:0 colour. Coloured text looks softer while it moves.
+- Everybody connected to the same server gets their own encoder.
+- Hardware encoding was tested on NVIDIA (Linux and Windows) and Apple Silicon.
+  The AMD, Intel and VA-API encoders are built in, but have not been tried on real
+  hardware.
+- Problems in LionRemote belong in [this repository](https://github.com/cnmoro/lionremote/issues),
+  not with the TigerVNC project.
+
+## Licence and credits
+
+GPL-2.0-or-later, see [LICENCE.TXT](LICENCE.TXT). LionRemote is almost entirely
+the work of the [TigerVNC](https://tigervnc.org) authors and those before them, who
+are listed in [doc/README.rst](doc/README.rst). Releases include
+[FFmpeg](https://ffmpeg.org), [x264](https://www.videolan.org/developers/x264.html) and
+[dav1d](https://code.videolan.org/videolan/dav1d).

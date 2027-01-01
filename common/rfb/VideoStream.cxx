@@ -130,14 +130,14 @@ void VideoStream::convert(const PixelBuffer* pb, const core::Rect& r,
   static const PixelFormat bgrx(32, 24, false, true, 255, 255, 255, 16, 8, 0);
 
   std::vector<uint8_t> line;
-  core::Rect inside, wanted;
+  core::Rect inside, aligned;
   const uint8_t* src;
   int stride;
   size_t srcStride, srcSize;
   int w, h;
 
-  wanted = r.translate(origin.negate());
-  inside = wanted.intersect(pb->getRect());
+  aligned = r.translate(origin.negate());
+  inside = aligned.intersect(pb->getRect());
   if (inside.is_empty())
     return;
   w = r.width();
@@ -146,7 +146,7 @@ void VideoStream::convert(const PixelBuffer* pb, const core::Rect& r,
   src = pb->getBuffer(inside, &stride);
   srcStride = (size_t)stride * (pb->getPF().bpp / 8);
 
-  if (!(pb->getPF() == bgrx) || inside != wanted) {
+  if (!(pb->getPF() == bgrx) || inside != aligned) {
     // Uncommon format or an odd edge: go through a temporary copy
     line.resize((size_t)w * h * 4);
     bgrx.bufferFromBuffer(line.data(), pb->getPF(), src,
