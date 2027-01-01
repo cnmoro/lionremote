@@ -41,6 +41,7 @@ namespace {
   // How an encoder takes a new bitrate while it runs
   enum RateChange {
     rateQuality,    // new quality and limit for every frame
+    rateExact,      // new quality for every frame, which it always meets
     rateLimit,      // new limit for every frame, fixed quality
     rateReopen,     // only by starting over, so avoid it
   };
@@ -115,7 +116,7 @@ namespace {
     bool openDevice();
     AVFrame* wrapPicture(const VideoPicture& picture);
 
-    const Candidate& candidate;
+    Candidate candidate;
     int width, height, fps;
     AVCodecContext* ctx;
     AVBufferRef* device;
@@ -237,6 +238,12 @@ void LibavEncoder::applySettings(const VideoSettings& settings)
   case rateQuality:
     av_opt_set_double(ctx->priv_data, "crf", settings.quality, 0);
     break;
+  case rateExact:
+    // AV1 counts to 255 instead of 51
+    av_opt_set_int(ctx->priv_data, "qp",
+                   lround(settings.quality *
+                          (candidate.codec == videoCodecAV1 ? 5 : 1)), 0);
+    break;
   case rateLimit:
     // The encoder itself spends less on easy pictures. These settings stay
     // for many frames, so the buffer can't depend on a single one.
@@ -285,8 +292,18 @@ bool LibavEncoder::open(const VideoSettings& settings)
 
   options = nullptr;
   av_dict_parse_string(&options, candidate.options, "=", ":", 0);
-  if (isNvenc())
-    av_dict_set(&options, "cq", "23", 0);
+  if (isNvenc()) {
+    // Only our own FFmpeg can change the quality without a key frame, see
+    // lion/deps/nvenc.patch. NVENC's own rate control takes many frames to
+    // react, and wastes bits on top of that.
+    if (av_opt_find(ctx->priv_data, "live_quality", nullptr, 0, 0)) {
+      candidate.rate = rateExact;
+      av_dict_set(&options, "live_quality", "1", 0);
+      av_dict_set(&options, "rc", "constqp", 0);
+    } else {
+      av_dict_set(&options, "cq", "23", 0);
+    }
+  }
   // Twice the pictures leave half the time for each
   if (isNvenc() && fps > 75)
     av_dict_set(&options, "preset", "p1", 0);

@@ -7,6 +7,7 @@
 # Works on Linux, macOS and in MSYS2 (UCRT64 and CLANGARM64).
 set -euo pipefail
 
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 prefix=$(mkdir -p "$1" && cd "$1" && pwd)
 work=${WORK:-$prefix/src}
 jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu)
@@ -83,6 +84,7 @@ esac
 
 fetch ffmpeg https://github.com/FFmpeg/FFmpeg.git $FFMPEG
 cd ffmpeg
+grep -q live_quality libavcodec/nvenc.c || git apply "$here/nvenc.patch"
 ./configure --prefix="$prefix" --cc="$cc" --enable-gpl --enable-static \
   --disable-shared --enable-pic --disable-programs --disable-doc \
   --disable-everything --disable-autodetect --disable-network \

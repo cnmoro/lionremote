@@ -85,7 +85,7 @@ The package is for Ubuntu 24.04, Linux Mint 22 and later. It replaces the
 `tigervnc-*` packages and uses the same configuration files.
 
 ```sh
-sudo apt install ./lionremote_1.3.0_amd64.deb    # or _arm64.deb
+sudo apt install ./lionremote_1.3.1_amd64.deb    # or _arm64.deb
 ```
 
 To give a user a virtual desktop that runs as a service:
@@ -273,17 +273,19 @@ than the desktop, old frames are skipped before they are encoded, not delivered
 late. Encoders run without B-frames or lookahead.
 
 **Quality follows the link.** The server estimates bandwidth from the arrival
-times of packets and changes the quality frame by frame, with a hard limit on
-the size of each frame.
+times of packets and changes the quality frame by frame. Before a frame is encoded,
+it tells content that only moved from content that is new. Scrolling costs little
+and stays sharp, and a page that opens doesn't hold up the frames after it.
 
 **Lost packets are repaired.** Every frame carries Reed-Solomon parity, more of
 it when the link loses more. What parity can't repair is sent again, and a key
 frame follows only if that fails as well.
 
-**Sharp when still.** When motion stops, the affected area is sent again with
-TigerVNC's Tight encoding. Text and user interfaces become exact. Photo-like
-areas use JPEG at the highest quality, or are exact too with `-NoJPEG` in the
-viewer.
+**Sharp when still.** When motion stops, the next few video frames show the same
+picture in a better quality, so the whole screen gets sharp at once. Video stores
+colours at half the resolution. After a second without motion, the area is sent
+again with TigerVNC's Tight encoding, which makes text and user interfaces exact, but
+only if the network can take it in one go.
 
 **Pictures keep their pace.** A wireless network delivers them unevenly. The Android
 app shows each one a fixed time after it was made, no longer than the network

@@ -49,13 +49,28 @@ pub fn c_pace(mut p: lioncore.Pacer, now_us: u64, bytes: u32, target: f64, gain:
     lioncore.pace(mut p, now_us, bytes, target, gain)
 }
 
+@export("lc_pace_gain")
+pub fn c_pace_gain(queued: u64, target: f64) -> f64 { lioncore.pace_gain(queued, target) }
+
 @export("lc_quality_init")
-pub fn c_quality_init(mut q: lioncore.Quality, best: f64, worst: f64) { q = lioncore.quality_new(best, worst) }
+pub fn c_quality_init(mut q: lioncore.Quality, best: f64, worst: f64, finest: f64, pixels: f64) {
+    q = lioncore.quality_new(best, worst, finest, pixels)
+}
+
+@export("lc_quality_refine")
+pub fn c_quality_refine(mut q: lioncore.Quality, target: f64, fps: f64) -> lioncore.Plan {
+    lioncore.quality_refine(mut q, target, fps)
+}
 
 @export("lc_quality_plan")
 pub fn c_quality_plan(
-    mut q: lioncore.Quality, now_ms: f64, target: f64, fps: f64, changed: f64, keyframe: bool,
-) -> lioncore.Plan { lioncore.quality_plan(mut q, now_ms, target, fps, changed, keyframe) }
+    mut q: lioncore.Quality, now_ms: f64, target: f64, fps: f64, changed: f64, novel: f64, keyframe: bool,
+) -> lioncore.Plan { lioncore.quality_plan(mut q, now_ms, target, fps, changed, novel, keyframe) }
+
+@export("lc_novelty")
+pub fn c_novelty(y: [u8], stride: u64, w: u64, h: u64, seen: [u8], mut next: [u8]) -> f64 {
+    lioncore.novelty(y, stride, w, h, seen, mut next)
+}
 
 @export("lc_quality_result")
 pub fn c_quality_result(

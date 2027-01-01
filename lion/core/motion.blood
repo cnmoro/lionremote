@@ -1,0 +1,40 @@
+/// Tells new content from content that only moved, before it is encoded.
+///
+/// Scrolling a page changes every pixel and costs an encoder almost nothing. Opening another page
+/// changes just as many, and costs a hundred times as much. Every row of the picture is cut into
+/// bands, and a band that was anywhere in the same column of the last picture is not new.
+namespace lioncore
+
+/// What `novelty` remembers of a picture: one bit per possible hash in every band.
+pub const SEEN_BYTES: u64 = 65536
+priv const BANDS: u64 = 8
+priv const BAND_BYTES: u64 = 8192
+
+@overflow(wrap)
+priv fn hash_band(row: [u8]) -> u32 {
+    let h = 2166136261u32
+    // Every third pixel is enough to tell two lines of text apart
+    for i in 0..row.len() / 3 { h = (h ^ row[3 * i].to_u32()) * 16777619 }
+    h ^ h >> 15
+}
+
+/// The fraction 0..1 of the picture that was not in the last one. `next` takes what the next call
+/// needs as `seen`. Both have SEEN_BYTES bytes.
+@overflow(wrap)
+pub fn novelty(y: [u8], stride: u64, w: u64, h: u64, seen: [u8], mut next: [u8]) -> f64 {
+    let width = w / BANDS
+    if width < 3 || h == 0 || seen.len() < SEEN_BYTES || next.len() < SEEN_BYTES { return 1.0 }
+    for i in 0..SEEN_BYTES { next[i] = 0 }
+    let fresh = 0u64
+    for row in 0..h {
+        for band in 0..BANDS {
+            let from = row * stride + band * width
+            let hash = (hash_band(y[from..from + width]) & 65535).to_u64()
+            let at = band * BAND_BYTES + hash / 8
+            let bit = (1u32 << (hash % 8).to_u32() & 255).to_u8()
+            if seen[at] & bit == 0 { fresh = fresh + 1 }
+            next[at] = next[at] | bit
+        }
+    }
+    fresh.to_f64() / (h * BANDS).to_f64()
+}

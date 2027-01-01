@@ -1,0 +1,77 @@
+namespace lioncore
+
+/// An encoder whose frames cost `cost` bytes at a quality of 24.
+priv fn size_at(cost: f64, cq: f64) -> u32 { (cost * std.f64.exp2((24.0 - cq) / 6.0)).to_u32() }
+
+priv fn run(mut q: Quality, cost: f64, target: f64, frames: u64, start: f64, novel: f64) -> f64 {
+    let last = 0.0f64
+    for i in 0..frames {
+        let plan = quality_plan(mut q, start + i.to_f64() * 16.7, target, 60.0, 1.0, novel, false)
+        last = plan.cq
+        quality_result(mut q, size_at(cost, plan.cq), target, 60.0, false, false)
+    }
+    last
+}
+
+test "text that scrolls cheaply stays at the best quality" {
+    let q = quality_new(14.0, 42.0, 12.0, 3686400.0)
+    assert run(mut q, 15000.0, 100000000.0, 30, 1000.0, 0.05) <= 14.5
+}
+
+test "a film fits into a slow link" {
+    let q = quality_new(14.0, 42.0, 12.0, 3686400.0)
+    let cq = run(mut q, 60000.0, 10000000.0, 120, 1000.0, 1.0)
+    let bits = size_at(60000.0, cq).to_f64() * 8.0 * 60.0
+    assert bits < 11000000.0 && bits > 4000000.0
+}
+
+test "quality comes back quickly when the picture gets easier" {
+    let q = quality_new(14.0, 42.0, 12.0, 3686400.0)
+    let hard = run(mut q, 400000.0, 20000000.0, 60, 1000.0, 1.0)
+    let easy = run(mut q, 5000.0, 20000000.0, 45, 2002.0, 0.0)
+    assert hard > 30.0
+    assert easy < 18.0
+}
+
+test "a still picture reaches the finest quality soon and then rests" {
+    let q = quality_new(14.0, 42.0, 12.0, 3686400.0)
+    let _ = run(mut q, 100000.0, 50000000.0, 60, 1000.0, 1.0)
+    let steps = 0u32
+    while q.settled == 0 && steps < 30 {
+        let plan = quality_refine(mut q, 50000000.0, 60.0)
+        let left = if plan.cq <= 12.0 && steps > 3 { 500u32 } else { 90000u32 }
+        quality_result(mut q, left, 50000000.0, 60.0, false, false)
+        steps = steps + 1
+    }
+    assert q.planned <= 12.0
+    assert steps <= 12
+}
+
+test "refining ends even when the encoder never runs out of bits" {
+    let q = quality_new(14.0, 42.0, 12.0, 3686400.0)
+    for _ in 0..30 {
+        let _ = quality_refine(mut q, 5000000.0, 60.0)
+        quality_result(mut q, 900000, 5000000.0, 60.0, false, false)
+    }
+    assert q.settled == 1
+}
+
+test "new content on a slow link is not sent at a size that blocks it" {
+    let q = quality_new(14.0, 42.0, 12.0, 3686400.0)
+    for i in 0..8 {
+        let plan = quality_plan(mut q, 1000.0 + i.to_f64() * 2000.0, 10000000.0, 60.0, 1.0, 1.0, false)
+        let bytes = size_at(800000.0, plan.cq)
+        quality_result(mut q, bytes, 10000000.0, 60.0, false, false)
+        if i == 7 { assert bytes.to_f64() * 8.0 / 10000000.0 < 0.25 }
+    }
+}
+
+test "another page in the middle of scrolling doesn't block the link" {
+    let q = quality_new(14.0, 42.0, 12.0, 3686400.0)
+    let _ = run(mut q, 10000.0, 40000000.0, 60, 1000.0, 0.02)
+    let plan = quality_plan(mut q, 2002.0, 40000000.0, 60.0, 1.0, 0.95, false)
+    let bytes = size_at(560000.0, plan.cq)
+    assert bytes.to_f64() * 8.0 / 40000000.0 < 0.15
+    quality_result(mut q, bytes, 40000000.0, 60.0, false, false)
+    assert run(mut q, 10000.0, 40000000.0, 45, 2020.0, 0.02) < 16.0
+}

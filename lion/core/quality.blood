@@ -2,9 +2,11 @@
 ///
 /// A video encoder's own rate control plans for film: it saves bits now to spend them later. On a
 /// desktop that means seconds of blur after opening a window. Here the encoder always runs at a
-/// constant quality with a hard size cap, and this controller moves the quality instead. The size
-/// of a frame roughly halves for every 6 steps of quantizer, which turns "we are 2x over budget"
-/// directly into "+6".
+/// constant quality, and this controller moves the quality instead. The size of a frame roughly
+/// halves for every 6 steps of quantizer, which turns "we are 2x over budget" directly into "+6".
+///
+/// Once the desktop is still, the same picture is sent again a few times with a better quality,
+/// so the whole screen gets sharp at once and within a few frames.
 namespace lioncore
 
 @repr(C)
@@ -12,11 +14,27 @@ namespace lioncore
 pub struct Quality {
     /// The H.264-style constant quality, lower is sharper.
     pub cq: f64
+    /// The limits while something moves, and for a still picture.
     pub best: f64
     pub worst: f64
+    pub finest: f64
     /// Average bytes per frame while the picture keeps moving.
     pub average: f64
     pub last_ms: f64
+    /// What a whole screen of new content costs at a quality of 24, as far as we know.
+    pub fresh: f64
+    /// What the last frame was planned with.
+    pub planned: f64
+    pub share: f64
+    /// Whether the last frame had a lot of new content, and whether that was just once.
+    pub first: u32
+    pub spiked: u32
+    /// Frames to wait before the next step to a better quality.
+    pub hold: u32
+    /// How often the current picture was refined, and whether more of it is of any use.
+    pub refined: u32
+    pub settled: u32
+    pub refining: u32
 }
 
 @repr(C)
@@ -29,41 +47,106 @@ pub struct Plan {
     pub buffer: f64
 }
 
-pub fn quality_new(best: f64, worst: f64) -> Quality {
-    Quality { cq: best + 0.35 * (worst - best), best, worst, average: 0.0, last_ms: 0.0 }
+pub fn quality_new(best: f64, worst: f64, finest: f64, pixels: f64) -> Quality {
+    Quality {
+        cq: best + 0.2 * (worst - best), best, worst, finest, average: 0.0, last_ms: 0.0, fresh: pixels * 0.25,
+        planned: best, share: 1.0, first: 1, spiked: 0, hold: 0, refined: 0, settled: 0, refining: 0,
+    }
 }
 
-/// Plans the next frame. `changed` is the fraction of the screen that is new, 0..1.
-pub fn quality_plan(mut q: Quality, now_ms: f64, target: f64, fps: f64, changed: f64, keyframe: bool) -> Plan {
+/// The quality at which `bytes` at 24 become `allowed`.
+priv fn fit(bytes: f64, allowed: f64) -> f64 {
+    24.0 + 6.0 * std.f64.log2(std.f64.max(bytes, 1.0) / std.f64.max(allowed, 1.0))
+}
+
+/// The quality that `bytes` more than the current picture took are enough for. Getting sharper means
+/// to send everything once more, even what didn't change.
+priv fn sharper(q: Quality, cq: f64, bytes: f64) -> f64 {
+    let have = std.f64.exp2((24.0 - cq) / 6.0)
+    24.0 - 6.0 * std.f64.log2(have + std.f64.max(bytes, 0.0) / std.f64.max(q.fresh, 1.0))
+}
+
+/// Plans the next frame. `changed` is the fraction of the screen that changes, 0..1, and `novel` the
+/// fraction that is not just something that moved.
+pub fn quality_plan(
+    mut q: Quality, now_ms: f64, target: f64, fps: f64, changed: f64, novel: f64, keyframe: bool,
+) -> Plan {
     let quiet = if q.last_ms == 0.0 { 1000.0 } else { now_ms - q.last_ms }
-    // After a pause the link is empty, so a single change can use the time that went by.
-    if quiet > 250.0 {
-        q.average = 0.0
-        let relaxed = q.cq - quiet / 250.0
-        q.cq = std.f64.clamp(relaxed, q.best, q.worst)
-    }
+    // The picture that is there now is as good as it was refined, and what moves can stay that way.
+    if q.refined > 0 { q.cq = std.f64.clamp(q.planned, q.best, q.worst) }
+    let first = keyframe || novel > 0.25
+    if quiet > 100.0 { q.average = 0.0 }
     q.last_ms = now_ms
-    let cq = if keyframe { std.f64.clamp(q.cq + 2.0, q.best, q.worst) } else { q.cq }
+    q.first = if first { 1 } else { 0 }
+    q.refined = 0
+    q.settled = 0
+    q.refining = 0
+    q.share = if keyframe { 1.0 } else { std.f64.clamp(std.f64.min(changed, novel), 0.01, 1.0) }
+    let cq = q.cq
+    if first {
+        // This may take a moment on the wire, as it gets sharp right after, but it must not hold
+        // up what comes next for long.
+        let allowed = target / 8.0 * (if keyframe { 0.25 } else { 0.08 })
+        cq = std.f64.clamp(fit(q.fresh * q.share, allowed), q.cq, std.f64.max(q.cq, 36.0))
+        // The next one continues from here, or it would have to make up for all of it at once
+        q.cq = cq
+    }
+    q.planned = cq
     // One frame may take up to this many intervals on the wire. A small change must not wait for
     // a big budget, and a full-screen one is allowed to be a little late to avoid a blurry flash.
-    let intervals = if keyframe { 4.0 } else { 1.5 + 1.5 * std.f64.clamp(changed, 0.0, 1.0) }
+    let intervals = if keyframe { 8.0 } else { 2.0 + 3.0 * changed }
     Plan { cq, bitrate: target, buffer: std.f64.max(target / std.f64.max(fps, 1.0) * intervals, 80000.0) }
+}
+
+/// Plans to send a picture again that is already there, only better.
+pub fn quality_refine(mut q: Quality, target: f64, fps: f64) -> Plan {
+    // Each step takes about 50 ms on the wire at most, so a change never waits for longer
+    let next = std.f64.clamp(sharper(q, q.planned, target / 8.0 * 0.05), q.planned - 6.0, q.planned - 1.5)
+    q.planned = std.f64.max(next, q.finest)
+    q.refined = q.refined + 1
+    q.refining = 1
+    Plan { cq: q.planned, bitrate: target, buffer: std.f64.max(target * 0.06, 80000.0) }
 }
 
 /// Learns from the size of the frame that came out.
 pub fn quality_result(mut q: Quality, bytes: u32, target: f64, fps: f64, keyframe: bool, congested: bool) {
-    if keyframe { return }
     let size = std.f64.max(bytes.to_f64(), 1.0)
+    let interval = std.f64.max(target / std.f64.max(fps, 1.0) / 8.0, 1.0)
+    if q.refining == 1 {
+        // At the finest quality an encoder soon finds nothing left to add
+        let little = q.planned <= q.finest && size < interval * 0.5
+        if little || q.refined >= 30 { q.settled = 1 }
+        return
+    }
+    if q.first == 1 || keyframe {
+        let share = if keyframe { 1.0 } else { q.share }
+        let whole = size / share * std.f64.exp2((q.planned - 24.0) / 6.0)
+        q.fresh = q.fresh + (whole - q.fresh) * (if whole > q.fresh { 0.5 } else { 0.25 })
+    }
+    // Every few steps to a better quality an encoder updates the whole picture. Where that takes
+    // several frames on the wire, it must not happen often while something moves.
+    if size > 2.0 * interval { q.hold = std.f64.min(size / interval * 3.0, 60.0).to_u32() }
+    // A page that opens says nothing about the frames after it. A film is new all the time.
+    if keyframe || (q.spiked == 0 && size > 3.0 * std.f64.max(q.average, interval * 0.3)) {
+        q.spiked = 1
+        return
+    }
+    q.spiked = 0
     // Reacts to a growing frame at once, and believes a shrinking one slowly.
-    q.average = if q.average == 0.0 || size > q.average { q.average + (size - q.average) * 0.5 } else { q.average + (size - q.average) * 0.1 }
-    let budget = std.f64.max(target / std.f64.max(fps, 1.0) / 8.0 * 0.85, 1.0)
+    q.average = if q.average == 0.0 || size > q.average { q.average + (size - q.average) * 0.5 } else { q.average + (size - q.average) * 0.15 }
+    // Moving pictures don't get better from more than this, but every decoder gets slower
+    let budget = std.f64.max(std.f64.min(target * 0.85, 60000000.0) / std.f64.max(fps, 1.0) / 8.0, 1.0)
     let over = 6.0 * std.f64.log2(q.average / budget)
     let step = if over > 0.0 {
-        std.f64.min(over * 0.5, 4.0)
+        // Only the average is still high after a few large frames
+        if size < budget { 0.0 } else { std.f64.min(over * 0.5, 4.0) }
     } else if congested {
         0.0
     } else {
-        std.f64.max((over + 1.5) * 0.08, -0.6).min(0.0)
+        // No faster than twice the usual size of a frame allows
+        std.f64.clamp(sharper(q, q.cq, budget * 2.0 - q.average) - q.cq, -2.0, 0.0)
     }
+    if q.hold > 0 { q.hold = q.hold - 1 }
+    if step < 0.0 && q.hold > 0 { return }
     q.cq = std.f64.clamp(q.cq + step, q.best, q.worst)
 }

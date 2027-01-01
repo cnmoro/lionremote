@@ -25,10 +25,15 @@ using namespace rfb;
 
 static core::LogWriter vlog("VideoStream");
 
-// Constant quality limits. At 16 text is indistinguishable from the
+// Constant quality limits. At 14 text is indistinguishable from the
 // original at normal viewing distance, at 42 it is barely readable.
-static const double BestQuality = 16;
+static const double BestQuality = 14;
 static const double WorstQuality = 42;
+// For a picture that doesn't move
+static const double FinestQuality = 12;
+
+// As lion/core/motion.blood wants it
+static const size_t SeenBytes = 65536;
 
 static double nowMs()
 {
@@ -42,12 +47,16 @@ VideoStream::VideoStream(unsigned codecs_, const std::string& encoder_,
   : codecs(codecs_), wanted(encoder_), fps(fps_),
     stop(false), averageMs(0), broken(false), encoderPlanar(false),
     inFlight(0), wantKey(true), congested(false), nextNumber(1),
+    lastChange(0), lastSoft(0),
     width(0), height(0),
     frames(0), bytes(0), convertMs(0), encodeMs(0)
 {
   for (Slot& slot : slots)
     memset(&slot.picture, 0, sizeof(slot.picture));
-  lc_quality_init(&quality, BestQuality, WorstQuality);
+  lc_quality_init(&quality, BestQuality, WorstQuality, FinestQuality,
+                  1920 * 1080);
+  seen.assign(SeenBytes, 0);
+  seenNext.assign(SeenBytes, 0);
   thread = std::thread(&VideoStream::worker, this);
 }
 
@@ -88,6 +97,26 @@ void VideoStream::damage(const core::Region& region)
 {
   for (Slot& slot : slots)
     slot.stale.assign_union(region);
+  soft.assign_subtract(region);
+}
+
+bool VideoStream::unrefined()
+{
+  if (soft.is_empty())
+    return false;
+  if (inFlight > 0)
+    return true;
+
+  std::lock_guard<std::mutex> lock(mutex);
+  if (!broken && !quality.settled)
+    return true;
+  soft.clear();
+  return false;
+}
+
+double VideoStream::stillMs()
+{
+  return nowMs() - lastChange;
 }
 
 bool VideoStream::busy()
@@ -117,7 +146,10 @@ void VideoStream::resize(int width_, int height_)
     if (broken)
       return;
     encoderPlanar = encoder->planar();
+    lc_quality_init(&quality, BestQuality, WorstQuality, FinestQuality,
+                    (double)width * height);
   }
+  soft.clear();
 
   for (Slot& slot : slots) {
     VideoPicture& picture = slot.picture;
@@ -260,20 +292,46 @@ void VideoStream::submit(const PixelBuffer* pb, const core::Region& changed_,
                          const PixelBuffer* cursor,
                          const core::Rect& cursorRect, double bitrate)
 {
+  core::Region visible(changed_);
+  double now = nowMs();
+
+  // The stream always shows the whole desktop, so bring the parts up to
+  // date that reached the client some other way. The client only copies
+  // the changed part to the screen, though.
+  damage(changed_);
+
+  // While something small keeps moving, the rest gets better as well
+  if (now - lastSoft > 100) {
+    visible.assign_union(soft);
+    lastSoft = now;
+  }
+  soft.assign_union(changed_);
+  lastChange = now;
+
+  start(pb, visible, cursor, cursorRect, bitrate, false);
+}
+
+void VideoStream::refine(const PixelBuffer* pb, const PixelBuffer* cursor,
+                         const core::Rect& cursorRect, double bitrate)
+{
+  start(pb, soft, cursor, cursorRect, bitrate, true);
+}
+
+void VideoStream::start(const PixelBuffer* pb, const core::Region& visible,
+                        const PixelBuffer* cursor,
+                        const core::Rect& cursorRect, double bitrate,
+                        bool refine)
+{
   std::unique_ptr<VideoFrame> frame;
-  core::Region changed(changed_);
   double started;
 
   if (pb->width() != width || pb->height() != height) {
     resize(pb->width(), pb->height());
     if (broken)
       return;
+    soft = visible;
   }
 
-  // The stream always shows the whole desktop, so bring the parts up to
-  // date that reached the client some other way. The client only copies
-  // the changed part to the screen, though.
-  damage(changed);
   Slot& slot = slots[nextNumber % 2];
   slot.stale.assign_intersect(pb->getRect());
   started = nowMs();
@@ -291,16 +349,16 @@ void VideoStream::submit(const PixelBuffer* pb, const core::Region& changed_,
   frame->number = nextNumber++;
   frame->width = width;
   frame->height = height;
-  if (changed.numRects() > videoMaxRects)
-    frame->rects.push_back(changed.get_bounding_rect());
+  if (visible.numRects() > videoMaxRects)
+    frame->rects.push_back(visible.get_bounding_rect());
   else
-    changed.get_rects(&frame->rects);
+    visible.get_rects(&frame->rects);
   wantKey = false;
   inFlight++;
 
   {
     std::lock_guard<std::mutex> lock(mutex);
-    jobs.push_back({ std::move(frame), bitrate });
+    jobs.push_back({ std::move(frame), bitrate, refine });
   }
   wake.notify_one();
 }
@@ -330,7 +388,7 @@ void VideoStream::worker()
   while (true) {
     lioncore_Plan plan;
     VideoSettings settings;
-    double start, area;
+    double start, area, novel;
     bool ok, key;
 
     wake.wait(lock, [this] { return stop || !jobs.empty(); });
@@ -346,8 +404,23 @@ void VideoStream::worker()
     area /= (double)width * height;
 
     start = nowMs();
-    plan = lc_quality_plan(&quality, start, bitrate, fps,
-                           area, frame->key);
+    novel = 1;
+    if (!jobs.front().refine && area > 0.1) {
+      const VideoPicture& picture = slots[frame->number % 2].picture;
+      lock.unlock();
+      novel = lc_novelty(picture.planes[0],
+                         (size_t)picture.strides[0] * picture.height,
+                         picture.strides[0], picture.width, picture.height,
+                         seen.data(), seen.size(),
+                         seenNext.data(), seenNext.size());
+      lock.lock();
+      seen.swap(seenNext);
+    }
+    if (jobs.front().refine && !frame->key)
+      plan = lc_quality_refine(&quality, bitrate, fps);
+    else
+      plan = lc_quality_plan(&quality, start, bitrate, fps,
+                             area, novel, frame->key);
     settings.quality = plan.cq;
     settings.bitrate = plan.bitrate;
     settings.buffer = plan.buffer;
@@ -373,6 +446,11 @@ void VideoStream::worker()
     lc_quality_result(&quality, frame->data.size(), bitrate, fps,
                       key, congested);
     averageMs += (frame->encodeUs / 1000.0 - averageMs) * 0.1;
+    vlog.debug("Frame %u: %s quality %.1f, %u bytes of %.0f Mbit/s, %.0f %% new, "
+               "%.1f ms",
+               frame->number, key ? "key" : quality.refining ? "refined" : "",
+               plan.cq, (unsigned)frame->data.size(), bitrate / 1e6, novel * 100,
+               frame->encodeUs / 1000.0);
     done.push_back(std::move(jobs.front().frame));
     jobs.pop_front();
     idle.notify_all();

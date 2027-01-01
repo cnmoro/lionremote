@@ -74,20 +74,17 @@ test "the pacer sends at its rate, whatever the packet sizes" (seed: u64, mut t:
 
 test "quality settles where frames fit the budget" {
     // A frame of 400 kB at cq 20, halving every 6 steps, on 20 Mbit/s at 60 fps (41.6 kB each).
-    let q = quality_new(16.0, 40.0)
+    let q = quality_new(16.0, 40.0, 12.0, 2073600.0)
     let size = 0.0f64
     for i in 0..200u64 {
-        let plan = quality_plan(mut q, 1000.0 + i.to_f64() * 16.6, 20000000.0, 60.0, 1.0, false)
+        let plan = quality_plan(mut q, 1000.0 + i.to_f64() * 16.6, 20000000.0, 60.0, 1.0, 1.0, false)
         size = 400000.0 * std.f64.exp2((20.0 - plan.cq) / 6.0)
         quality_result(mut q, size.to_u32(), 20000000.0, 60.0, false, false)
     }
     assert size < 41600.0 && size > 15000.0
 }
 
-test "a pause restores sharpness" {
-    let q = quality_new(16.0, 40.0)
-    q.cq = 38.0
-    q.last_ms = 1000.0
-    let plan = quality_plan(mut q, 9000.0, 20000000.0, 60.0, 0.1, false)
-    assert plan.cq == 16.0
+test "only ordinary frames go out in a burst" {
+    assert pace_gain(20000, 40000000.0) == 2.5
+    assert pace_gain(600000, 40000000.0) == 1.15
 }

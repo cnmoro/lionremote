@@ -190,6 +190,11 @@ namespace rfb {
 #ifdef HAVE_VIDEO
     // Video streaming
     bool usesVideo();
+    double videoBandwidth();
+    bool switchToUdp();
+    // refineVideo() makes a still picture sharper. Returns true when there is
+    // nothing left to do for the video encoder.
+    bool refineVideo();
     bool writeVideoUpdate(const UpdateInfo& ui,
                           const RenderedCursor* cursor);
     void sendVideoFrame();

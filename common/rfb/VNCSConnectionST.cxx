@@ -1335,20 +1335,12 @@ bool VNCSConnectionST::writeVideoUpdate(const UpdateInfo& ui,
   const PixelBuffer* pb;
   core::Region changed;
   core::Rect cursorRect;
-  double bitrate;
 
   pb = server->getPixelBuffer();
   changed = ui.changed.union_(ui.copied);
 
 #ifdef HAVE_VIDEO_UDP
-  checkVideoUdp();
-  if (!videoOnUdp && videoUdp && continuousUpdates && videoUdp->ready()) {
-    vlog.info(_("Sending video to %s over UDP"), getPeerEndpoint());
-    videoOnUdp = true;
-    videoUdpNeedsKey = true;
-    videoMinEpoch = videoEpoch;
-    videoStream->requestKey();
-  }
+  switchToUdp();
 #endif
 
   // Typing or a blinking caret is a few hundred bytes without any loss,
@@ -1371,20 +1363,93 @@ bool VNCSConnectionST::writeVideoUpdate(const UpdateInfo& ui,
   if (cursor != nullptr)
     cursorRect = cursor->getEffectiveRect();
 
-  bitrate = congestion.getBandwidth() * 8.0 * 0.85;
 #ifdef HAVE_VIDEO_UDP
-  if (videoOnUdp) {
-    bitrate = videoUdp->bitrate() * 0.9;
+  if (videoOnUdp)
     videoStream->setCongested(videoUdp->congested());
-  }
 #endif
-  bitrate = std::min(bitrate, rfb::Server::videoBitrate * 1e6);
 
-  videoStream->submit(pb, changed, cursor, cursorRect, bitrate);
+  videoStream->submit(pb, changed, cursor, cursorRect, videoBandwidth());
   if (videoStream->failed())
     return false;
 
   videoTimer.start(1);
+  return true;
+}
+
+bool VNCSConnectionST::switchToUdp()
+{
+#ifdef HAVE_VIDEO_UDP
+  checkVideoUdp();
+  if (!videoOnUdp && videoUdp && continuousUpdates && videoUdp->ready()) {
+    vlog.info(_("Sending video to %s over UDP"), getPeerEndpoint());
+    videoOnUdp = true;
+    videoUdpNeedsKey = true;
+    videoMinEpoch = videoEpoch;
+    videoStream->requestKey();
+    return true;
+  }
+#endif
+  return false;
+}
+
+double VNCSConnectionST::videoBandwidth()
+{
+  double bitrate = congestion.getBandwidth() * 8.0 * 0.85;
+#ifdef HAVE_VIDEO_UDP
+  if (videoOnUdp)
+    bitrate = videoUdp->bitrate() * 0.9;
+#endif
+  return std::min(bitrate, rfb::Server::videoBitrate * 1e6);
+}
+
+bool VNCSConnectionST::refineVideo()
+{
+  const RenderedCursor* cursor = nullptr;
+  core::Rect cursorRect;
+  double wait;
+
+  // That needs a key frame, which is best sent while nothing moves
+  if (!videoStream->active() && switchToUdp())
+    videoStream->refineAll();
+
+  if (videoStream->unrefined()) {
+    // sendVideoFrame() gets us back here
+    if (videoStream->active())
+      return false;
+    // More changes are about to come, and they are more important
+    if (!server->getPendingRegion().is_empty()) {
+      losslessTimer.start(5);
+      return false;
+    }
+    wait = videoStream->frameMs() * 1.5 - videoStream->stillMs();
+    if (wait >= 1) {
+      losslessTimer.start((int)wait);
+      return false;
+    }
+#ifdef HAVE_VIDEO_UDP
+    if (videoOnUdp && videoUdp->full()) {
+      videoUdpTimer.start(2);
+      return false;
+    }
+#endif
+    if (needRenderedCursor()) {
+      cursor = server->getRenderedCursor();
+      cursorRect = cursor->getEffectiveRect();
+    }
+    videoStream->refine(server->getPixelBuffer(), cursor, cursorRect,
+                        videoBandwidth());
+    if (videoStream->failed())
+      return true;
+    videoTimer.start(1);
+    requested.clear();
+    return false;
+  }
+
+  wait = 1000 - videoStream->stillMs();
+  if (wait >= 1) {
+    losslessTimer.start((int)wait);
+    return false;
+  }
   return true;
 }
 
@@ -1644,6 +1709,15 @@ void VNCSConnectionST::writeLosslessRefresh()
   if (!encodeManager.needsLosslessRefresh(req))
     return;
 
+#ifdef HAVE_VIDEO
+  // A screen that gets sharp piece by piece catches the eye more than one
+  // that isn't perfect, so video gets sharper as a whole
+  bool video = videoStream && client.supportsEncoding(encodingLionVideo) &&
+               usesVideo();
+  if (video && !refineVideo())
+    return;
+#endif
+
   // Right away? Or later?
   nextRefresh = encodeManager.getNextLosslessRefresh(req);
   if (nextRefresh > 0) {
@@ -1677,6 +1751,21 @@ void VNCSConnectionST::writeLosslessRefresh()
     bandwidth = 5000000;
 
   maxUpdateSize = bandwidth * nextUpdate / 1000;
+
+#ifdef HAVE_VIDEO
+  // What is left after that is how video stores colours. It is replaced in
+  // one go, or not at all where that would take long.
+  if (video) {
+    size_t area = 0;
+    std::vector<core::Rect> rects;
+    req.get_rects(&rects);
+    for (const core::Rect& r : rects)
+      area += r.area();
+    if (area * 0.6 > videoBandwidth() / 8 * 0.25)
+      return;
+    maxUpdateSize = area * 4;
+  }
+#endif
 
   writeRTTPing();
 

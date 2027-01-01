@@ -577,7 +577,9 @@ double Hub::pump(Session* s, double now)
 
     now = nowMs();
     wait = lc_pace(&s->pacer, (uint64_t)(now * 1000), maxPacket,
-                   s->rate.target, 2.5);
+                   s->rate.target,
+                   lc_pace_gain(s->queue.size() * maxPacket,
+                                s->rate.target));
     if (wait > 0)
       return wait / 1000.0;
 

@@ -1,0 +1,28 @@
+namespace lioncore
+
+/// A page of noise, `from` rows down.
+@overflow(wrap)
+priv fn page(mut y: [u8], w: u64, h: u64, from: u64, salt: u32) {
+    for row in 0..h {
+        for x in 0..w {
+            let v = (((row + from).to_u32() * 7919 + x.to_u32() * 31 + salt) ^ salt) * 2654435761
+            y[row * w + x] = (v >> 24).to_u8()
+        }
+    }
+}
+
+test "scrolling is not new, another page is" {
+    let w = 160u64
+    let h = 200u64
+    let y = [0u8; 32000]
+    let a = [0u8; 65536]
+    let b = [0u8; 65536]
+    page(mut y, w, h, 0, 1)
+    assert novelty(y, w, w, h, a, mut b) > 0.95
+    assert novelty(y, w, w, h, b, mut a) == 0.0
+    page(mut y, w, h, 20, 1)
+    let scrolled = novelty(y, w, w, h, a, mut b)
+    assert scrolled > 0.05 && scrolled < 0.13
+    page(mut y, w, h, 0, 77777)
+    assert novelty(y, w, w, h, b, mut a) > 0.9
+}

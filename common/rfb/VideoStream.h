@@ -67,6 +67,17 @@ namespace rfb {
                 const PixelBuffer* cursor, const core::Rect& cursorRect,
                 double bitrate);
 
+    // refine() sends the picture that the client already has once more,
+    // only sharper. To be repeated for as long as unrefined() is true.
+    void refine(const PixelBuffer* pb, const PixelBuffer* cursor,
+                const core::Rect& cursorRect, double bitrate);
+    bool unrefined();
+    // refineAll() starts that over, for the whole picture
+    void refineAll() { soft = core::Rect(0, 0, width, height); }
+    // stillMs() is how long ago the last change was submitted
+    double stillMs();
+    double frameMs() { return 1000.0 / fps; }
+
     // take() returns the finished frame, or nullptr if it isn't ready
     std::unique_ptr<VideoFrame> take();
 
@@ -82,6 +93,9 @@ namespace rfb {
     bool hardware();
 
   private:
+    void start(const PixelBuffer* pb, const core::Region& visible,
+               const PixelBuffer* cursor, const core::Rect& cursorRect,
+               double bitrate, bool refine);
     void worker();
     void resize(int width, int height);
     void copyRegion(const PixelBuffer* pb, const core::Region& region,
@@ -108,6 +122,7 @@ namespace rfb {
     struct Job {
       std::unique_ptr<VideoFrame> frame;
       double bitrate;
+      bool refine;
     };
     std::deque<Job> jobs;
     std::deque<std::unique_ptr<VideoFrame>> done;
@@ -120,6 +135,8 @@ namespace rfb {
     bool wantKey;
     bool congested;
     uint32_t nextNumber;
+    core::Region soft;            // not at its best on the client
+    double lastChange, lastSoft;
 
     int width, height;            // framebuffer
     // Two pictures, used in turns
@@ -131,6 +148,7 @@ namespace rfb {
     Slot slots[2];
 
     lioncore_Quality quality;
+    std::vector<uint8_t> seen, seenNext;  // by lc_novelty()
 
     Stripes stripes;
 

@@ -1,3 +1,15 @@
+**New in 1.3.1**
+
+- **Sharp while it moves, and no more wave.** When motion stopped, the picture got sharp
+  piece by piece, from left to right. Now the whole screen gets sharp at once, within a
+  few frames.
+- **Servers with an NVIDIA GPU: much better video.** The quality follows the network with
+  every frame, which was fixed before. Scrolling text stays sharp, and opening another
+  page no longer blurs the picture for most of a second.
+- Large frames no longer leave in a burst, which lost packets in wireless networks.
+
+Only the server has to be updated for this.
+
 **New in 1.3.0**
 
 - **Sound.** You hear what the desktop plays, from Linux, Windows and macOS servers, on

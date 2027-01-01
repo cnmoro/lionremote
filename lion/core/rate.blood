@@ -58,6 +58,13 @@ pub fn rate_report(mut r: Rate, p: Report) {
     let first = r.last_ms == 0.0
     let elapsed = if first { 0.0 } else { std.f64.clamp(p.now_ms - r.last_ms, 0.0, 1000.0) }
     r.last_ms = p.now_ms
+    // Nearly every path this short is a home network, and they all manage this much. If this one
+    // doesn't, the first queue tells us within a few frames.
+    if first && p.rtt_ms < 8.0 && p.queue_ms < 5.0 {
+        r.target = std.f64.clamp(std.f64.max(r.target, 40000000.0), r.floor, r.ceiling)
+        // From there, doubling would overshoot what most wireless networks do
+        r.starting = 0
+    }
     r.rtt_ms = if first { p.rtt_ms } else { smooth(r.rtt_ms, p.rtt_ms, 0.2) }
     r.queue_ms = if first { p.queue_ms } else { smooth(r.queue_ms, p.queue_ms, 0.4) }
     if p.expected > 0.0 {
@@ -107,6 +114,14 @@ pub fn rate_report(mut r: Rate, p: Report) {
 pub struct Pacer {
     pub credit: f64
     pub last_us: u64
+}
+
+/// How much faster than the target to send while `queued` bytes wait. An ordinary frame leaves well
+/// inside its interval. One that takes several intervals anyway would only overflow a queue on its
+/// way, as in most wireless networks, and then wait for what was lost.
+pub fn pace_gain(queued: u64, target: f64) -> f64 {
+    let ms = queued.to_f64() * 8000.0 / std.f64.max(target, 1000000.0)
+    std.f64.clamp(2.5 - (ms - 15.0) * 0.06, 1.15, 2.5)
 }
 
 /// Takes `bytes` from the bucket. Returns how many microseconds to wait before sending them.
