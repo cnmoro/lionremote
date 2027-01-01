@@ -1494,9 +1494,12 @@ void VNCSConnectionST::writeLosslessRefresh()
   //        afford a larger update size
   nextUpdate = server->msToNextUpdate();
 
-  // Don't bother if we're about to send a real update
-  if (nextUpdate == 0)
+  // Don't bother if we're about to send a real update, but come back in
+  // case that one turns out to be empty
+  if (nextUpdate == 0) {
+    losslessTimer.start(2);
     return;
+  }
 
   // FIXME: Bandwidth estimation without congestion control
   bandwidth = congestion.getBandwidth();
@@ -1520,6 +1523,10 @@ void VNCSConnectionST::writeLosslessRefresh()
 #ifdef HAVE_VIDEO
   orderAfter(encodeManager.getLastRefresh());
 #endif
+
+  // Nothing else might happen that gets us to send the rest
+  if (encodeManager.needsLosslessRefresh(req))
+    losslessTimer.start(nextUpdate);
 
   writeRTTPing();
 
