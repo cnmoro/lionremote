@@ -104,10 +104,12 @@ static bool isOpen(HANDLE h) { return h != INVALID_HANDLE_VALUE; }
 static int readGamepad(HANDLE h, uint8_t* report)
 {
   // The number of the report comes first
-  uint8_t data[10];
+  uint8_t data[64];
   DWORD n = 0;
-  if (!ReadFile(h, data, sizeof(data), &n, nullptr) || n != 10)
+  if (!ReadFile(h, data, sizeof(data), &n, nullptr) || n != 10) {
+    printf("%u bytes, error %u\n", (unsigned)n, (unsigned)GetLastError());
     return -1;
+  }
   memcpy(report, data + 1, 9);
   return 9;
 }
@@ -151,9 +153,11 @@ int main(int argc, char** argv)
   UsbGamepad* gamepad = nullptr;
   std::vector<double> delays;
   double took = 0;
+  int opened = 0;
 
   core::initStdIOLoggers();
-  core::LogWriter::setLogParams("*:stderr:30");
+  core::LogWriter::setLogParams(getenv("USBCHECK_LOG") ?
+                                getenv("USBCHECK_LOG") : "*:stderr:30");
   network::initSockets();
 
   try {
@@ -213,8 +217,19 @@ int main(int argc, char** argv)
       Clock::time_point sent = Clock::now();
       gamepad->set(s);
       do {
-        if (readGamepad(pad, report) != 9)
+        if (readGamepad(pad, report) == 9)
+          continue;
+        // Windows starts a device again after it has set it up for the first
+        // time
+        if (i > 0 || ++opened > 10)
           throw std::runtime_error("No report");
+        printf("It went away, and is opened again\n");
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        pad = openGamepad();
+        report[7] = report[8] = 0;
+        s.x = opened;
+        sent = Clock::now();
+        gamepad->set(s);
       } while ((report[7] | report[8] << 8) != s.buttons);
       delays.push_back(std::chrono::duration<double, std::milli>(
         Clock::now() - sent).count());

@@ -140,6 +140,13 @@ pipewire-pulse. Programs in this desktop play on an output of their own, called
 lionremote-\fIdisplay\fP. Default is on.
 .
 .TP
+.B \-Devices
+Let clients use the USB devices of this computer, and let this computer use those of
+the client. Only the LionRemote viewer can do this, for a user that is root or in the
+group \fBlionremote\fP. It also needs \fBAcceptKeyEvents\fP,
+\fBAcceptPointerEvents\fP, \fBAcceptCutText\fP and \fBSendCutText\fP. Default is on.
+.
+.TP
 .B \-FileTransfer
 Let clients send, fetch, rename and delete files, with the rights of the user who
 runs the server. Only the LionRemote viewer can do this. It also needs

@@ -1,3 +1,17 @@
+**New in 1.5.0**
+
+- **USB devices, in both directions.** Use a webcam, gamepad, headset or thumb drive of
+  your computer on the server, or one of the server on your computer. Press Ctrl+Alt+U in
+  the viewer, or open "USB devices" in the menu of the Android app. Update the server and
+  the viewer.
+  - Linux has all it needs in the package.
+  - Windows needs [usbip-win2](https://github.com/vadimgrn/usbip-win2/releases) to use
+    devices of others, and [usbipd-win](https://github.com/dorssel/usbipd-win) to lend its own.
+  - macOS and Android can lend devices, but not use those of others.
+  - This is new. It was tested with emulated devices on Linux, Windows and Android; webcams, real
+    gamepads, and lending from Windows and macOS have not been tried yet.
+    [Please report](https://github.com/cnmoro/lionremote/issues) what doesn't work.
+
 **New in 1.4.0**
 
 Update the server and the viewer to get all of this.

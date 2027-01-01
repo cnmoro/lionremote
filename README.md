@@ -54,6 +54,7 @@ Measured on a 20 Mbit/s link with 30 ms round trip, 1920x1080
 | Session follows the viewer's window size | Linux, Windows | Linux | yes |
 | Sound of the desktop | yes | no³ | yes |
 | File transfer in both directions | yes | no | yes |
+| USB devices in both directions | yes | no | no |
 | Viewer keeps the password in the system's store | yes | no | — |
 | Shares an existing X11 session | yes | yes | no |
 | macOS server | yes | no | yes |
@@ -85,7 +86,7 @@ The package is for Ubuntu 24.04, Linux Mint 22 and later. It replaces the
 `tigervnc-*` packages and uses the same configuration files.
 
 ```sh
-sudo apt install ./lionremote_1.4.0_amd64.deb    # or _arm64.deb
+sudo apt install ./lionremote_1.5.0_amd64.deb    # or _arm64.deb
 ```
 
 To give a user a virtual desktop that runs as a service:
@@ -201,13 +202,14 @@ in the same local network, video, sound and pointer movement go there directly.
 ### During a session
 
 Rest the mouse at the middle of the upper edge of the window to see the buttons for
-the options, files, full screen, the menu and to disconnect. They can be turned off
+the options, files, devices, full screen, the menu and to disconnect. They can be turned off
 in the options, under Miscellaneous.
 
 | Shortcut | |
 | :--- | :--- |
 | Ctrl+Alt+O | Options of the connection |
 | Ctrl+Alt+F | Files |
+| Ctrl+Alt+U | USB devices |
 | Ctrl+Alt+M | Menu |
 | Ctrl+Alt+Enter | Full screen |
 
@@ -245,6 +247,41 @@ The viewer plays what the desktop plays. There is nothing to set up:
 Nothing is sent while it is silent. `-Audio=0` turns it off, in the server for
 everybody or in one viewer. Other viewers that support the audio messages of QEMU
 can hear it as well.
+
+### USB devices
+
+A webcam, gamepad, headset or thumb drive that is plugged into one computer can be
+used by the other, in both directions. Press Ctrl+Alt+U, or choose "USB devices" in the
+menu of the Android app, and pick the device. While it is forwarded, the computer that
+it is plugged into can't use it. It gets it back when you stop, or when the
+connection ends.
+
+The other computer sees the real device and uses its own driver for it, so this needs
+help from the system:
+
+| | Use devices of the other side | Lend its own devices |
+| :--- | :--- | :--- |
+| **Linux** | the package has all of it | the package has all of it |
+| **Windows** 10, 11 | install [usbip-win2](https://github.com/vadimgrn/usbip-win2/releases) | install [usbipd-win](https://github.com/dorssel/usbipd-win): `winget install usbipd` |
+| **macOS** | no, it has no driver for this | yes, but macOS keeps devices that it uses itself, such as drives |
+| **Android** | no, it has no driver for this | yes, without root |
+
+- **Linux**: the devices are handed out by a small service that runs as root,
+  `lionremote-usb`. It only does so for root and the members of the group
+  `lionremote`. The package adds the user who installs it with `sudo`. For others, use
+  `sudo usermod -aG lionremote alice`, and let them log in again. The kernel needs the
+  module `vhci-hcd`, which is in `linux-modules-extra` on some servers.
+- **Windows** asks for administrator rights the first time a device is lent.
+- **Android** asks for each device, and for the camera permission with webcams. It keeps
+  keyboards and mice to itself. They work in the session anyway.
+- Distance matters for some devices. Input, sound and webcams are read ahead at the side
+  that has the device, and reach the other side after half a round trip. A thumb drive
+  waits for a whole round trip with each block, so it is slow over long distances;
+  sending files is faster there.
+
+Only the person at the viewer decides what is forwarded. Nothing is connected until
+they open the list. `-Devices=0` turns it off in the server. A viewer that may only
+watch can't use it.
 
 ## How it works
 
@@ -311,11 +348,17 @@ with `-interface` stays on that interface.
 **Order is kept between TCP and UDP.** Both carry a counter, so a late video
 frame never covers a newer lossless update.
 
+**Devices have a connection of their own.** It goes to the same port, so a slow thumb
+drive doesn't hold up the picture. The side with the device keeps reading from it, and
+sends what comes without being asked. That way a gamepad isn't limited to one
+answer per round trip: a mouse with 125 reports per second kept its 8 ms between
+them over a link with a 41 ms round trip (median 8.0 ms, 95th percentile 8.5 ms).
+
 ### Security
 
 Everything starts on the normal RFB connection, with TigerVNC's security types.
-The keys for the UDP packets, which use AES-128-GCM, are sent over that
-connection. They are only secret if the connection is encrypted, so use a `TLS` or
+The keys for the UDP packets and for the connection of the USB devices, which use
+AES-128-GCM, are sent over that connection. They are only secret if the connection is encrypted, so use a `TLS` or
 `X509` type, or a VPN such as WireGuard or Tailscale. `VncAuth` and `None` do
 not encrypt anything.
 
@@ -438,6 +481,7 @@ command line or in its configuration:
 | `FrameRate` | 144 | Most updates per second. A viewer gets as many as its screen can show, up to this |
 | `Audio` | on | Let viewers hear the desktop |
 | `FileTransfer` | on | Let viewers send, fetch and delete files. Off when `x0vncserver` or `w0vncserver` run as root |
+| `Devices` | on | Let viewers forward USB devices in both directions |
 
 | Viewer | Default | |
 | :--- | :--- | :--- |
@@ -485,6 +529,10 @@ cd android && LIONREMOTE_ANDROID_DEPS=$PWD/../deps ./gradlew assembleRelease
   sends single files, not folders, and has no SSH tunnel of its own, no AV1 and no
   listening mode. Android keeps some shortcuts of a real keyboard for itself, such as
   Alt+Tab; the key row has them.
+- Forwarding of USB devices was tested between Linux computers, with a thumb drive, a
+  sound card, a mouse and a tablet, with a thumb drive from Android to Linux, and with a
+  gamepad that Linux and Windows used. All of them were emulated. Webcams and real
+  gamepads have not been tried yet, and neither has lending devices from Windows and macOS.
 - Problems in LionRemote belong in [this repository](https://github.com/cnmoro/lionremote/issues),
   not with the TigerVNC project.
 

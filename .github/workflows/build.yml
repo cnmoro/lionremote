@@ -204,26 +204,25 @@ jobs:
         timeout-minutes: 8
         run: |
           lion/bench/resize.ps1 (Resolve-Path dist/LionRemote-*-${{ matrix.arch }}).Path
-      - name: USB devices
-        # With a driver from others, and a gamepad that doesn't exist
+      - name: Driver for USB devices
+        id: usb
+        # From somebody else, so it may fail without a fault of ours
         continue-on-error: true
         shell: pwsh
-        timeout-minutes: 6
+        timeout-minutes: 4
         env:
           SUM: ${{ matrix.arch == 'arm64' && 'cab7ff97f79275eeb5c5b8bb2eb3111ff6b6c4eead07d9bec9be5bd1e3a35800' || '38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a' }}
         run: |
           $setup = "$env:RUNNER_TEMP\usbip.exe"
           curl.exe -fsSL -o $setup "https://github.com/vadimgrn/usbip-win2/releases/download/v.0.9.8.1/USBip-0.9.8.1-${{ matrix.arch }}.exe"
           if ((Get-FileHash $setup).Hash -ne $env:SUM) { throw "Not the file it should be" }
-          $p = Start-Process $setup -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$env:RUNNER_TEMP\usbip.log"
-          if (!$p.WaitForExit(120000)) { Get-Content "$env:RUNNER_TEMP\usbip.log" -Tail 30; throw "The driver isn't installed" }
-          Get-ChildItem "$env:ProgramFiles\USBip"
-          Copy-Item engine/${{ matrix.arch }}/lioncore.dll build/tests/perf/
-          & build/tests/perf/usbcheck.exe 5
-          $failed = $LASTEXITCODE
-          & "$env:ProgramFiles\USBip\usbip.exe" port
-          Get-PnpDevice -PresentOnly | Where-Object InstanceId -match "USBIP|VID_1209" | Format-Table -Auto
-          exit $failed
+          $p = Start-Process $setup -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+          if (!$p.WaitForExit(120000)) { throw "The driver isn't installed" }
+      - name: USB devices
+        if: steps.usb.outcome == 'success'
+        run: |
+          cp engine/${{ matrix.arch }}/lioncore.dll build/tests/perf/
+          timeout 120 build/tests/perf/usbcheck.exe 5
       - run: rm -rf dist/LionRemote-*/
       - uses: actions/upload-artifact@v6
         if: always()

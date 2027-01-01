@@ -115,6 +115,12 @@ Opens a popup menu that can perform various extra actions, such as
 quitting the viewer or opening the options dialog.
 .
 .TP
+Ctrl+Alt+U
+Opens the window for USB devices, which can be used by the other computer in both
+directions.
+.
+
+.TP
 Ctrl+Alt+Space
 Temporarily bypasses the keyboard shortcuts, allowing the same key
 combinations to be sent to the remote session.
