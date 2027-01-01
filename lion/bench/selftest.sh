@@ -10,9 +10,13 @@ set -u
 server=$1 viewer=$2
 shift 2
 port=5917
+case "$(uname -s)" in
+  Darwin) portopt=-rfbport ;;
+  *) portopt=-PortNumber ;;
+esac
 mkdir -p selftest
 
-"$server" -SecurityTypes None -localhost -rfbport $port "$@" \
+"$server" -SecurityTypes None -localhost $portopt $port "$@" \
   -Log '*:stderr:30' > selftest/server.log 2>&1 &
 sp=$!
 sleep 5
