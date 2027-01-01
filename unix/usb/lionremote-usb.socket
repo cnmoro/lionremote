@@ -1,0 +1,12 @@
+[Unit]
+Description=USB devices for LionRemote
+
+[Socket]
+ListenSequentialPacket=/run/lionremote-usb.sock
+SocketGroup=lionremote
+SocketMode=0660
+Accept=yes
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target

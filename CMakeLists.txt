@@ -510,6 +510,25 @@ if(UNIX AND NOT APPLE)
   endif()
 endif()
 
+# check for what forwarding of USB devices needs
+trioption(ENABLE_DEVICES "Enable forwarding of USB devices")
+if(ENABLE_DEVICES AND NETTLE_FOUND)
+  if(NOT WIN32)
+    find_package(PkgConfig)
+    if(PKG_CONFIG_FOUND)
+      pkg_check_modules(LIBUSB libusb-1.0>=1.0.27)
+    endif()
+  endif()
+  if(LIBUSB_FOUND)
+    set(LIBUSB_LIBRARIES ${LIBUSB_LINK_LIBRARIES})
+    set(HAVE_DEVICES 1)
+  elseif(ENABLE_DEVICES STREQUAL "AUTO")
+    message(WARNING "libusb NOT found. Devices can't be forwarded.")
+  else()
+    message(FATAL_ERROR "libusb NOT found")
+  endif()
+endif()
+
 find_package(GTest)
 
 # Generate config.h and make sure the source finds it

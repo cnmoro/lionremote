@@ -19,6 +19,8 @@
 
 #cmakedefine HAVE_VIDEO
 
+#cmakedefine HAVE_DEVICES
+
 #cmakedefine HAVE_H264
 #cmakedefine HAVE_LIBAV
 

@@ -13,6 +13,11 @@ target_link_libraries(decperf PRIVATE test_util rdr rfb rfbclient)
 add_executable(encperf encperf.cxx)
 target_link_libraries(encperf PRIVATE test_util core rdr rfb rfbclient rfbserver)
 
+if(HAVE_DEVICES AND UNIX)
+  add_executable(devices devices.cxx)
+  target_link_libraries(devices PRIVATE core rfb)
+endif()
+
 if (BUILD_VIEWER)
   add_executable(fbperf
     fbperf.cxx

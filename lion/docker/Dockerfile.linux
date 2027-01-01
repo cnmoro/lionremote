@@ -8,7 +8,7 @@ RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.s
     libfltk1.3-dev fluid libpixman-1-dev libjpeg-turbo8-dev \
     libgnutls28-dev nettle-dev libgmp-dev \
     libxtst-dev libxdamage-dev libxfixes-dev libxrandr-dev libxi-dev \
-    libpam0g-dev libsystemd-dev libpwquality-dev libpulse-dev \
+    libpam0g-dev libsystemd-dev libpwquality-dev libpulse-dev libusb-1.0-0-dev \
     uuid-dev libglib2.0-dev libpipewire-0.3-dev libwayland-dev libxkbcommon-dev \
     libavcodec-dev libavutil-dev libswscale-dev libx264-dev libva-dev libdrm-dev libgtest-dev \
     libfontconfig1-dev libxft-dev \

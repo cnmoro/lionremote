@@ -8,6 +8,10 @@ add_subdirectory(vncconfig)
 add_subdirectory(vncpasswd)
 add_subdirectory(x0vncserver)
 
+if(HAVE_DEVICES)
+  add_subdirectory(usb)
+endif()
+
 if(PAM_FOUND)
   add_subdirectory(vncserver)
 endif()

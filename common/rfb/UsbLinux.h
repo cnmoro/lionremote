@@ -1,0 +1,35 @@
+/* Copyright 2027 The LionRemote authors
+ *
+ * This is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ */
+
+// What Linux needs for USB devices. Also used by lionremote-usb.
+
+#ifndef __RFB_USBLINUX_H__
+#define __RFB_USBLINUX_H__
+
+#include <string>
+
+namespace rfb {
+
+  // lionremote-usb listens here. A request is one packet of text:
+  //   open <bus> <address>     for a device that the user may not open
+  //   plug <speed>             for a virtual device
+  // The answer is "ok" with a file descriptor, or what went wrong.
+  static const char usbHelperPath[] = "/run/lionremote-usb.sock";
+
+  std::string usbName(int bus, int address);
+  // Whether it is on the virtual controller
+  bool usbIsVirtual(int bus);
+  // Says if this computer depends on the device, such as for a file system
+  std::string usbProblem(int bus, int address);
+
+  // Throws if it isn't possible
+  int usbOpen(int bus, int address);
+
+}
+
+#endif
