@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- media/icons/lionremote.svg, without the tile behind it -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="700" android:viewportHeight="700">
+    <group android:translateX="94" android:translateY="97">
+        <path android:fillColor="#2A060C" android:pathData="M84 200C72 350 130 452 256 452C382 452 440 350 428 200Z" />
+        <group>
+            <clip-path android:pathData="M84 200C72 350 130 452 256 452C382 452 440 350 428 200Z" />
+            <path android:fillColor="#8F1426" android:pathData="M150 470C150 400 200 364 256 384C312 364 362 400 362 470Z" />
+            <path android:fillColor="#FFFFFF" android:pathData="M166 452C166 404 176 374 194 346C212 378 220 412 218 460Z" />
+            <group android:pivotX="256" android:scaleX="-1"><path android:fillColor="#FFFFFF" android:pathData="M166 452C166 404 176 374 194 346C212 378 220 412 218 460Z" /></group>
+        </group>
+        <path android:fillColor="#FFFFFF" android:pathData="M182 244C154 254 124 254 98 242C100 300 114 346 143 388C168 348 181 300 182 244Z" />
+        <group android:pivotX="256" android:scaleX="-1"><path android:fillColor="#FFFFFF" android:pathData="M182 244C154 254 124 254 98 242C100 300 114 346 143 388C168 348 181 300 182 244Z" /></group>
+        <group>
+            <clip-path android:pathData="M330 244C358 254 388 254 414 242C412 300 398 346 369 388C344 348 331 300 330 244Z" />
+            <path android:fillColor="#E0152C" android:pathData="M320 306C338 322 352 284 370 300C388 316 396 292 424 290V400H320Z" />
+        </group>
+        <path android:fillColor="#E0152C" android:pathData="M369 362C379 390 393 402 393 421A24 24 0 0 1 345 421C345 402 359 390 369 362Z" />
+        <path android:fillColor="#FFF2DA" android:pathData="M256 128C208 92 108 84 66 158C42 202 58 246 98 256C160 270 220 250 256 208C292 250 352 270 414 256C454 246 470 202 446 158C404 84 304 92 256 128Z" />
+        <path android:fillColor="#2A0A0C" android:pathData="M178 60C216 50 296 50 334 60C350 64 354 80 344 94C324 122 296 142 263 151V212H249V151C216 142 188 122 168 94C158 80 162 64 178 60Z" />
+    </group>
+</vector>

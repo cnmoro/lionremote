@@ -14,6 +14,9 @@
 #include <vector>
 
 #include <rfb/Decoder.h>
+#ifdef __ANDROID__
+#include <rfb/MediaCodecDecoder.h>
+#endif
 #include <rfb/Stripes.h>
 #include <rfb/VideoProtocol.h>
 
@@ -45,6 +48,13 @@ namespace rfb {
   private:
     bool open(int codec);
     void close();
+#ifdef __ANDROID__
+    // hardware() returns false if this has to be decoded in software
+    bool hardware(int codec, bool key, const uint8_t* data, size_t len,
+                  bool* ok);
+
+    MediaCodecDecoder media;
+#endif
 
     int codec;
     AVCodecContext* ctx;

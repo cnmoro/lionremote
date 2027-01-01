@@ -1,3 +1,14 @@
+**New in 1.2.0**
+
+- **Android app**, for connecting from a phone or tablet: touchpad and touch modes, a
+  row with Ctrl, Alt, Win, arrows and more above the keyboard, saved connections and
+  passwords, files in both directions, and right clicks with a real mouse.
+- **Linux server with an NVIDIA GPU: fixes a crash** that ended the whole desktop. It
+  could happen within 10 seconds after the desktop changed its size, or after one of
+  several viewers left. Updating the server is recommended.
+- Linux viewer: a slow decoder is no longer mistaken for a slow network, which made the
+  picture worse than it had to be.
+
 **New in 1.1.2**
 
 - **Dragging windows is smooth.** The viewer sent only about 41 mouse positions per
@@ -31,9 +42,11 @@
 | Ubuntu 24.04, Linux Mint 22 and later | `lionremote_*_amd64.deb`, `lionremote_*_arm64.deb` |
 | Other Linux | `lionremote-*-linux-*.tar.gz` |
 | Windows 10 and 11 | `LionRemote-*-windows-x64.zip`, `LionRemote-*-windows-arm64.zip` |
+| Android 10 and later, arm64 | `LionRemote-*-android-arm64.apk` |
 | macOS 15 and later, Apple Silicon | `LionRemote-*-macos-arm64.dmg` |
 
-Each of them has the viewer and the server. The Windows and macOS programs are
+Each of them has the viewer and the server, except for Android, which only has the
+viewer. The Windows and macOS programs are
 not signed, so the system asks before the first start. The
 [README](https://github.com/cnmoro/lionremote#install) has the steps for
 installation and the measurements.

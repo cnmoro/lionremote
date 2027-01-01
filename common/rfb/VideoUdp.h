@@ -99,6 +99,9 @@ namespace rfb {
 
     // receive() reads everything that has arrived
     void receive();
+
+    // How much has arrived, which wraps around
+    uint32_t received() const { return bytes; }
     // tick() should be called every 5 ms or so
     void tick();
     // next() gives out the finished frames, in order and without holes.
@@ -113,7 +116,7 @@ namespace rfb {
     struct Frame;
     struct Crypto;
 
-    void packet(const uint8_t* data, size_t len);
+    void packet(const uint8_t* data, size_t len, double now);
     void finish(Frame* frame);
     void advance();
     void report();

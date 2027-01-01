@@ -213,10 +213,63 @@ jobs:
           name: windows-${{ matrix.arch }}
           path: dist/*
 
+  android:
+    name: Android arm64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NDK: 27.2.12479018
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/blood
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y m4 meson ninja-build
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "ndk;$NDK" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
+          echo "LIONREMOTE_ANDROID_DEPS=$PWD/deps" >> "$GITHUB_ENV"
+      - uses: actions/cache@v5
+        with:
+          path: deps
+          key: deps-android-${{ hashFiles('lion/deps/android.sh') }}
+      - name: Libraries
+        run: |
+          [ -e deps/lib/libavcodec.a ] || lion/deps/android.sh deps
+          rm -rf deps/src
+      - name: Signing key
+        # Pull requests from others don't get it, and are signed with a debug key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        if: env.KEYSTORE != ''
+        run: |
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "LIONREMOTE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+      - name: Build
+        env:
+          LIONREMOTE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          (cd android && ./gradlew --no-daemon testDebugUnitTest assembleRelease)
+          version=$(sed -n 's/^set(VERSION \([0-9.]*\))/\1/p' CMakeLists.txt)
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk \
+            "dist/LionRemote-$version-android-arm64.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/*.apk
+      - uses: actions/upload-artifact@v6
+        with:
+          name: android-arm64
+          path: dist/*
+
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/lionremote-')
-    needs: [engine, linux, macos, windows]
+    needs: [engine, linux, macos, windows, android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -224,7 +277,7 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v6
         with:
-          pattern: "{linux,macos,windows}-*"
+          pattern: "{linux,macos,windows,android}-*"
           path: dist
           merge-multiple: true
       - name: Publish

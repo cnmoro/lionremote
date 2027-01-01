@@ -14,7 +14,8 @@
 
 </div>
 
-LionRemote is a remote desktop for Linux, Windows and macOS. It is a fork of
+LionRemote is a remote desktop for Linux, Windows and macOS, with a viewer for
+Android as well. It is a fork of
 [TigerVNC](https://github.com/TigerVNC/tigervnc) and keeps what TigerVNC does:
 virtual desktops that start on the server without a monitor, a session that
 resizes along with the viewer's window, clipboard, TLS and password
@@ -55,12 +56,14 @@ Measured on a 20 Mbit/s link with 30 ms round trip, 1920x1080
 | Viewer keeps the password in the system's store | yes | no | — |
 | Shares an existing X11 session | yes | yes | no |
 | macOS server | yes | no | yes |
+| Android app | yes | no | no³ |
 | Viewer | native | native | browser and native |
 | Works with other VNC viewers and servers | yes | yes | no |
 | Licence | GPL-2.0-or-later | GPL-2.0-or-later | AGPL-3.0 |
 
 ¹ TigerVNC's viewer can decode H.264 from other servers. Its own servers don't send it.
 ² It refines the video after motion instead.  
+³ It works in the browser of the phone.  
 The TailRemote column is from its documentation, as of commit `322f71e`.
 
 | | Viewer | Server | Processors |
@@ -68,6 +71,7 @@ The TailRemote column is from its documentation, as of commit `322f71e`.
 | **Linux** | yes | `Xvnc` (virtual desktops), `x0vncserver` (existing X11 session), `w0vncserver` (Wayland) | amd64, arm64 |
 | **Windows** 10, 11 | yes | `winvnc4`, captures with DXGI Desktop Duplication | x64, arm64 |
 | **macOS** 15 or later | yes | LionRemote Server, captures with ScreenCaptureKit | Apple Silicon |
+| **Android** 10 or later | yes | no | arm64 |
 
 ## Install
 
@@ -80,7 +84,7 @@ The package is for Ubuntu 24.04, Linux Mint 22 and later. It replaces the
 `tigervnc-*` packages and uses the same configuration files.
 
 ```sh
-sudo apt install ./lionremote_1.1.2_amd64.deb    # or _arm64.deb
+sudo apt install ./lionremote_1.2.0_amd64.deb    # or _arm64.deb
 ```
 
 To give a user a virtual desktop that runs as a service:
@@ -148,6 +152,37 @@ cd "/Applications/LionRemote Server.app/Contents/MacOS"
 ```
 
 It shares the existing screen. It does not make virtual ones.
+
+### Android
+
+Open `LionRemote-*-android-arm64.apk` on the phone. Android asks once to allow
+installations from the program it was opened with.
+
+| | Touchpad mode | Touch mode |
+| :--- | :--- | :--- |
+| One finger | moves the pointer | drags, or scrolls if set that way |
+| Tap | left click where the pointer is | left click where you tap |
+| Hold, then let go | right click | right click |
+| Hold or tap, then move | drag | drag |
+| Two fingers | tap for a right click, move to scroll, pinch to zoom | the same |
+| Three fingers | tap for a middle click, move the view when zoomed in | the same |
+
+The lion at the edge of the screen has the menu: both modes, keyboard, full screen,
+files and settings. It fades when it isn't used and can be dragged anywhere along
+both edges. The back gesture opens the menu as well.
+
+With the keyboard comes a row of keys that Android doesn't have, which scrolls
+sideways: Esc, Tab, Ctrl, Alt, Shift, Win, arrows, F1 to F12 and others. Tap Ctrl, Alt
+or Shift to use it for the next key, or hold it to lock it.
+
+A real mouse works with all its buttons. The right one is a right click and doesn't
+go back, also on phones that only report "back" for it. "Capture mouse" in the menu
+leaves the whole mouse to the desktop, until Ctrl+Alt+Home.
+
+The desktop takes the shape of the screen, also when it is turned. Passwords are
+encrypted with a key from the Android Keystore. Downloads go to
+`Download/LionRemote`. The connection stays for 90 seconds while you use another app,
+and comes back on its own after that.
 
 ### Connect
 
@@ -389,6 +424,13 @@ docker run --rm -v "$PWD:$PWD" -v "$(dirname "$(command -v blood)"):/blood" -w "
     lion/package/linux.sh build dist'
 ```
 
+The Android app needs JDK 17, the Android SDK and NDK 27.2.12479018:
+
+```sh
+ANDROID_NDK=$ANDROID_HOME/ndk/27.2.12479018 lion/deps/android.sh deps
+cd android && LIONREMOTE_ANDROID_DEPS=$PWD/../deps ./gradlew assembleRelease
+```
+
 ## Limits
 
 - Video is 8 bit with 4:2:0 colour. Coloured text looks softer while it moves.
@@ -396,6 +438,10 @@ docker run --rm -v "$PWD:$PWD" -v "$(dirname "$(command -v blood)"):/blood" -w "
 - Hardware encoding was tested on NVIDIA (Linux and Windows) and Apple Silicon.
   The AMD, Intel and VA-API encoders are built in, but have not been tried on real
   hardware.
+- The Android app was tested in the emulator with Android 15, not yet on many phones. It
+  sends single files, not folders, and has no SSH tunnel of its own, no AV1 and no
+  listening mode. Android keeps some shortcuts of a real keyboard for itself, such as
+  Alt+Tab; the key row has them.
 - Problems in LionRemote belong in [this repository](https://github.com/cnmoro/lionremote/issues),
   not with the TigerVNC project.
 

@@ -32,6 +32,11 @@ else()
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
     set(LIONCORE_CPU "BLOOD_CPU=x86-64-v2")
   endif()
+  set(LIONCORE_TARGET "")
+  if(ANDROID)
+    set(LIONCORE_TARGET --target android-arm64)
+    set(LIONCORE_CPU "ANDROID_NDK_HOME=${ANDROID_NDK}")
+  endif()
   set(LIONCORE_INCLUDE_DIR ${CMAKE_BINARY_DIR}/lioncore)
   file(MAKE_DIRECTORY ${LIONCORE_INCLUDE_DIR})
   file(GLOB LIONCORE_SOURCES CONFIGURE_DEPENDS
@@ -40,7 +45,7 @@ else()
     OUTPUT ${LIONCORE_INCLUDE_DIR}/${LIONCORE_FILE}
            ${LIONCORE_INCLUDE_DIR}/lioncore.h
     COMMAND ${CMAKE_COMMAND} -E env ${LIONCORE_CPU} ${BLOOD_EXECUTABLE}
-            build lioncore.abi --release --opt 3
+            build lioncore.abi --release --opt 3 ${LIONCORE_TARGET}
             --emit ${LIONCORE_KIND}
             --emit-header ${LIONCORE_INCLUDE_DIR}/lioncore.h
             -o ${LIONCORE_INCLUDE_DIR}/${LIONCORE_FILE}

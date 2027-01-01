@@ -15,6 +15,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <mutex>
+#include <set>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -108,6 +110,7 @@ namespace {
 
   private:
     void close();
+    bool isNvenc() const { return strstr(candidate.name, "nvenc"); }
     void applySettings(const VideoSettings& settings);
     bool openDevice();
     AVFrame* wrapPicture(const VideoPicture& picture);
@@ -126,6 +129,45 @@ namespace {
   };
 
 }
+
+// NVIDIA's driver starts a thread with the first session, which looks at that
+// session every 10 seconds for as long as there are any. It doesn't notice
+// when the first one is closed before the others, and crashes. That happens
+// with every new size, as well as with several clients. So the oldest one is
+// kept until it is alone.
+class NvencSessions {
+public:
+  int open(AVCodecContext* ctx, const AVCodec* codec, AVDictionary** options)
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    int ret = avcodec_open2(ctx, codec, options);
+    if (ret >= 0) {
+      active.insert(ctx);
+      if (!oldest)
+        oldest = ctx;
+    }
+    return ret;
+  }
+
+  void close(AVCodecContext** ctx)
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    active.erase(*ctx);
+    if (*ctx != oldest)
+      avcodec_free_context(ctx);
+    *ctx = nullptr;
+    if (active.empty())
+      avcodec_free_context(&oldest);
+  }
+
+private:
+  std::mutex mutex;
+  // Those in use, which can include the oldest
+  std::set<AVCodecContext*> active;
+  AVCodecContext* oldest = nullptr;
+};
+
+static NvencSessions nvencSessions;
 
 LibavEncoder::LibavEncoder(const Candidate& c, int width_, int height_,
                            int fps_)
@@ -148,7 +190,10 @@ LibavEncoder::~LibavEncoder()
 void LibavEncoder::close()
 {
   av_frame_unref(hwFrame);
-  avcodec_free_context(&ctx);
+  if (isNvenc())
+    nvencSessions.close(&ctx);
+  else
+    avcodec_free_context(&ctx);
 }
 
 bool LibavEncoder::openDevice()
@@ -240,7 +285,7 @@ bool LibavEncoder::open(const VideoSettings& settings)
 
   options = nullptr;
   av_dict_parse_string(&options, candidate.options, "=", ":", 0);
-  if (strstr(candidate.name, "nvenc") != nullptr)
+  if (isNvenc())
     av_dict_set(&options, "cq", "23", 0);
   // Lets a client decode in software on several cores
   if (candidate.codec == videoCodecH264)
@@ -253,7 +298,8 @@ bool LibavEncoder::open(const VideoSettings& settings)
     av_dict_set(&options, "preset", "ultrafast", 0);
   openBitrate = settings.bitrate;
 
-  ret = avcodec_open2(ctx, codec, &options);
+  ret = isNvenc() ? nvencSessions.open(ctx, codec, &options) :
+                    avcodec_open2(ctx, codec, &options);
   av_dict_free(&options);
   if (ret < 0) {
     close();

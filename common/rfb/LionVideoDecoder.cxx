@@ -124,6 +124,9 @@ bool VideoDecoder::fast(int codec)
     return false;
   if (codec == videoCodecH264)
     return true;
+#ifdef __ANDROID__
+  return MediaCodecDecoder::available(codec);
+#endif
 #if defined(WIN32) || defined(__APPLE__)
   if (codec == videoCodecHEVC) {
     AVBufferRef* test = nullptr;
@@ -147,6 +150,9 @@ void VideoDecoder::close()
   av_frame_unref(software);
   avcodec_free_context(&ctx);
   codec = -1;
+#ifdef __ANDROID__
+  media.close();
+#endif
 }
 
 bool VideoDecoder::open(int codec_)
@@ -188,11 +194,95 @@ bool VideoDecoder::open(int codec_)
   return true;
 }
 
+#ifdef __ANDROID__
+static bool pictureSize(int codec, const uint8_t* data, size_t len,
+                        int* width, int* height)
+{
+  AVCodecParserContext* parser = av_parser_init(codecId(codec));
+  AVCodecContext* ctx = avcodec_alloc_context3(findDecoder(codec));
+  std::vector<uint8_t> padded(data, data + len);
+  uint8_t* out;
+  int size;
+
+  *width = *height = 0;
+  if (parser && ctx) {
+    padded.resize(len + AV_INPUT_BUFFER_PADDING_SIZE);
+    parser->flags |= PARSER_FLAG_COMPLETE_FRAMES;
+    av_parser_parse2(parser, ctx, &out, &size, padded.data(), len,
+                     AV_NOPTS_VALUE, AV_NOPTS_VALUE, 0);
+    *width = parser->width;
+    *height = parser->height;
+  }
+  avcodec_free_context(&ctx);
+  av_parser_close(parser);
+  return *width > 0 && *height > 0;
+}
+
+bool VideoDecoder::hardware(int codec_, bool key, const uint8_t* data,
+                            size_t len, bool* ok)
+{
+  bool first = false;
+
+  if (!MediaCodecDecoder::available(codec_))
+    return false;
+  // Already decoding this in software
+  if (ctx && codec_ == codec && !key)
+    return false;
+
+  if (key) {
+    int width, height;
+    if (!pictureSize(codec_, data, len, &width, &height))
+      return false;
+    if (!media.isOpen() || codec_ != codec ||
+        width != media.width() || height != media.height()) {
+      close();
+      if (!media.open(codec_, width, height, data, len)) {
+        MediaCodecDecoder::giveUp(codec_);
+        return false;
+      }
+      codec = codec_;
+      first = true;
+    }
+  } else if (!media.isOpen() || codec_ != codec) {
+    return false;
+  }
+
+  *ok = media.decode(data, len);
+  if (!*ok) {
+    close();
+    MediaCodecDecoder::giveUp(codec_);
+    // Software can take over, but only from a key frame on
+    return !(first || key);
+  }
+
+  const MediaCodecDecoder::Picture& p = media.picture();
+  av_frame_unref(frame);
+  frame->format = p.v ? AV_PIX_FMT_YUV420P : AV_PIX_FMT_NV12;
+  frame->width = p.width;
+  frame->height = p.height;
+  frame->data[0] = (uint8_t*)p.y;
+  frame->data[1] = (uint8_t*)p.u;
+  frame->data[2] = (uint8_t*)p.v;
+  frame->linesize[0] = p.yStride;
+  frame->linesize[1] = frame->linesize[2] = p.uvStride;
+  picture = frame;
+  return true;
+}
+#endif
+
 bool VideoDecoder::decode(int codec_, bool key, const uint8_t* data,
                           size_t len)
 {
   bool got;
   int ret;
+
+#ifdef __ANDROID__
+  bool ok;
+  if (hardware(codec_, key, data, len, &ok))
+    return ok;
+  if (!ctx)
+    codec = -1;
+#endif
 
   if (codec_ != codec) {
     if (!key || !open(codec_))

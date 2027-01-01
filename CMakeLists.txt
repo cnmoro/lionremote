@@ -20,7 +20,7 @@ include(CheckCSourceRuns)
 include(CMakeMacroLibtoolFile)
 
 project(tigervnc)
-set(VERSION 1.1.2)
+set(VERSION 1.2.0)
 
 # The RC version must always be four comma-separated numbers
 string(REPLACE . , RCVERSION "${VERSION}.0")
@@ -128,6 +128,11 @@ endif()
 # Legacy macros (macOS 10.12 and older) conflict with our code
 if(APPLE)
   add_definitions(-D__ASSERT_MACROS_DEFINE_VERSIONS_WITHOUT_UNDERSCORES=0)
+endif()
+
+if(ANDROID)
+  include(cmake/Android.cmake)
+  return()
 endif()
 
 #### Check for required and optional libraries ####

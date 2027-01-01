@@ -24,6 +24,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 #endif
 
@@ -823,6 +824,10 @@ VideoUdpClient::VideoUdpClient(int tcp, const VideoUdpOffer& offer)
   if (fd < 0)
     throw std::runtime_error(_("Unable to create a UDP socket"));
   setupSocket(fd);
+#ifdef __linux__
+  int stamps = 1;
+  setsockopt(fd, SOL_SOCKET, SO_TIMESTAMPNS, &stamps, sizeof(stamps));
+#endif
 #ifdef WIN32
   u_long on = 1;
   ioctlsocket(fd, FIONBIO, &on);
@@ -852,12 +857,55 @@ void VideoUdpClient::send(const uint8_t* data, size_t len)
   ::send(fd, (const char*)sealed.data(), len, 0);
 }
 
+#ifdef __linux__
+// We are busy decoding when some packets arrive. That wait isn't a queue in
+// the network, which the server would answer with a worse picture.
+static int receiveStamped(int fd, uint8_t* buffer, size_t size, double* when)
+{
+  union {
+    cmsghdr align;
+    char space[CMSG_SPACE(sizeof(timespec))];
+  } control;
+  iovec part = { buffer, size };
+  msghdr msg;
+  int n;
+
+  memset(&msg, 0, sizeof(msg));
+  msg.msg_iov = &part;
+  msg.msg_iovlen = 1;
+  msg.msg_control = &control;
+  msg.msg_controllen = sizeof(control);
+  n = recvmsg(fd, &msg, 0);
+  if (n < 0)
+    return n;
+  for (cmsghdr* c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
+    timespec stamp, now;
+    double waited;
+    if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_TIMESTAMPNS)
+      continue;
+    memcpy(&stamp, CMSG_DATA(c), sizeof(stamp));
+    clock_gettime(CLOCK_REALTIME, &now);
+    waited = (now.tv_sec - stamp.tv_sec) * 1e3 +
+             (now.tv_nsec - stamp.tv_nsec) / 1e6;
+    // The clock can have been set meanwhile
+    if (waited > 0 && waited < 1000)
+      *when = nowMs() - waited;
+  }
+  return n;
+}
+#endif
+
 void VideoUdpClient::receive()
 {
   uint8_t buffer[2048];
 
   while (true) {
+    double arrived = nowMs();
+#ifdef __linux__
+    int n = receiveStamped(fd, buffer, sizeof(buffer), &arrived);
+#else
     int n = recv(fd, (char*)buffer, sizeof(buffer), 0);
+#endif
     if (n < 0) {
       // ICMP errors end up here as well, and they are no reason to stop
 #ifdef WIN32
@@ -869,7 +917,7 @@ void VideoUdpClient::receive()
 #endif
       break;
     }
-    packet(buffer, n);
+    packet(buffer, n, arrived);
   }
 
   advance();
@@ -877,11 +925,10 @@ void VideoUdpClient::receive()
     report();
 }
 
-void VideoUdpClient::packet(const uint8_t* data, size_t len)
+void VideoUdpClient::packet(const uint8_t* data, size_t len, double now)
 {
   std::vector<uint8_t> plain;
   uint64_t seq;
-  double now = nowMs();
 
   if (len < outerSize || !crypto->in.open(data, len, &seq, &plain))
     return;
