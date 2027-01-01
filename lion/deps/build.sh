@@ -17,6 +17,14 @@ case "$(uname -s)" in
 esac
 cc=${CC:-$([ $os = linux ] && echo gcc || echo cc)}
 if [ $os = windows ] && ! command -v cc >/dev/null; then cc=clang; fi
+# MSYS2 itself runs emulated on arm64, so uname would say x86_64 there
+machine=${MSYSTEM_CARCH:-$(uname -m)}
+x264_host=()
+threads=--enable-pthreads
+if [ $os = windows ]; then
+  x264_host=(--host="$machine-w64-mingw32")
+  threads="--enable-w32threads --disable-pthreads"
+fi
 
 FFMPEG=n7.1.1
 X264=master
@@ -36,7 +44,7 @@ fetch x264 https://github.com/mirror/x264.git $X264
 (cd x264 && CC=$cc ./configure --prefix="$prefix" --enable-static \
   --enable-pic --disable-cli --disable-opencl --bit-depth=8 \
   --disable-avs --disable-swscale --disable-lavf --disable-ffms \
-  --disable-gpac --disable-lsmash &&
+  --disable-gpac --disable-lsmash ${x264_host[@]+"${x264_host[@]}"} &&
   make -j"$jobs" && make install)
 
 fetch dav1d https://github.com/videolan/dav1d.git $DAV1D
@@ -47,7 +55,7 @@ fetch dav1d https://github.com/videolan/dav1d.git $DAV1D
 
 hw=()
 if [ $os != macos ]; then
-  if [ "$(uname -m)" = x86_64 ]; then
+  if [ "$machine" = x86_64 ]; then
     fetch nvenc https://github.com/FFmpeg/nv-codec-headers.git $NVENC
     make -C nvenc PREFIX="$prefix" install
     hw+=(--enable-ffnvcodec --enable-nvenc
@@ -67,7 +75,7 @@ case $os in
          --enable-encoder=h264_mf,hevc_mf --enable-d3d11va
          --enable-hwaccel=h264_d3d11va,h264_d3d11va2
          --enable-hwaccel=hevc_d3d11va,hevc_d3d11va2)
-    [ "$(uname -m)" = x86_64 ] || hw+=(--arch=aarch64) ;;
+    [ "$machine" = x86_64 ] || hw+=(--arch=aarch64) ;;
   macos)
     hw+=(--enable-videotoolbox
          --enable-hwaccel=h264_videotoolbox,hevc_videotoolbox) ;;
@@ -80,7 +88,7 @@ cd ffmpeg
   --disable-everything --disable-autodetect --disable-network \
   --disable-avformat --disable-avfilter --disable-avdevice \
   --disable-swresample --disable-postproc --disable-debug \
-  --enable-avcodec --enable-swscale --enable-pthreads \
+  --enable-avcodec --enable-swscale $threads \
   --pkg-config-flags=--static --enable-libx264 --enable-libdav1d \
   --extra-cflags="-I$prefix/include" --extra-ldflags="-L$prefix/lib" \
   --enable-encoder=libx264 --enable-decoder=h264,hevc,libdav1d \
