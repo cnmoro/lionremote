@@ -10,6 +10,8 @@
 #include <config.h>
 #endif
 
+#include <mutex>
+
 #include <rfb/Usb.h>
 
 using namespace rfb;
@@ -46,4 +48,35 @@ std::vector<usb::Endpoint> usb::parseConfiguration(
   }
 
   return endpoints;
+}
+
+static std::mutex emulationMutex;
+static std::vector<usb::Emulation> emulations;
+
+void usb::setEmulations(const std::vector<Emulation>& emulations_)
+{
+  std::lock_guard<std::mutex> lock(emulationMutex);
+  emulations = emulations_;
+}
+
+std::vector<usb::Info> usb::emulated()
+{
+  std::lock_guard<std::mutex> lock(emulationMutex);
+  std::vector<Info> infos;
+  for (const Emulation& e : emulations)
+    infos.push_back(e.info);
+  return infos;
+}
+
+std::unique_ptr<usb::Source> usb::openEmulated(const std::string& id)
+{
+  std::function<std::unique_ptr<Source>()> open;
+  {
+    std::lock_guard<std::mutex> lock(emulationMutex);
+    for (const Emulation& e : emulations) {
+      if (e.info.id == id)
+        open = e.open;
+    }
+  }
+  return open ? open() : nullptr;
 }

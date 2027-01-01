@@ -102,8 +102,10 @@ namespace {
 
     static void LIBUSB_CALL done(libusb_transfer* handle);
     void finish(Job* job);
+    void describe();
     void claim();
     void release(bool attach);
+    void close();
     void events();
 
     libusb_context* context;
@@ -125,6 +127,18 @@ LibusbSource::LibusbSource(libusb_context* context_,
                            libusb_device_handle* handle_, int fd_,
                            int guard_)
   : context(context_), handle(handle_), fd(fd_), guard(guard_), stop(false)
+{
+  try {
+    describe();
+    claim();
+  } catch (std::exception&) {
+    close();
+    throw;
+  }
+  thread = std::thread([this]() { events(); });
+}
+
+void LibusbSource::describe()
 {
   libusb_device* device = libusb_get_device(handle);
   libusb_device_descriptor d;
@@ -149,9 +163,6 @@ LibusbSource::LibusbSource(libusb_context* context_,
     c.resize(n);
     configurations.push_back(c);
   }
-
-  claim();
-  thread = std::thread([this]() { events(); });
 }
 
 LibusbSource::~LibusbSource()
@@ -168,6 +179,11 @@ LibusbSource::~LibusbSource()
   libusb_interrupt_event_handler(context);
   thread.join();
   release(true);
+  close();
+}
+
+void LibusbSource::close()
+{
   libusb_close(handle);
   libusb_exit(context);
 #ifndef WIN32
@@ -495,36 +511,34 @@ std::vector<usb::Info> usb::list()
 
 #endif
 
+#ifdef __linux__
+
 static std::unique_ptr<usb::Source> wrap(int fd, int guard)
 {
   libusb_context* context;
   libusb_device_handle* handle;
   int result;
 
-#ifdef __linux__
   // Only that one device is of interest, and Android doesn't allow more
   struct libusb_init_option option = libusb_init_option();
   option.option = LIBUSB_OPTION_NO_DEVICE_DISCOVERY;
   result = libusb_init_context(&context, &option, 1);
-#else
-  result = libusb_init(&context);
-#endif
   if (result == 0) {
     result = libusb_wrap_sys_device(context, (intptr_t)fd, &handle);
     if (result != 0)
       libusb_exit(context);
   }
   if (result != 0) {
-#ifndef WIN32
     ::close(fd);
     if (guard >= 0)
       ::close(guard);
-#endif
     throw std::runtime_error(libusb_error_name(result));
   }
   return std::unique_ptr<usb::Source>(new LibusbSource(context, handle, fd,
                                                        guard));
 }
+
+#endif
 
 #ifdef __ANDROID__
 
@@ -608,7 +622,8 @@ std::unique_ptr<usb::Source> usb::open(const std::string& id)
     libusb_exit(context);
     throw std::runtime_error(libusb_error_name(result));
   }
-  return std::unique_ptr<Source>(new LibusbSource(context, handle, -1));
+  return std::unique_ptr<Source>(new LibusbSource(context, handle, -1,
+                                                  -1));
 }
 
 #endif

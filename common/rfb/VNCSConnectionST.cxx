@@ -87,14 +87,15 @@ VNCSConnectionST::VNCSConnectionST(VNCServerST* server_, network::Socket *s,
     videoUdpTimer(this), videoOnUdp(false), videoUdpNeedsKey(false),
     videoEpoch(0), videoMinEpoch(0), videoLast(0),
 #endif
-    idleTimer(this), fileTimer(this), fileBytes(0),
+    idleTimer(this),
+#ifdef HAVE_DEVICES
+    deviceSocket(-1), deviceToken(), deviceOffer(), devicesOffered(false),
+#endif
+    fileTimer(this), fileBytes(0),
     audioOffered(false), audioStarted(false), audioSource(nullptr),
     audioTimer(this),
     pointerEventTime(0), pointerMask(0), pointerCount(0),
     pointerNewest(0), pointerBusy(false), pointerAt(),
-#ifdef HAVE_DEVICES
-    deviceSocket(-1), deviceToken(), deviceOffer(), devicesOffered(false),
-#endif
     clientHasCursor(false)
 {
 }

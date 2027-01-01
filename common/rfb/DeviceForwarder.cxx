@@ -162,7 +162,9 @@ void DeviceForwarder::give(const std::string& id)
   }
 
   try {
-    source = usb::open(id);
+    source = usb::openEmulated(id);
+    if (!source)
+      source = usb::open(id);
   } catch (std::exception& e) {
     vlog.error("Can't forward %s: %s", name.c_str(), e.what());
     setState(false, id, Device::Idle, e.what());
@@ -270,7 +272,7 @@ void DeviceForwarder::end(uint32_t session, const std::string& error,
 
 bool DeviceForwarder::sideChanged()
 {
-  std::vector<usb::Info> infos;
+  std::vector<usb::Info> infos, emulated = usb::emulated();
   std::vector<Device> devices;
   Side now;
   bool different;
@@ -279,6 +281,10 @@ bool DeviceForwarder::sideChanged()
   now.receives = usb::canReceive(&now.receiveProblem);
   if (now.sends)
     infos = usb::list();
+  if (!emulated.empty()) {
+    infos.insert(infos.end(), emulated.begin(), emulated.end());
+    now.sends = true;
+  }
 
   std::lock_guard<std::mutex> lock(mutex);
   Side& side = sides[0];

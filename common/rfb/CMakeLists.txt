@@ -131,7 +131,7 @@ endif()
 
 if(HAVE_DEVICES)
   target_sources(rfb PRIVATE
-    DeviceChannel.cxx DeviceClient.cxx DeviceForwarder.cxx Usb.cxx UsbGiver.cxx UsbTaker.cxx)
+    DeviceChannel.cxx DeviceClient.cxx DeviceForwarder.cxx Usb.cxx UsbEmulated.cxx UsbGiver.cxx UsbTaker.cxx)
   if(WIN32)
     target_sources(rfb PRIVATE UsbIp.cxx UsbWindows.cxx)
     target_link_libraries(rfb PRIVATE ws2_32 setupapi shell32 advapi32)

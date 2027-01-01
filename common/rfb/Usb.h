@@ -115,6 +115,16 @@ namespace rfb {
     // Throws if it doesn't work
     std::unique_ptr<Source> open(const std::string& id);
 
+    // A device that only exists in this program. It is listed with the others.
+    struct Emulation {
+      Info info;
+      std::function<std::unique_ptr<Source>()> open;
+    };
+    void setEmulations(const std::vector<Emulation>& emulations);
+    std::vector<Info> emulated();
+    // Returns nothing if there isn't one with this id
+    std::unique_ptr<Source> openEmulated(const std::string& id);
+
     // A virtual device on this computer. What the system wants from it can be
     // read from the socket, as URBs of USB/IP.
 
