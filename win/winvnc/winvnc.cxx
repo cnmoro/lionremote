@@ -258,6 +258,7 @@ int WINAPI WinMain(HINSTANCE /*inst*/, HINSTANCE /*prevInst*/, char* /*cmdLine*/
 	initFileLogger("C:\\temp\\WinVNC4.log");
 	logParams.setParam("*:stderr:100");
 #else
+    initStdIOLoggers();
     initFileLogger("C:\\temp\\WinVNC4.log");
 	logParams.setParam("*:stderr:0");
 #endif

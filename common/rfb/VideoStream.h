@@ -79,7 +79,11 @@ namespace rfb {
     void worker();
     void resize(int width, int height);
     void copyRegion(const PixelBuffer* pb, const core::Region& region);
-    void convert(const PixelBuffer* pb, const core::Rect& r);
+    // origin is where pb is in the framebuffer
+    void convert(const PixelBuffer* pb, const core::Rect& r,
+                 const core::Point& origin);
+    void copyCursor(const PixelBuffer* pb, const PixelBuffer* cursor,
+                    const core::Rect& r);
 
   private:
     unsigned codecs;

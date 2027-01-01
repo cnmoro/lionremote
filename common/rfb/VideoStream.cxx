@@ -124,18 +124,20 @@ void VideoStream::resize(int width_, int height_)
 
 // Converts one rectangle with even coordinates. It may reach one pixel
 // outside the framebuffer when that has an odd size.
-void VideoStream::convert(const PixelBuffer* pb, const core::Rect& r)
+void VideoStream::convert(const PixelBuffer* pb, const core::Rect& r,
+                          const core::Point& origin)
 {
   static const PixelFormat bgrx(32, 24, false, true, 255, 255, 255, 16, 8, 0);
 
   std::vector<uint8_t> line;
-  core::Rect inside;
+  core::Rect inside, wanted;
   const uint8_t* src;
   int stride;
   size_t srcStride, srcSize;
   int w, h;
 
-  inside = r.intersect(pb->getRect());
+  wanted = r.translate(origin.negate());
+  inside = wanted.intersect(pb->getRect());
   if (inside.is_empty())
     return;
   w = r.width();
@@ -144,7 +146,7 @@ void VideoStream::convert(const PixelBuffer* pb, const core::Rect& r)
   src = pb->getBuffer(inside, &stride);
   srcStride = (size_t)stride * (pb->getPF().bpp / 8);
 
-  if (!(pb->getPF() == bgrx) || inside != r) {
+  if (!(pb->getPF() == bgrx) || inside != wanted) {
     // Uncommon format or an odd edge: go through a temporary copy
     line.resize((size_t)w * h * 4);
     bgrx.bufferFromBuffer(line.data(), pb->getPF(), src,
@@ -196,9 +198,35 @@ void VideoStream::copyRegion(const PixelBuffer* pb, const core::Region& region)
     r.br.x = (r.br.x + 1) & ~1;
     r.br.y = (r.br.y + 1) & ~1;
     stripes.run(r.height(), [&](int first, int last) {
-      convert(pb, {r.tl.x, r.tl.y + first, r.br.x, r.tl.y + last});
+      convert(pb, {r.tl.x, r.tl.y + first, r.br.x, r.tl.y + last}, {0, 0});
     });
   }
+}
+
+// The cursor can start at an odd position, and then a bit of what is around
+// it is needed as well
+void VideoStream::copyCursor(const PixelBuffer* pb, const PixelBuffer* cursor,
+                             const core::Rect& r_)
+{
+  core::Rect r, even, inside;
+  const uint8_t* src;
+  int stride;
+
+  r = r_.intersect(pb->getRect());
+  if (r.is_empty())
+    return;
+  even.setXYWH(r.tl.x & ~1, r.tl.y & ~1, 0, 0);
+  even.br.x = (r.br.x + 1) & ~1;
+  even.br.y = (r.br.y + 1) & ~1;
+  inside = even.intersect(pb->getRect());
+
+  ManagedPixelBuffer both(pb->getPF(), inside.width(), inside.height());
+  src = pb->getBuffer(inside, &stride);
+  both.imageRect(both.getRect(), src, stride);
+  src = cursor->getBuffer(r, &stride);
+  both.imageRect(cursor->getPF(), r.translate(inside.tl.negate()), src,
+                 stride);
+  convert(&both, even, inside.tl);
 }
 
 void VideoStream::submit(const PixelBuffer* pb, const core::Region& changed_,
@@ -230,7 +258,7 @@ void VideoStream::submit(const PixelBuffer* pb, const core::Region& changed_,
 
   lastCursor.clear();
   if (cursor != nullptr && !cursorRect.is_empty()) {
-    copyRegion(cursor, cursorRect);
+    copyCursor(pb, cursor, cursorRect);
     lastCursor = cursorRect;
   }
 
