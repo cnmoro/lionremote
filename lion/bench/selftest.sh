@@ -33,6 +33,15 @@ case "$(uname -s)" in
        [Drawing.Graphics]::FromImage($b).CopyFromScreen($s.Location, [Drawing.Point]::Empty, $s.Size)
        $b.Save("selftest\screen.png")' ;;
 esac
+# Not every computer that runs this has a sound device
+if [ "$(uname -s)" = Darwin ]; then
+  here=$(dirname "$0")
+  python3 "$here/sound.py" tone selftest/tone.wav 4
+  (sleep 2; afplay selftest/tone.wav) &
+  python3 "$here/sound.py" hear $port 8 > selftest/sound.log 2>&1 ||
+    echo "The sound isn't right"
+  cat selftest/sound.log
+fi
 kill $sp 2>/dev/null
 sleep 2
 kill $vp 2>/dev/null
