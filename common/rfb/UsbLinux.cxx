@@ -158,7 +158,7 @@ std::string rfb::usbProblem(int bus, int address)
 
 // ask() gets a file descriptor from lionremote-usb
 
-static int ask(const std::string& request)
+static int ask(const std::string& request, int* connection)
 {
   struct sockaddr_un address = sockaddr_un();
   struct timeval timeout = { 10, 0 };
@@ -194,23 +194,34 @@ static int ask(const std::string& request)
   message.msg_control = control.data;
   message.msg_controllen = sizeof(control.data);
   n = recvmsg(fd, &message, MSG_CMSG_CLOEXEC);
-  close(fd);
-  if (n <= 0)
+  if (n <= 0) {
+    close(fd);
     throw std::runtime_error("lionremote-usb doesn't answer");
+  }
   for (struct cmsghdr* c = CMSG_FIRSTHDR(&message); c != nullptr;
        c = CMSG_NXTHDR(&message, c)) {
     if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
       memcpy(&result, CMSG_DATA(c), sizeof(int));
   }
+  if (result >= 0 && connection != nullptr)
+    *connection = fd;
+  else
+    close(fd);
   if (result < 0)
     throw std::runtime_error(std::string(text, n));
   return result;
 }
 
-int rfb::usbOpen(int bus, int address)
+int rfb::usbOpen(int bus, int address, int* guard)
 {
+  std::ostringstream request;
   char path[64];
   int fd;
+
+  *guard = -1;
+  request << "open " << bus << " " << address;
+  if (access(usbHelperPath, F_OK) == 0 && usbAllowed(getuid()))
+    return ask(request.str(), guard);
 
   snprintf(path, sizeof(path), "/dev/bus/usb/%03d/%03d", bus, address);
   fd = open(path, O_RDWR | O_CLOEXEC);
@@ -218,9 +229,8 @@ int rfb::usbOpen(int bus, int address)
     return fd;
   if (errno != EACCES && errno != EPERM)
     throw std::runtime_error(strerror(errno));
-  std::ostringstream request;
-  request << "open " << bus << " " << address;
-  return ask(request.str());
+  // For what it says about that
+  return ask(request.str(), guard);
 }
 
 const char rfb::usbNotAllowed[] =
@@ -272,5 +282,5 @@ int usb::plug(uint8_t speed, const std::vector<uint8_t>&,
 {
   std::ostringstream request;
   request << "plug " << (int)speed;
-  return ask(request.str());
+  return ask(request.str(), nullptr);
 }

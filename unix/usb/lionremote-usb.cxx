@@ -14,8 +14,10 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/usbdevice_fs.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -73,6 +75,29 @@ static int openDevice(int bus, int address)
   if (fstat(fd, &st) != 0 || !S_ISCHR(st.st_mode))
     throw std::runtime_error("Not a device");
   return fd;
+}
+
+// When the program was killed, the drivers of this computer don't have the
+// device again. So this waits for its end, which is also that of the
+// connection, and then does what the program had to do.
+static void guardDevice(int fd)
+{
+  struct timeval forever = { 0, 0 };
+  char c;
+
+  setsockopt(0, SOL_SOCKET, SO_RCVTIMEO, &forever, sizeof(forever));
+  while (recv(0, &c, 1, 0) > 0)
+    ;
+  // Fails for those that were released, and that is fine. First all of them, as
+  // one driver can want more than one.
+  for (unsigned int i = 0; i < 32; i++)
+    ioctl(fd, USBDEVFS_RELEASEINTERFACE, &i);
+  for (int i = 0; i < 32; i++) {
+    struct usbdevfs_ioctl connect = usbdevfs_ioctl();
+    connect.ifno = i;
+    connect.ioctl_code = USBDEVFS_CONNECT;
+    ioctl(fd, USBDEVFS_IOCTL, &connect);
+  }
 }
 
 static void loadModule()
@@ -169,9 +194,11 @@ int main(int, char**)
     std::string command;
     int a = 0, b = 0;
     in >> command >> a >> b;
-    if (command == "open")
-      answer("ok", openDevice(a, b));
-    else if (command == "plug")
+    if (command == "open") {
+      int fd = openDevice(a, b);
+      answer("ok", fd);
+      guardDevice(fd);
+    } else if (command == "plug")
       answer("ok", plug(a));
     else
       answer("Unknown request", -1);

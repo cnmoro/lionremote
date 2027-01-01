@@ -81,7 +81,7 @@ namespace {
   class LibusbSource : public usb::Source {
   public:
     LibusbSource(libusb_context* context, libusb_device_handle* handle,
-                 int fd);
+                 int fd, int guard);
     ~LibusbSource();
 
     void submit(std::shared_ptr<usb::Transfer> transfer) override;
@@ -107,7 +107,7 @@ namespace {
 
     libusb_context* context;
     libusb_device_handle* handle;
-    int fd;
+    int fd, guard;
     std::vector<int> claimed;
     std::thread thread;
     std::atomic<bool> stop;
@@ -121,8 +121,9 @@ namespace {
 }
 
 LibusbSource::LibusbSource(libusb_context* context_,
-                           libusb_device_handle* handle_, int fd_)
-  : context(context_), handle(handle_), fd(fd_), stop(false)
+                           libusb_device_handle* handle_, int fd_,
+                           int guard_)
+  : context(context_), handle(handle_), fd(fd_), guard(guard_), stop(false)
 {
   libusb_device* device = libusb_get_device(handle);
   libusb_device_descriptor d;
@@ -171,6 +172,8 @@ LibusbSource::~LibusbSource()
 #ifndef WIN32
   if (fd >= 0)
     ::close(fd);
+  if (guard >= 0)
+    ::close(guard);
 #endif
 }
 
@@ -491,7 +494,7 @@ std::vector<usb::Info> usb::list()
 
 #endif
 
-static std::unique_ptr<usb::Source> wrap(int fd)
+static std::unique_ptr<usb::Source> wrap(int fd, int guard)
 {
   libusb_context* context;
   libusb_device_handle* handle;
@@ -513,10 +516,13 @@ static std::unique_ptr<usb::Source> wrap(int fd)
   if (result != 0) {
 #ifndef WIN32
     ::close(fd);
+    if (guard >= 0)
+      ::close(guard);
 #endif
     throw std::runtime_error(libusb_error_name(result));
   }
-  return std::unique_ptr<usb::Source>(new LibusbSource(context, handle, fd));
+  return std::unique_ptr<usb::Source>(new LibusbSource(context, handle, fd,
+                                                       guard));
 }
 
 #ifdef __ANDROID__
@@ -556,14 +562,14 @@ std::unique_ptr<usb::Source> usb::open(const std::string& id)
   fd = get ? get(id) : -1;
   if (fd < 0)
     throw std::runtime_error("Android didn't allow it");
-  return wrap(fd);
+  return wrap(fd, -1);
 }
 
 #elif defined(__linux__)
 
 std::unique_ptr<usb::Source> usb::open(const std::string& id)
 {
-  int bus, address;
+  int bus, address, fd, guard;
   std::string problem;
 
   if (sscanf(id.c_str(), "%d-%d", &bus, &address) != 2)
@@ -571,7 +577,8 @@ std::unique_ptr<usb::Source> usb::open(const std::string& id)
   problem = usbProblem(bus, address);
   if (!problem.empty())
     throw std::runtime_error(problem);
-  return wrap(usbOpen(bus, address));
+  fd = usbOpen(bus, address, &guard);
+  return wrap(fd, guard);
 }
 
 #else

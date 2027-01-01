@@ -20,7 +20,8 @@ namespace rfb {
   // lionremote-usb listens here. A request is one packet of text:
   //   open <bus> <address>     for a device that the user may not open
   //   plug <speed>             for a virtual device
-  // The answer is "ok" with a file descriptor, or what went wrong.
+  // The answer is "ok" with a file descriptor, or what went wrong. After
+  // "open", the connection stays for as long as the device is in use.
   static const char usbHelperPath[] = "/run/lionremote-usb.sock";
 
   std::string usbName(int bus, int address);
@@ -33,8 +34,10 @@ namespace rfb {
   bool usbAllowed(uid_t uid);
   extern const char usbNotAllowed[];
 
-  // Throws if it isn't possible
-  int usbOpen(int bus, int address);
+  // Throws if it isn't possible. When guard isn't -1, lionremote-usb gives the
+  // device back to this computer once guard is closed, whatever has happened
+  // to this program.
+  int usbOpen(int bus, int address, int* guard);
 
 }
 

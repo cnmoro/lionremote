@@ -7,7 +7,7 @@ ListenSequentialPacket=/run/lionremote-usb.sock
 # lionremote doesn't have to log in again
 SocketMode=0666
 Accept=yes
-MaxConnections=16
+MaxConnections=64
 
 [Install]
 WantedBy=sockets.target
