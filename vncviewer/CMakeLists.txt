@@ -80,7 +80,9 @@ if(HAVE_AUDIO)
   if(WIN32)
     target_sources(vncviewer PRIVATE AudioOutputWin32.cxx)
   elseif(APPLE)
-    # Shouldn't happen
+    target_sources(vncviewer PRIVATE AudioOutputMac.cxx)
+    target_link_libraries(vncviewer PRIVATE "-framework AudioToolbox"
+                          "-framework CoreAudio")
   else()
     target_sources(vncviewer PRIVATE AudioOutputPulse.cxx)
     target_include_directories(vncviewer SYSTEM PRIVATE ${PULSE_INCLUDE_DIRS})

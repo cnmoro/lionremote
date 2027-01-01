@@ -1,3 +1,14 @@
+**New in 1.3.0**
+
+- **Sound.** You hear what the desktop plays, from Linux, Windows and macOS servers, on
+  every viewer. Each virtual desktop on Linux has its own sound. Update the server and
+  the viewer.
+- **Android: smoother video.** Pictures go from the decoder to the screen without a
+  copy, evenly spaced, and with a hardware encoder in the server as often as the screen
+  can show them, for example 120 times per second. Update the server too for more
+  than 60.
+- The macOS viewer plays sound, which it couldn't before.
+
 **New in 1.2.0**
 
 - **Android app**, for connecting from a phone or tablet: touchpad and touch modes, a

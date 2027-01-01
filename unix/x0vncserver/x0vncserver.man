@@ -97,6 +97,11 @@ The X display name.  If not specified, it defaults to the value of the
 DISPLAY environment variable.
 .
 .TP
+.B \-Audio
+Let clients hear the sound of this desktop. This needs PulseAudio, or PipeWire with
+pipewire-pulse. Clients hear what the default output plays. Default is on.
+.
+.TP
 .B \-FileTransfer
 Let clients send, fetch, rename and delete files, with the rights of the user who
 runs the server. Only the LionRemote viewer can do this. It also needs

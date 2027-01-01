@@ -89,6 +89,11 @@ be refused while there is a client active.  When combined with
 \fBNeverShared\fP this means only one client is allowed at a time.
 .
 .TP
+.B \-Audio
+Let clients hear the sound of this desktop. This needs PulseAudio, or PipeWire with
+pipewire-pulse. Clients hear what the default output plays. Default is on.
+.
+.TP
 .B \-FileTransfer
 Let clients send, fetch, rename and delete files, with the rights of the user who
 runs the server. Only the LionRemote viewer can do this. It also needs

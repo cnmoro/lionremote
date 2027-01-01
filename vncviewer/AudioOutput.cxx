@@ -29,6 +29,9 @@
 #ifdef WIN32
 #include "AudioOutputWin32.h"
 typedef AudioOutputWin32 AudioOutputPlatform;
+#elif defined(__APPLE__)
+#include "AudioOutputMac.h"
+typedef AudioOutputMac AudioOutputPlatform;
 #else
 #include "AudioOutputPulse.h"
 typedef AudioOutputPulse AudioOutputPlatform;

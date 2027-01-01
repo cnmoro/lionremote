@@ -52,6 +52,7 @@ Measured on a 20 Mbit/s link with 30 ms round trip, 1920x1080
 | Hardware encoding | NVENC, AMF, VA-API, Media Foundation, VideoToolbox | no | NVENC, AMF, QuickSync, VA-API, VideoToolbox |
 | Virtual desktop on a Linux server | yes (Xvnc) | yes (Xvnc) | yes (Wayland compositors) |
 | Session follows the viewer's window size | Linux, Windows | Linux | yes |
+| Sound of the desktop | yes | no³ | yes |
 | File transfer in both directions | yes | no | yes |
 | Viewer keeps the password in the system's store | yes | no | — |
 | Shares an existing X11 session | yes | yes | no |
@@ -62,7 +63,9 @@ Measured on a 20 Mbit/s link with 30 ms round trip, 1920x1080
 | Licence | GPL-2.0-or-later | GPL-2.0-or-later | AGPL-3.0 |
 
 ¹ TigerVNC's viewer can decode H.264 from other servers. Its own servers don't send it.
-² It refines the video after motion instead.  The TailRemote column is from its documentation, as of commit `322f71e`.
+² It refines the video after motion instead.
+³ Its viewer plays the sound of servers that send it, such as QEMU.
+The TailRemote column is from its documentation, as of commit `322f71e`.
 
 | | Viewer | Server | Processors |
 | :--- | :---: | :--- | :--- |
@@ -82,7 +85,7 @@ The package is for Ubuntu 24.04, Linux Mint 22 and later. It replaces the
 `tigervnc-*` packages and uses the same configuration files.
 
 ```sh
-sudo apt install ./lionremote_1.2.0_amd64.deb    # or _arm64.deb
+sudo apt install ./lionremote_1.3.0_amd64.deb    # or _arm64.deb
 ```
 
 To give a user a virtual desktop that runs as a service:
@@ -225,6 +228,21 @@ The viewer can do with files what the user who runs the server can do. A server
 that only lets a viewer watch doesn't allow it, and `-FileTransfer=0` turns it
 off for everybody.
 
+### Sound
+
+The viewer plays what the desktop plays. There is nothing to set up:
+
+- **Linux**: needs PulseAudio, or PipeWire with `pipewire-pulse`, which desktops
+  come with. Each virtual desktop has an output of its own, so viewers of one
+  desktop don't hear another. `x0vncserver` and `w0vncserver` send what the
+  speakers play.
+- **Windows**: what the default output plays. The speakers go on playing it too.
+- **macOS**: everything that programs play.
+
+Nothing is sent while it is silent. `-Audio=0` turns it off, in the server for
+everybody or in one viewer. Other viewers that support the audio messages of QEMU
+can hear it as well.
+
 ## How it works
 
 ```mermaid
@@ -267,6 +285,15 @@ TigerVNC's Tight encoding. Text and user interfaces become exact. Photo-like
 areas use JPEG at the highest quality, or are exact too with `-NoJPEG` in the
 viewer.
 
+**Pictures keep their pace.** A wireless network delivers them unevenly. The Android
+app shows each one a fixed time after it was made, no longer than the network
+needs, and sends them from the decoder to the screen without a copy. With a hardware
+encoder in the server, it gets as many frames per second as its screen can show.
+
+**Sound waits as little as possible.** It is sent every 5 ms. The Android and macOS
+viewers learn how much of a reserve the network needs, and keep to it by playing up
+to half a percent faster or slower.
+
 **Order is kept between TCP and UDP.** Both carry a counter, so a late video
 frame never covers a newer lossless update.
 
@@ -282,7 +309,8 @@ not encrypt anything.
 
 The parts that do arithmetic for each pixel or packet are written in
 [Blood](https://github.com/anomalyco/blood): colour conversion, Reed-Solomon
-coding, bandwidth estimation, pacing and quality control. They are in
+coding, bandwidth estimation, pacing, quality control, the timing of pictures on
+the screen, and the buffering and resampling of sound. They are in
 [`lion/core`](lion/core) and compile to a library with a C interface. The rest is
 C++, like TigerVNC.
 
@@ -393,7 +421,8 @@ command line or in its configuration:
 | `VideoEncoder` | `auto` | For example `h264_nvenc`, `hevc_vaapi` or `libx264` |
 | `VideoBitrate` | 100 | Upper limit in Mbit/s |
 | `VideoSmallUpdates` | on | Send small changes losslessly instead of as video |
-| `FrameRate` | 144 | Most updates per second. A viewer gets as many as its screen can show, up to this |
+| `FrameRate` | 144 | Most updates per second. The Android app gets as many as its screen can show, up to this, and other viewers 60 |
+| `Audio` | on | Let viewers hear the desktop |
 | `FileTransfer` | on | Let viewers send, fetch and delete files. Off when `x0vncserver` or `w0vncserver` run as root |
 
 | Viewer | Default | |
@@ -401,6 +430,7 @@ command line or in its configuration:
 | `Video` | on | Ask for video. Also in the options, as "Stream motion as video" |
 | `VideoUdp` | on | Accept video over UDP |
 | `VideoCodec` | `auto` | `h264`, `hevc` or `av1` |
+| `Audio` | on | Play the sound of the server |
 | `SavePasswords` | on | Offer to remember passwords |
 | `Toolbar` | on | Show the buttons at the upper edge |
 

@@ -20,7 +20,7 @@ include(CheckCSourceRuns)
 include(CMakeMacroLibtoolFile)
 
 project(tigervnc)
-set(VERSION 1.2.0)
+set(VERSION 1.3.0)
 
 # The RC version must always be four comma-separated numbers
 string(REPLACE . , RCVERSION "${VERSION}.0")
@@ -250,10 +250,11 @@ if(ENABLE_AUDIO)
     # waveOut comes with the OS
     set(HAVE_AUDIO 1)
   elseif(APPLE)
-    if(ENABLE_AUDIO STREQUAL "AUTO")
-      message(WARNING "Audio playback is not supported on macOS")
-    else()
-      message(FATAL_ERROR "Audio playback is not supported on macOS")
+    # CoreAudio comes with the OS, and the rest is done by lioncore
+    if(HAVE_VIDEO)
+      set(HAVE_AUDIO 1)
+    elseif(NOT ENABLE_AUDIO STREQUAL "AUTO")
+      message(FATAL_ERROR "Audio playback on macOS needs ENABLE_VIDEO")
     endif()
   else()
     if(ENABLE_AUDIO STREQUAL "AUTO")
