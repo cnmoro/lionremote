@@ -449,8 +449,8 @@ msgstr "Verbindings&info..."
 
 #: vncviewer/Viewport.cxx:746
 msgctxt "ContextMenu|"
-msgid "About &TigerVNC viewer..."
-msgstr "Info over &TigerVNC-viewer..."
+msgid "About &LionRemote viewer..."
+msgstr "Info over &LionRemote-viewer..."
 
 #: vncviewer/Viewport.cxx:749
 msgctxt "ContextMenu|"
@@ -562,19 +562,19 @@ msgstr "Onbekende parameter %s op regel %d in bestand %s"
 #: vncviewer/vncviewer.cxx:100
 #, c-format
 msgid ""
-"TigerVNC Viewer %d-bit v%s\n"
+"LionRemote Viewer %d-bit v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC Team and many others (see README.txt)\n"
 "See http://www.tigervnc.org for information on TigerVNC."
 msgstr ""
-"TigerVNC Viewer (%d-bit) v%s\n"
+"LionRemote Viewer (%d-bit) v%s\n"
 "Gecompileerd op: %s\n"
 "Copyright (C) 1999-%d het TigerVNC-team en vele anderen (zie README.txt)\n"
 "Zie http://www.tigervnc.org voor informatie over TigerVNC."
 
 #: vncviewer/vncviewer.cxx:127
-msgid "About TigerVNC Viewer"
-msgstr "Info over TigerVNC-viewer"
+msgid "About LionRemote Viewer"
+msgstr "Info over LionRemote-viewer"
 
 #: vncviewer/vncviewer.cxx:140
 msgid "Internal FLTK error. Exiting."
@@ -582,17 +582,17 @@ msgstr "Interne FLTK-fout.  Bezig met afsluiten."
 
 #: vncviewer/vncviewer.cxx:158 vncviewer/vncviewer.cxx:170
 #, c-format
-msgid "Error starting new TigerVNC Viewer: %s"
-msgstr "Fout tijdens starten van nieuwe TigerVNC-viewer: %s"
+msgid "Error starting new LionRemote Viewer: %s"
+msgstr "Fout tijdens starten van nieuwe LionRemote-viewer: %s"
 
 #: vncviewer/vncviewer.cxx:179
 #, c-format
-msgid "Termination signal %d has been received. TigerVNC Viewer will now exit."
-msgstr "Beëindigingssignaal %d werd ontvangen.  TigerVNC-viewer sluit nu af."
+msgid "Termination signal %d has been received. LionRemote Viewer will now exit."
+msgstr "Beëindigingssignaal %d werd ontvangen.  LionRemote-viewer sluit nu af."
 
 #: vncviewer/vncviewer.cxx:271
-msgid "TigerVNC Viewer"
-msgstr "TigerVNC-viewer"
+msgid "LionRemote Viewer"
+msgstr "LionRemote-viewer"
 
 #: vncviewer/vncviewer.cxx:279
 msgid "No"

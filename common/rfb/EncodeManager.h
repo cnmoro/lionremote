@@ -67,6 +67,8 @@ namespace rfb {
                               const PixelBuffer* pb,
                               const RenderedCursor* renderedCursor,
                               size_t maxUpdateSize);
+    // What the last writeLosslessRefresh() sent
+    const core::Region& getLastRefresh() const { return lastRefresh; }
 
   protected:
     void handleTimeout(core::Timer* t) override;
@@ -128,6 +130,7 @@ namespace rfb {
     std::vector<Encoder*> encoders;
     std::vector<int> activeEncoders;
 
+    core::Region lastRefresh;
     core::Region lossyRegion;
     core::Region recentlyChangedRegion;
     core::Region pendingRefreshRegion;

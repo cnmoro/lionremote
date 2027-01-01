@@ -39,6 +39,7 @@
 #include <rfb/Exception.h>
 #include <rfb/CMsgHandler.h>
 #include <rfb/CMsgReader.h>
+#include <rfb/VideoUdp.h>
 #include <rfb/PixelBuffer.h>
 #include <rfb/ScreenSet.h>
 #include <rfb/encodings.h>
@@ -282,6 +283,16 @@ bool CMsgReader::readMsg()
       handler->supportsExtendedMouseButtons();
       ret = true;
       break;
+    case pseudoEncodingLionUdp:
+      ret = readLionUdp();
+      break;
+    case pseudoEncodingLionOrder:
+      ret = is->hasData(8);
+      if (ret) {
+        uint32_t epoch = is->readU32();
+        handler->videoOrder(epoch, is->readU32());
+      }
+      break;
     default:
       ret = readRect(dataRect, rectEncoding);
       break;
@@ -298,6 +309,21 @@ bool CMsgReader::readMsg()
 
     return ret;
   }
+}
+
+bool CMsgReader::readLionUdp()
+{
+  VideoUdpOffer offer;
+
+  if (!is->hasData(2 + 4 + sizeof(offer.serverKey) +
+                   sizeof(offer.clientKey)))
+    return false;
+  offer.port = is->readU16();
+  offer.id = is->readU32();
+  is->readBytes(offer.serverKey, sizeof(offer.serverKey));
+  is->readBytes(offer.clientKey, sizeof(offer.clientKey));
+  handler->videoUdpOffer(offer);
+  return true;
 }
 
 bool CMsgReader::readSetColourMapEntries()

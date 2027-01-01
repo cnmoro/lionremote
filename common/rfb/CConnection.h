@@ -26,11 +26,15 @@
 
 #include <map>
 #include <string>
+#include <vector>
+#include <list>
+#include <memory>
 
 #include <core/Configuration.h>
 
 #include <rfb/CMsgHandler.h>
 #include <rfb/DecodeManager.h>
+#include <rfb/VideoUdp.h>
 #include <rfb/PixelFormat.h>
 #include <rfb/SecurityClient.h>
 
@@ -327,6 +331,20 @@ namespace rfb {
     // A VideoCodec, or -1 for all that can be decoded quickly
     int videoCodec;
 
+    // setSupportsVideo() changes supportsVideo on an open connection
+    void setSupportsVideo(bool enable);
+
+    // Set to true by a subclass that handles videoUdpOffer()
+    bool supportsVideoUdp;
+#ifdef HAVE_VIDEO_UDP
+    // Created by the subclass, which also has to call receive() and tick()
+    std::unique_ptr<VideoUdpClient> videoUdp;
+    // drawVideo() draws what has arrived, and returns true if there was
+    // anything. Must not be called while a message is being processed.
+    bool drawVideo();
+#endif
+    void videoOrder(uint32_t epoch, uint32_t frame) override;
+
   private:
     bool processVersionMsg();
     bool processSecurityTypesMsg();
@@ -340,6 +358,12 @@ namespace rfb {
     void requestAudio();
     void requestNewUpdate();
     void updateEncodings();
+
+    // Order between video over UDP and everything else
+    uint32_t orderEpoch, orderFrame;
+    uint32_t lastVideoFrame;
+    std::list<std::pair<uint32_t, core::Rect>> orderRects;
+    std::list<std::pair<uint32_t, std::vector<uint8_t>>> heldVideo;
 
     rdr::InStream* is;
     rdr::OutStream* os;

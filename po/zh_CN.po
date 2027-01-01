@@ -143,13 +143,13 @@ msgstr "按 %sM 打开上下文菜单"
 
 #: vncviewer/DesktopWindow.cxx:312
 #, c-format
-msgid "%s - TigerVNC (keyboard grabbed)"
-msgstr "%s - TigerVNC（已占用键盘）"
+msgid "%s - LionRemote (keyboard grabbed)"
+msgstr "%s - LionRemote（已占用键盘）"
 
 #: vncviewer/DesktopWindow.cxx:314
 #, c-format
-msgid "%s - TigerVNC"
-msgstr "%s - TigerVNC"
+msgid "%s - LionRemote"
+msgstr "%s - LionRemote"
 
 #: vncviewer/DesktopWindow.cxx:705
 msgid "Adjusting window size to avoid accidental full-screen request"
@@ -234,8 +234,8 @@ msgid "Monitor index %d does not exist"
 msgstr "显示器索引%d不存在"
 
 #: vncviewer/OptionsDialog.cxx:70
-msgid "TigerVNC options"
-msgstr "TigerVNC 选项"
+msgid "LionRemote options"
+msgstr "LionRemote 选项"
 
 #: vncviewer/OptionsDialog.cxx:104 vncviewer/ServerDialog.cxx:110
 #: vncviewer/vncviewer.cxx:397
@@ -555,12 +555,12 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:175 vncviewer/ServerDialog.cxx:215
-msgid "TigerVNC configuration (*.tigervnc)"
-msgstr "TigerVNC 配置（*.tigervnc）"
+msgid "LionRemote configuration (*.tigervnc)"
+msgstr "LionRemote 配置（*.tigervnc）"
 
 #: vncviewer/ServerDialog.cxx:176
-msgid "Select a TigerVNC configuration file"
-msgstr "选择 TigerVNC 配置文件"
+msgid "Select a LionRemote configuration file"
+msgstr "选择 LionRemote 配置文件"
 
 #: vncviewer/ServerDialog.cxx:198 vncviewer/vncviewer.cxx:517
 #, c-format
@@ -574,8 +574,8 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:216
-msgid "Save the TigerVNC configuration to file"
-msgstr "将 TigerVNC 配置保存到文件"
+msgid "Save the LionRemote configuration to file"
+msgstr "将 LionRemote 配置保存到文件"
 
 #: vncviewer/ServerDialog.cxx:242
 #, c-format
@@ -738,8 +738,8 @@ msgstr "连接信息...(&I)"
 
 #: vncviewer/Viewport.cxx:935
 msgctxt "ContextMenu|"
-msgid "About &TigerVNC..."
-msgstr "关于 &TigerVNC..."
+msgid "About &LionRemote..."
+msgstr "关于 &LionRemote..."
 
 #: vncviewer/Viewport.cxx:1027
 msgid "VNC connection info"
@@ -791,8 +791,8 @@ msgstr "抓取设备 %i 失败"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:13
 #: vncviewer/vncviewer.desktop.in.in:2
-msgid "TigerVNC"
-msgstr "TigerVNC"
+msgid "LionRemote"
+msgstr "LionRemote"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:14
 #: vncviewer/vncviewer.desktop.in.in:4
@@ -804,26 +804,26 @@ msgid "Virtual Network Computing (VNC) is a remote display system that allows yo
 msgstr "虚拟网络计算（VNC）是一种远程显示系统，允许您查看网络上另一台计算机上运行的虚拟桌面环境并与之交互。通过 VNC，您可以在远程计算机上运行图形应用程序，并仅将这些应用程序显示的内容发送到本地设备。此软件包含有一个客户端，通过该客户端，您可以连接到运行 VNC 服务器的其他桌面。VNC 支持各种操作系统和架构作为服务器和客户端。"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:23
-msgid "TigerVNC is a high-speed version of VNC based on the RealVNC 4 and X.org code bases. TigerVNC started as a next-generation development effort for TightVNC on Unix and Linux platforms, but it split from its parent project in early 2009 so that TightVNC could focus on Windows platforms. TigerVNC supports a variant of Tight encoding that is greatly accelerated by the use of the libjpeg-turbo JPEG codec."
-msgstr "TigerVNC 是基于 RealVNC 4 和 X.org 代码库的高速 VNC 版本。TigerVNC 最初是 Unix 和 Linux 平台上 TightVNC 的下一代开发工作，但它在 2009 年初从其父项目中分离出来，以便 TightVNC 专注于 Windows 平台。TigerVNC 支持 Tight 编码的一种变体，通过使用 libjpeg-turbo JPEG 编解码器大大加速。"
+msgid "LionRemote is a high-speed version of VNC based on the RealVNC 4 and X.org code bases. LionRemote started as a next-generation development effort for TightVNC on Unix and Linux platforms, but it split from its parent project in early 2009 so that TightVNC could focus on Windows platforms. LionRemote supports a variant of Tight encoding that is greatly accelerated by the use of the libjpeg-turbo JPEG codec."
+msgstr "LionRemote 是基于 RealVNC 4 和 X.org 代码库的高速 VNC 版本。LionRemote 最初是 Unix 和 Linux 平台上 TightVNC 的下一代开发工作，但它在 2009 年初从其父项目中分离出来，以便 TightVNC 专注于 Windows 平台。LionRemote 支持 Tight 编码的一种变体，通过使用 libjpeg-turbo JPEG 编解码器大大加速。"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:33
-msgid "TigerVNC connection to a CentOS machine"
-msgstr "TigerVNC 连接到 CentOS 机器"
+msgid "LionRemote connection to a CentOS machine"
+msgstr "LionRemote 连接到 CentOS 机器"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:37
-msgid "TigerVNC connection to a macOS machine"
-msgstr "TigerVNC 连接到 macOS 机器"
+msgid "LionRemote connection to a macOS machine"
+msgstr "LionRemote 连接到 macOS 机器"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:41
-msgid "TigerVNC connection to a Windows machine"
-msgstr "TigerVNC 连接到 Windows 机器"
+msgid "LionRemote connection to a Windows machine"
+msgstr "LionRemote 连接到 Windows 机器"
 
 #. developer_name tag deprecated with Appstream 1.0
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:46
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:48
-msgid "The TigerVNC team"
-msgstr "TigerVNC 团队"
+msgid "The LionRemote team"
+msgstr "LionRemote 团队"
 
 #: vncviewer/parameters.cxx:386 vncviewer/parameters.cxx:411
 #: vncviewer/parameters.cxx:428 vncviewer/parameters.cxx:468
@@ -940,19 +940,19 @@ msgstr "X Input 2.2（或更高版本）不可用。不支持触摸手势。"
 #: vncviewer/vncviewer.cxx:103
 #, c-format
 msgid ""
-"TigerVNC v%s\n"
+"LionRemote v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC team and many others (see README.rst)\n"
 "See https://www.tigervnc.org for information on TigerVNC."
 msgstr ""
-"TigerVNC v%s\n"
+"LionRemote v%s\n"
 "构建于：%s\n"
-"版权所有 1999-%d TigerVNC 团队及众多开发者（参见 README.rst）\n"
+"版权所有 1999-%d LionRemote 团队及众多开发者（参见 README.rst）\n"
 "访问 https://www.tigervnc.org 以获取更多关于 TigerVNC 的信息。"
 
 #: vncviewer/vncviewer.cxx:173
-msgid "About TigerVNC"
-msgstr "关于 TigerVNC"
+msgid "About LionRemote"
+msgstr "关于 LionRemote"
 
 #: vncviewer/vncviewer.cxx:195
 msgid "Internal FLTK error. Exiting."
@@ -976,8 +976,8 @@ msgstr "启动新连接出错：%s"
 
 #: vncviewer/vncviewer.cxx:266
 #, c-format
-msgid "Termination signal %d has been received. TigerVNC will now exit."
-msgstr "已收到终止信号 %d。TigerVNC 现在将退出。"
+msgid "Termination signal %d has been received. LionRemote will now exit."
+msgstr "已收到终止信号 %d。LionRemote 现在将退出。"
 
 #: vncviewer/vncviewer.cxx:395
 msgid "Yes"
@@ -1045,14 +1045,14 @@ msgid ""
 "Options:\n"
 "\n"
 "  -display Xdisplay  - Specifies the X display for the viewer window\n"
-"  -geometry geometry - Initial position of the main TigerVNC window. See the\n"
+"  -geometry geometry - Initial position of the main LionRemote window. See the\n"
 "                       man page for details.\n"
 msgstr ""
 "\n"
 "选项：\n"
 "\n"
 "  -display Xdisplay  - 指定查看器窗口所在的 X display\n"
-"  -geometry geometry - TigerVNC 主窗口的初始位置。详见 man 手册页。\n"
+"  -geometry geometry - LionRemote 主窗口的初始位置。详见 man 手册页。\n"
 
 #: vncviewer/vncviewer.cxx:472
 #, c-format

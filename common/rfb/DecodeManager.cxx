@@ -189,6 +189,47 @@ bool DecodeManager::decodeRect(const core::Rect& r, int encoding,
   return true;
 }
 
+void DecodeManager::decodeBuffer(const core::Rect& r, int encoding,
+                                 const uint8_t* data, size_t len,
+                                 ModifiablePixelBuffer* pb)
+{
+  QueueEntry* entry;
+  // A rect that isn't complete yet already has the first buffer
+  size_t reserved = partialEntry != nullptr ? 1 : 0;
+
+  throwThreadException();
+
+  if (!decoders[encoding])
+    decoders[encoding] = Decoder::createDecoder(encoding);
+
+  std::unique_lock<std::mutex> lock(queueMutex);
+  while (freeBuffers.size() <= reserved)
+    producerCond.wait(lock);
+
+  entry = new QueueEntry();
+  entry->active = false;
+  entry->rect = r;
+  entry->encoding = encoding;
+  entry->decoder = decoders[encoding];
+  entry->server = &conn->server;
+  entry->pb = pb;
+  entry->bufferStream = freeBuffers.back();
+  freeBuffers.pop_back();
+
+  entry->bufferStream->clear();
+  entry->bufferStream->writeBytes(data, len);
+  entry->decoder->getAffectedRegion(r, data, len, conn->server,
+                                    &entry->affectedRegion);
+
+  stats[encoding].rects++;
+  stats[encoding].bytes += len;
+  stats[encoding].pixels += r.area();
+  stats[encoding].equivalent += 12 + r.area() * (conn->server.pf().bpp/8);
+
+  workQueue.push_back(entry);
+  consumerCond.notify_one();
+}
+
 void DecodeManager::flush()
 {
   std::unique_lock<std::mutex> lock(queueMutex);

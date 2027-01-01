@@ -328,16 +328,16 @@ msgid "Connect"
 msgstr "Konekti"
 
 #: vncviewer/ServerDialog.cxx:137 vncviewer/ServerDialog.cxx:171
-msgid "TigerVNC configuration (*.tigervnc)"
-msgstr "Agordo de TigerVNC (*.tigervnc)"
+msgid "LionRemote configuration (*.tigervnc)"
+msgstr "Agordo de LionRemote (*.tigervnc)"
 
 #: vncviewer/ServerDialog.cxx:138
-msgid "Select a TigerVNC configuration file"
-msgstr "Elekti agordo-dosieron de TigerVNC"
+msgid "Select a LionRemote configuration file"
+msgstr "Elekti agordo-dosieron de LionRemote"
 
 #: vncviewer/ServerDialog.cxx:172
-msgid "Save the TigerVNC configuration to file"
-msgstr "Konservi la agordo-dosieron de TigerVNC"
+msgid "Save the LionRemote configuration to file"
+msgstr "Konservi la agordo-dosieron de LionRemote"
 
 #: vncviewer/ServerDialog.cxx:197
 #, c-format
@@ -497,8 +497,8 @@ msgstr "&Informo pri konekto..."
 
 #: vncviewer/Viewport.cxx:1237
 msgctxt "ContextMenu|"
-msgid "About &TigerVNC viewer..."
-msgstr "Pri la rigardilo &TigerVNC..."
+msgid "About &LionRemote viewer..."
+msgstr "Pri la rigardilo &LionRemote..."
 
 #: vncviewer/Viewport.cxx:1240
 msgctxt "ContextMenu|"
@@ -610,19 +610,19 @@ msgstr "Nekonata parametro %s en linio %d en dosiero %s"
 #: vncviewer/vncviewer.cxx:100
 #, c-format
 msgid ""
-"TigerVNC Viewer %d-bit v%s\n"
+"LionRemote Viewer %d-bit v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC Team and many others (see README.rst)\n"
 "See https://www.tigervnc.org for information on TigerVNC."
 msgstr ""
-"Rigardilo TigerVNC %d-bit v%s\n"
+"Rigardilo LionRemote %d-bit v%s\n"
 "Konstruita en: %s\n"
-"Kopirajto (C) 1999-%d teamo de TigerVNC kaj multaj aliaj (konsultu README.rst)\n"
+"Kopirajto (C) 1999-%d teamo de LionRemote kaj multaj aliaj (konsultu README.rst)\n"
 "Konsultu https://www.tigervnc.org por informoj pri TigerVNC."
 
 #: vncviewer/vncviewer.cxx:127
-msgid "About TigerVNC Viewer"
-msgstr "Pri la rigardilo TigerVNC"
+msgid "About LionRemote Viewer"
+msgstr "Pri la rigardilo LionRemote"
 
 #: vncviewer/vncviewer.cxx:140
 msgid "Internal FLTK error. Exiting."
@@ -630,17 +630,17 @@ msgstr "Interna eraro de FLTK. Ni ĉesas."
 
 #: vncviewer/vncviewer.cxx:158 vncviewer/vncviewer.cxx:170
 #, c-format
-msgid "Error starting new TigerVNC Viewer: %s"
-msgstr "Eraro dum ekigo de nova Rigardilo TigerVNC: %s"
+msgid "Error starting new LionRemote Viewer: %s"
+msgstr "Eraro dum ekigo de nova Rigardilo LionRemote: %s"
 
 #: vncviewer/vncviewer.cxx:179
 #, c-format
-msgid "Termination signal %d has been received. TigerVNC Viewer will now exit."
-msgstr "Finiga signalo %d estis ricevata. La Rigardilo TigerVNC ĉesos nun."
+msgid "Termination signal %d has been received. LionRemote Viewer will now exit."
+msgstr "Finiga signalo %d estis ricevata. La Rigardilo LionRemote ĉesos nun."
 
 #: vncviewer/vncviewer.cxx:271 vncviewer/vncviewer.desktop.in.in:3
-msgid "TigerVNC Viewer"
-msgstr "Rigardilo TigerVNC"
+msgid "LionRemote Viewer"
+msgstr "Rigardilo LionRemote"
 
 #: vncviewer/vncviewer.cxx:280
 msgid "Yes"

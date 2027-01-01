@@ -51,7 +51,7 @@ static LogWriter vlog("main");
 #include "Desktop.h"
 
 
-const char* rfb::win32::AppName = "TigerVNC Configuration";
+const char* rfb::win32::AppName = "LionRemote Configuration";
 
 
 #ifdef _DEBUG

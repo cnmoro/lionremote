@@ -181,8 +181,8 @@ msgid "Unexpected character '%c'"
 msgstr "Caratar '%c' inspietât"
 
 #: vncviewer/OptionsDialog.cxx:64
-msgid "TigerVNC Options"
-msgstr "Opzions di TigerVNC"
+msgid "LionRemote Options"
+msgstr "Opzions di LionRemote"
 
 #: vncviewer/OptionsDialog.cxx:97 vncviewer/ServerDialog.cxx:102
 #: vncviewer/vncviewer.cxx:395
@@ -410,12 +410,12 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:172 vncviewer/ServerDialog.cxx:212
-msgid "TigerVNC configuration (*.tigervnc)"
-msgstr "Configurazion di TigerVNC (*.tighervnc)"
+msgid "LionRemote configuration (*.tigervnc)"
+msgstr "Configurazion di LionRemote (*.tighervnc)"
 
 #: vncviewer/ServerDialog.cxx:173
-msgid "Select a TigerVNC configuration file"
-msgstr "Selezione un file di configurazion di TigerVNC"
+msgid "Select a LionRemote configuration file"
+msgstr "Selezione un file di configurazion di LionRemote"
 
 #: vncviewer/ServerDialog.cxx:195 vncviewer/vncviewer.cxx:515
 #, c-format
@@ -429,8 +429,8 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:213
-msgid "Save the TigerVNC configuration to file"
-msgstr "Save la configurazion di TigerVNC su file"
+msgid "Save the LionRemote configuration to file"
+msgstr "Save la configurazion di LionRemote su file"
 
 #: vncviewer/ServerDialog.cxx:239
 #, c-format
@@ -645,8 +645,8 @@ msgstr "&Informazions conession..."
 
 #: vncviewer/Viewport.cxx:1267
 msgctxt "ContextMenu|"
-msgid "About &TigerVNC viewer..."
-msgstr "Informazions su Visualizadôr &TigerVNC"
+msgid "About &LionRemote viewer..."
+msgstr "Informazions su Visualizadôr &LionRemote"
 
 #: vncviewer/Viewport.cxx:1356
 msgid "VNC connection info"
@@ -698,8 +698,8 @@ msgstr "Nol è stât pussibil caturâ il dispositîf %i"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:13
 #: vncviewer/vncviewer.cxx:389 vncviewer/vncviewer.desktop.in.in:3
-msgid "TigerVNC Viewer"
-msgstr "Visualizadôr TigerVNC"
+msgid "LionRemote Viewer"
+msgstr "Visualizadôr LionRemote"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:14
 #: vncviewer/vncviewer.desktop.in.in:5
@@ -711,20 +711,20 @@ msgid "Virtual Network Computing (VNC) is a remote display system that allows yo
 msgstr "Virtual Network Computing (VNC) al è un sisteme par visualizâ di lontan che ti permet di viodi e interagjî cuntun ambient di scritori virtuâl che al zire suntun altri computer in rêt. Doprant VNC tu puedis eseguî aplicazions grafichis suntune machine lontane e inviâ dome la visualizazion di chestis aplicazions al to dispositîf locâl. Chest pachet al conten un client che ti permetarà di fâti coneti a un altri scritori che al eseguìs un servidôr VNC. VNC al è indipendent des plateformis e al supuarte varis sistemis operatîfs e architeturis, sedi come servidôrs che come clients."
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:23
-msgid "TigerVNC is a high-speed version of VNC based on the RealVNC 4 and X.org code bases. TigerVNC started as a next-generation development effort for TightVNC on Unix and Linux platforms, but it split from its parent project in early 2009 so that TightVNC could focus on Windows platforms. TigerVNC supports a variant of Tight encoding that is greatly accelerated by the use of the libjpeg-turbo JPEG codec."
-msgstr "TigerVNC e je une version a alte velocitât di VNC, basade su RealVNC 4 e lis basis dal codiç di X.org. TigerVNC al è scomençât tant che tentatîf di svilup de prossime gjenerazion di TightVNC pes plateformis Unix e Linux, ma si è separât dal so progjet gjenitôr sul scomençâ dal 2009. In cheste maniere TightVNC al à podût concentrâsi su lis plateformis Windows. TigerVNC al supuarte une variante de codifiche Tight che e je une vore acelerade dal ûs dal codificadôr JPEG llibjpeg-turbo."
+msgid "LionRemote is a high-speed version of VNC based on the RealVNC 4 and X.org code bases. LionRemote started as a next-generation development effort for TightVNC on Unix and Linux platforms, but it split from its parent project in early 2009 so that TightVNC could focus on Windows platforms. LionRemote supports a variant of Tight encoding that is greatly accelerated by the use of the libjpeg-turbo JPEG codec."
+msgstr "LionRemote e je une version a alte velocitât di VNC, basade su RealVNC 4 e lis basis dal codiç di X.org. LionRemote al è scomençât tant che tentatîf di svilup de prossime gjenerazion di TightVNC pes plateformis Unix e Linux, ma si è separât dal so progjet gjenitôr sul scomençâ dal 2009. In cheste maniere TightVNC al à podût concentrâsi su lis plateformis Windows. LionRemote al supuarte une variante de codifiche Tight che e je une vore acelerade dal ûs dal codificadôr JPEG llibjpeg-turbo."
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:33
-msgid "TigerVNC Viewer connection to a CentOS machine"
-msgstr "Conession di Visualizadôr TigerVNC a une machine CentOS"
+msgid "LionRemote Viewer connection to a CentOS machine"
+msgstr "Conession di Visualizadôr LionRemote a une machine CentOS"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:37
-msgid "TigerVNC Viewer connection to a macOS machine"
-msgstr "Conession di Visualizadôr TigerVNC a une machine macOS"
+msgid "LionRemote Viewer connection to a macOS machine"
+msgstr "Conession di Visualizadôr LionRemote a une machine macOS"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:41
-msgid "TigerVNC Viewer connection to a Windows machine"
-msgstr "Conession di Visualizadôr TigerVNC a une machine Windows"
+msgid "LionRemote Viewer connection to a Windows machine"
+msgstr "Conession di Visualizadôr LionRemote a une machine Windows"
 
 #: vncviewer/parameters.cxx:307 vncviewer/parameters.cxx:332
 #: vncviewer/parameters.cxx:349 vncviewer/parameters.cxx:389
@@ -846,12 +846,12 @@ msgstr "X Input 2.2 (o plui resint) nol è disponibil. I mots tatii no saran sup
 #: vncviewer/vncviewer.cxx:104
 #, c-format
 msgid ""
-"TigerVNC Viewer v%s\n"
+"LionRemote Viewer v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC Team and many others (see README.rst)\n"
 "See https://www.tigervnc.org for information on TigerVNC."
 msgstr ""
-"Visualizadôr TigerVNC v%s\n"
+"Visualizadôr LionRemote v%s\n"
 "Compilât su: %s\n"
 "Copyright (C) 1999-%d Il grup di TigerVNC e tancj altris (viôt README.rst)\n"
 "Viôt https://www.tigervnc.org par informazions su TigerVNC."
@@ -868,8 +868,8 @@ msgstr ""
 "%s"
 
 #: vncviewer/vncviewer.cxx:174
-msgid "About TigerVNC Viewer"
-msgstr "Informazions su Visualizadôr TigerVNC"
+msgid "About LionRemote Viewer"
+msgstr "Informazions su Visualizadôr LionRemote"
 
 #: vncviewer/vncviewer.cxx:195
 msgid "Internal FLTK error. Exiting."
@@ -888,13 +888,13 @@ msgstr ""
 
 #: vncviewer/vncviewer.cxx:245 vncviewer/vncviewer.cxx:257
 #, c-format
-msgid "Error starting new TigerVNC Viewer: %s"
-msgstr "Erôr tal inviâ un gnûf Visualizadôr TigerVNC: %s"
+msgid "Error starting new LionRemote Viewer: %s"
+msgstr "Erôr tal inviâ un gnûf Visualizadôr LionRemote: %s"
 
 #: vncviewer/vncviewer.cxx:266
 #, c-format
-msgid "Termination signal %d has been received. TigerVNC Viewer will now exit."
-msgstr "Il segnâl di terminazion %d al è stât ricevût. Il visualizadôr TigerVNC al jessarà cumò."
+msgid "Termination signal %d has been received. LionRemote Viewer will now exit."
+msgstr "Il segnâl di terminazion %d al è stât ricevût. Il visualizadôr LionRemote al jessarà cumò."
 
 #: vncviewer/vncviewer.cxx:393
 msgid "Yes"

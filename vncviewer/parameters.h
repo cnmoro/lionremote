@@ -47,6 +47,7 @@ extern core::StringParameter passwordFile;
 
 #ifdef HAVE_VIDEO
 extern core::BoolParameter video;
+extern core::BoolParameter videoUdp;
 extern core::EnumParameter videoCodec;
 #endif
 extern core::BoolParameter autoSelect;

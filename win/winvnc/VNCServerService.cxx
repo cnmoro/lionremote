@@ -39,7 +39,7 @@ using namespace core;
 using namespace rfb;
 using namespace win32;
 
-const char* winvnc::VNCServerService::Name = "TigerVNC";
+const char* winvnc::VNCServerService::Name = "LionRemote";
 
 // SendSAS is not available until Windows 7, and missing from MinGW
 static HMODULE sasLibrary = nullptr;

@@ -151,7 +151,7 @@ jobs:
         with:
           msystem: ${{ matrix.system }}
           update: true
-          install: git make patch zip
+          install: git make patch zip diffutils
           pacboy: >-
             toolchain:p cmake:p ninja:p meson:p pkgconf:p
             fltk1.3:p libjpeg-turbo:p pixman:p gnutls:p nettle:p gmp:p
@@ -174,10 +174,12 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DLIONCORE_DIR="$(cygpath -m "$PWD/engine/${{ matrix.arch }}")" \
             -DFFMPEG_DIR="$(cygpath -m "$PWD/deps")" -DBUILD_VIEWER=ON
+          # The tests are run during the build to find out their names
+          mkdir -p build/tests/unit
+          cp engine/${{ matrix.arch }}/lioncore.dll build/tests/unit/
           ninja -k 0 -C build
       - name: Test
         run: |
-          cp engine/${{ matrix.arch }}/lioncore.dll build/tests/unit/
           ctest --test-dir build/tests/unit --output-on-failure
       - name: Package
         run: lion/package/windows.sh build "engine/${{ matrix.arch }}" ${{ matrix.arch }} dist

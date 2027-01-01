@@ -50,6 +50,7 @@
 #include <rfb/encodings.h>
 #ifdef HAVE_VIDEO
 #include <rfb/VideoStream.h>
+#include <rdr/MemOutStream.h>
 #endif
 #include <rfb/screenTypes.h>
 #include <rfb/fenceTypes.h>
@@ -77,6 +78,10 @@ VNCSConnectionST::VNCSConnectionST(VNCServerST* server_, network::Socket *s,
     continuousUpdates(false), encodeManager(this),
 #ifdef HAVE_VIDEO
     videoTimer(this),
+#endif
+#ifdef HAVE_VIDEO_UDP
+    videoUdpTimer(this), videoOnUdp(false), videoUdpNeedsKey(false),
+    videoEpoch(0), videoMinEpoch(0), videoLast(0),
 #endif
     idleTimer(this),
     pointerEventTime(0), clientHasCursor(false)
@@ -845,6 +850,12 @@ void VNCSConnectionST::handleTimeout(core::Timer* t)
     if (t == &videoTimer)
       sendVideoFrame();
 #endif
+#ifdef HAVE_VIDEO_UDP
+    if (t == &videoUdpTimer) {
+      checkVideoUdp();
+      writeFramebufferUpdate();
+    }
+#endif
   } catch (std::exception& e) {
     close(e.what());
   }
@@ -1065,6 +1076,13 @@ void VNCSConnectionST::writeDataUpdate()
   if (videoStream && videoStream->busy())
     return;
 #endif
+#ifdef HAVE_VIDEO_UDP
+  // The same goes for the packets of the last frame
+  if (videoOnUdp && videoUdp->full()) {
+    videoUdpTimer.start(2);
+    return;
+  }
+#endif
 
   // If we don't have a normal update, then try a lossless refresh
   if (ui.is_empty() && !writer()->needFakeUpdate()) {
@@ -1084,7 +1102,20 @@ void VNCSConnectionST::writeDataUpdate()
 
   writeRTTPing();
 
+#ifdef HAVE_VIDEO_UDP
+  if (videoUdp) {
+    // The source of a copy might be in a frame that is still on its way
+    ui.changed.assign_union(ui.copied);
+    ui.copied.clear();
+    orderBefore(videoLast);
+  }
+#endif
+
   encodeManager.writeUpdate(ui, server->getPixelBuffer(), cursor);
+
+#ifdef HAVE_VIDEO
+  orderAfter(ui.changed);
+#endif
 
   writeRTTPing();
 
@@ -1102,8 +1133,6 @@ bool VNCSConnectionST::usesVideo()
 
   if (!rfb::Server::video)
     return false;
-  if (videoStream)
-    return !videoStream->failed();
 
   codecs = 0;
   if (client.supportsEncoding(encodingLionVideo)) {
@@ -1114,8 +1143,17 @@ bool VNCSConnectionST::usesVideo()
   } else if (prefersH264()) {
     codecs = 1u << videoCodecH264;
   }
-  if (codecs == 0)
+  if (codecs == 0) {
+    // The client might have changed its mind
+    videoStream.reset();
     return false;
+  }
+  if (videoStream)
+    return !videoStream->failed();
+
+#ifdef HAVE_VIDEO_UDP
+  startVideoUdp();
+#endif
 
   videoStream.reset(new VideoStream(codecs,
                                     rfb::Server::videoEncoder.getValueStr(),
@@ -1136,6 +1174,17 @@ bool VNCSConnectionST::writeVideoUpdate(const UpdateInfo& ui,
 
   pb = server->getPixelBuffer();
   changed = ui.changed.union_(ui.copied);
+
+#ifdef HAVE_VIDEO_UDP
+  checkVideoUdp();
+  if (!videoOnUdp && videoUdp && continuousUpdates && videoUdp->ready()) {
+    vlog.info(_("Sending video to %s over UDP"), getPeerEndpoint());
+    videoOnUdp = true;
+    videoUdpNeedsKey = true;
+    videoMinEpoch = videoEpoch;
+    videoStream->requestKey();
+  }
+#endif
 
   // Typing or a blinking caret is a few hundred bytes without any loss,
   // and quicker than a video frame
@@ -1158,6 +1207,12 @@ bool VNCSConnectionST::writeVideoUpdate(const UpdateInfo& ui,
     cursorRect = cursor->getEffectiveRect();
 
   bitrate = congestion.getBandwidth() * 8.0 * 0.85;
+#ifdef HAVE_VIDEO_UDP
+  if (videoOnUdp) {
+    bitrate = videoUdp->bitrate() * 0.9;
+    videoStream->setCongested(videoUdp->congested());
+  }
+#endif
   bitrate = std::min(bitrate, rfb::Server::videoBitrate * 1e6);
 
   videoStream->submit(pb, changed, cursor, cursorRect, bitrate);
@@ -1197,23 +1252,165 @@ void VNCSConnectionST::sendVideoFrame()
     return;
   }
 
-  getOutStream()->cork(true);
-  writeRTTPing();
-  writeVideoRect(*frame);
-  writeRTTPing();
-  getOutStream()->cork(false);
-  congestion.updatePosition(getSock()->outStream().length());
-
   if (client.supportsEncoding(encodingLionVideo)) {
     for (const core::Rect& r : frame->rects)
       region.assign_union(r);
   } else {
     region = server->getPixelBuffer()->getRect();
   }
+
+#ifdef HAVE_VIDEO_UDP
+  if (videoOnUdp) {
+    sendVideoUdp(*frame, region);
+    writeFramebufferUpdate();
+    return;
+  }
+#endif
+
+  getOutStream()->cork(true);
+  writeRTTPing();
+  orderBefore(frame->number);
+  writeVideoRect(*frame);
+  orderAfter(region);
+  writeRTTPing();
+  getOutStream()->cork(false);
+  congestion.updatePosition(getSock()->outStream().length());
+
   encodeManager.markLossy(region);
 
   writeFramebufferUpdate();
 }
+
+void VNCSConnectionST::orderBefore(uint32_t frame)
+{
+#ifdef HAVE_VIDEO_UDP
+  if (!videoUdp)
+    return;
+  videoLast = frame;
+  writer()->writeLionOrder(videoEpoch, videoLast);
+#else
+  (void)frame;
+#endif
+}
+
+void VNCSConnectionST::orderAfter(const core::Region& region)
+{
+#ifdef HAVE_VIDEO_UDP
+  if (!videoUdp)
+    return;
+  writer()->writeLionOrder(++videoEpoch, videoLast);
+  videoClassic.push_back(std::make_pair(videoEpoch, region));
+  while (!videoClassic.empty() &&
+         videoClassic.front().first <= videoUdp->epoch())
+    videoClassic.pop_front();
+#else
+  (void)region;
+#endif
+}
+
+#ifdef HAVE_VIDEO_UDP
+void VNCSConnectionST::startVideoUdp()
+{
+  if (videoUdp || !rfb::Server::videoUdp ||
+      !client.supportsEncoding(pseudoEncodingLionUdp))
+    return;
+  try {
+    videoUdp.reset(new VideoUdpServer(getSock()->getFd(),
+                                      rfb::Server::videoBitrate * 1e6));
+  } catch (std::exception& e) {
+    vlog.info(_("Video stays on the RFB connection: %s"), e.what());
+    return;
+  }
+  writer()->writeLionUdp(videoUdp->offer());
+}
+
+// checkVideoUdp() looks at what the client has told us
+
+void VNCSConnectionST::checkVideoUdp()
+{
+  if (!videoOnUdp)
+    return;
+
+  videoUnacked.erase(videoUnacked.begin(),
+                     videoUnacked.upper_bound(videoUdp->acked()));
+
+  if (!videoUdp->ready()) {
+    vlog.info(_("UDP to %s stopped working, going back to TCP"),
+              getPeerEndpoint());
+    videoOnUdp = false;
+    resendVideoUdp();
+  } else if (videoUdp->takeLost()) {
+    resendVideoUdp();
+    videoUdpNeedsKey = true;
+  }
+
+  // Keep looking while there is something to wait for
+  if (!videoUnacked.empty())
+    videoUdpTimer.start(5);
+}
+
+void VNCSConnectionST::resendVideoUdp()
+{
+  for (const std::pair<const uint32_t, core::Region>& f : videoUnacked)
+    updates.add_changed(f.second.intersect(
+                          server->getPixelBuffer()->getRect()));
+  videoUnacked.clear();
+  if (videoStream)
+    videoStream->requestKey();
+}
+
+void VNCSConnectionST::sendVideoUdp(const VideoFrame& frame,
+                                    const core::Region& region)
+{
+  rdr::MemOutStream out;
+  uint32_t epoch = videoMinEpoch;
+
+  checkVideoUdp();
+  if (!videoOnUdp || (videoUdpNeedsKey && !frame.key)) {
+    // It wouldn't be of any use to the client
+    updates.add_changed(region);
+    videoStream->requestKey();
+    return;
+  }
+  videoUdpNeedsKey = false;
+
+  // A new size went over the other connection
+  if (videoLastSize != core::Point(frame.width, frame.height)) {
+    videoLastSize = {frame.width, frame.height};
+    writer()->writeLionOrder(++videoEpoch, videoLast);
+    videoMinEpoch = epoch = videoEpoch;
+  }
+  for (const std::pair<uint32_t, core::Region>& c : videoClassic) {
+    if (!c.second.intersect(region).is_empty())
+      epoch = std::max(epoch, c.first);
+  }
+
+  out.writeU32(epoch);
+  out.writeU16(frame.width);
+  out.writeU16(frame.height);
+  out.writeU8(frame.codec);
+  out.writeU8(frame.key ? videoFlagKey : 0);
+  out.writeU16(frame.rects.size());
+  out.writeU32(frame.number);
+  out.writeU32(frame.data.size());
+  for (const core::Rect& r : frame.rects) {
+    out.writeU16(r.tl.x);
+    out.writeU16(r.tl.y);
+    out.writeU16(r.width());
+    out.writeU16(r.height());
+  }
+  out.writeBytes(frame.data.data(), frame.data.size());
+
+  videoUdp->send(frame.number, frame.key,
+                 std::vector<uint8_t>((const uint8_t*)out.data(),
+                                      (const uint8_t*)out.data() +
+                                      out.length()));
+  videoLast = frame.number;
+  videoUnacked[frame.number] = region;
+  encodeManager.markLossy(region);
+  videoUdpTimer.start(5);
+}
+#endif
 
 void VNCSConnectionST::writeVideoRect(const VideoFrame& frame)
 {
@@ -1312,8 +1509,17 @@ void VNCSConnectionST::writeLosslessRefresh()
 
   writeRTTPing();
 
+#ifdef HAVE_VIDEO_UDP
+  if (videoUdp)
+    orderBefore(videoLast);
+#endif
+
   encodeManager.writeLosslessRefresh(req, server->getPixelBuffer(),
                                      cursor, maxUpdateSize);
+
+#ifdef HAVE_VIDEO
+  orderAfter(encodeManager.getLastRefresh());
+#endif
 
   writeRTTPing();
 

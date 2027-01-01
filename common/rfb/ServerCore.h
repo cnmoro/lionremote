@@ -39,6 +39,7 @@ namespace rfb {
     static core::IntParameter frameRate;
 #ifdef HAVE_VIDEO
     static core::BoolParameter video;
+    static core::BoolParameter videoUdp;
     static core::StringParameter videoEncoder;
     static core::IntParameter videoBitrate;
     static core::BoolParameter videoSmallUpdates;

@@ -73,7 +73,7 @@ std::map<OptionsCallback*, void*> OptionsDialog::callbacks;
 static std::set<OptionsDialog *> instances;
 
 OptionsDialog::OptionsDialog()
-  : Fl_Window(580, 420, _("TigerVNC options"))
+  : Fl_Window(580, 420, _("LionRemote options"))
 {
   int x, y;
   Fl_Navigation *navigation;
@@ -174,6 +174,9 @@ void OptionsDialog::loadOptions(void)
 {
   /* Compression */
   autoselectCheckbox->value(autoSelect);
+#ifdef HAVE_VIDEO
+  videoCheckbox->value(video);
+#endif
   jpegCheckbox->value(!rfb::CConnection::noJpeg);
 
   if (preferredEncoding == "Tight")
@@ -380,6 +383,9 @@ void OptionsDialog::storeOptions(void)
 {
   /* Compression */
   autoSelect.setParam(autoselectCheckbox->value());
+#ifdef HAVE_VIDEO
+  video.setParam(videoCheckbox->value());
+#endif
   rfb::CConnection::noJpeg.setParam(!jpegCheckbox->value());
 
   if (tightButton->value())
@@ -561,6 +567,14 @@ void OptionsDialog::createCompressionPage(int tx, int ty, int tw, int th)
                                                      _("Auto select")));
   autoselectCheckbox->callback(handleAutoselect, this);
   ty += CHECK_HEIGHT + INNER_MARGIN;
+
+#ifdef HAVE_VIDEO
+  videoCheckbox = new Fl_Check_Button(LBLRIGHT(tx + half_width + INNER_MARGIN,
+                                               ty - CHECK_HEIGHT - INNER_MARGIN,
+                                               CHECK_MIN_WIDTH,
+                                               CHECK_HEIGHT,
+                                               _("Stream motion as video")));
+#endif
 
   jpegCheckbox = new Fl_Check_Button(LBLRIGHT(tx, ty,
                                               CHECK_MIN_WIDTH,

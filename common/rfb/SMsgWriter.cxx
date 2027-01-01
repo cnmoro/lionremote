@@ -40,6 +40,7 @@
 #include <rfb/Encoder.h>
 #include <rfb/ScreenSet.h>
 #include <rfb/SMsgWriter.h>
+#include <rfb/VideoUdp.h>
 #include <rfb/encodings.h>
 #include <rfb/ledStates.h>
 
@@ -258,6 +259,28 @@ void SMsgWriter::writeDesktopSize(uint16_t reason, uint16_t result)
   msg.result = result;
 
   extendedDesktopSizeMsgs.push_back(msg);
+}
+
+void SMsgWriter::writeLionUdp(const VideoUdpOffer& offer)
+{
+  writeFramebufferUpdateStart(1);
+  startRect({}, pseudoEncodingLionUdp);
+  os->writeU16(offer.port);
+  os->writeU32(offer.id);
+  os->writeBytes(offer.serverKey, sizeof(offer.serverKey));
+  os->writeBytes(offer.clientKey, sizeof(offer.clientKey));
+  endRect();
+  writeFramebufferUpdateEnd();
+}
+
+void SMsgWriter::writeLionOrder(uint32_t epoch, uint32_t frame)
+{
+  writeFramebufferUpdateStart(1);
+  startRect({}, pseudoEncodingLionOrder);
+  os->writeU32(epoch);
+  os->writeU32(frame);
+  endRect();
+  writeFramebufferUpdateEnd();
 }
 
 void SMsgWriter::writeSetDesktopName()

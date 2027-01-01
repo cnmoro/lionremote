@@ -66,6 +66,11 @@ core::BoolParameter rfb::Server::video
  _("Send moving parts of the desktop as a video stream to viewers that "
    "support it"),
  true);
+core::BoolParameter rfb::Server::videoUdp
+("VideoUdp",
+ _("Send video over UDP when that gets through to the viewer. It uses the "
+   "same port number as the RFB connection."),
+ true);
 core::StringParameter rfb::Server::videoEncoder
 ("VideoEncoder",
  _("The video encoder to use, such as h264_nvenc, hevc_vaapi or libx264 "

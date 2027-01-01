@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.cnmoro.lionremote</id>
+  <metadata_license>FSFAP</metadata_license>
+  <project_license>GPL-2.0-or-later</project_license>
+  <name>LionRemote</name>
+  <summary>Connect to VNC server and display remote desktop</summary>
+  <content_rating type="oars-1.1"/>
+  <description>
+    <p>LionRemote is a remote desktop viewer based on TigerVNC. It works with any VNC server, and shows a low-latency video stream when the other side is LionRemote as well.</p>
+  </description>
+  <launchable type="desktop-id">vncviewer.desktop</launchable>
+  <developer_name>The LionRemote authors</developer_name>
+  <url type="homepage">https://github.com/cnmoro/lionremote</url>
+  <releases>
+    <release version="1.0.0" date="2027-01-01"/>
+  </releases>
+</component>

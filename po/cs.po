@@ -138,13 +138,13 @@ msgstr "Kontextovou nabídku otevřete stisknutím %sM"
 
 #: vncviewer/DesktopWindow.cxx:312
 #, c-format
-msgid "%s - TigerVNC (keyboard grabbed)"
-msgstr "%s – TigerVNC (klávesnice zabrána)"
+msgid "%s - LionRemote (keyboard grabbed)"
+msgstr "%s – LionRemote (klávesnice zabrána)"
 
 #: vncviewer/DesktopWindow.cxx:314
 #, c-format
-msgid "%s - TigerVNC"
-msgstr "%s – TigerVNC"
+msgid "%s - LionRemote"
+msgstr "%s – LionRemote"
 
 #: vncviewer/DesktopWindow.cxx:705
 msgid "Adjusting window size to avoid accidental full-screen request"
@@ -229,8 +229,8 @@ msgid "Monitor index %d does not exist"
 msgstr "Monitor číslo %d neexistuje"
 
 #: vncviewer/OptionsDialog.cxx:70
-msgid "TigerVNC options"
-msgstr "Volby TigerVNC"
+msgid "LionRemote options"
+msgstr "Volby LionRemote"
 
 #: vncviewer/OptionsDialog.cxx:104 vncviewer/ServerDialog.cxx:110
 #: vncviewer/vncviewer.cxx:397
@@ -552,12 +552,12 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:175 vncviewer/ServerDialog.cxx:215
-msgid "TigerVNC configuration (*.tigervnc)"
-msgstr "Nastavení TigerVNC (*.tigervnc)"
+msgid "LionRemote configuration (*.tigervnc)"
+msgstr "Nastavení LionRemote (*.tigervnc)"
 
 #: vncviewer/ServerDialog.cxx:176
-msgid "Select a TigerVNC configuration file"
-msgstr "Vybrat konfigurační souboru TigerVNC"
+msgid "Select a LionRemote configuration file"
+msgstr "Vybrat konfigurační souboru LionRemote"
 
 #: vncviewer/ServerDialog.cxx:198 vncviewer/vncviewer.cxx:517
 #, c-format
@@ -571,8 +571,8 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:216
-msgid "Save the TigerVNC configuration to file"
-msgstr "Uložit nastavení TigerVNC do souboru"
+msgid "Save the LionRemote configuration to file"
+msgstr "Uložit nastavení LionRemote do souboru"
 
 #: vncviewer/ServerDialog.cxx:242
 #, c-format
@@ -735,8 +735,8 @@ msgstr "Úda&je o spojení…"
 
 #: vncviewer/Viewport.cxx:935
 msgctxt "ContextMenu|"
-msgid "About &TigerVNC..."
-msgstr "O &TigerVNC…"
+msgid "About &LionRemote..."
+msgstr "O &LionRemote…"
 
 #: vncviewer/Viewport.cxx:1027
 msgid "VNC connection info"
@@ -788,8 +788,8 @@ msgstr "Zabrání zařízení %i se nezdařilo"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:13
 #: vncviewer/vncviewer.desktop.in.in:2
-msgid "TigerVNC"
-msgstr "TigerVNC"
+msgid "LionRemote"
+msgstr "LionRemote"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:14
 #: vncviewer/vncviewer.desktop.in.in:4
@@ -801,26 +801,26 @@ msgid "Virtual Network Computing (VNC) is a remote display system that allows yo
 msgstr "Virtual Network Computing (VNC) je systém vzdáleného displeje, který umožňuje přes síť zobrazit a ovládat virtuální desktopové prostředí běžící na jiném počítači. Pomocí VNC můžete spouštět grafické aplikace na vzdáleném stroji a poslat výstup těchto aplikací na vaše místní zařízení. Tento balík obsahuje klient, který umožňuje se připojit na jiné desktopové prostředí provozující VNC server. VNC je platformě nezávislé a podporuje celou řadu operačních systémů a architektur, jak na straně serveru, tak na straně klientu."
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:23
-msgid "TigerVNC is a high-speed version of VNC based on the RealVNC 4 and X.org code bases. TigerVNC started as a next-generation development effort for TightVNC on Unix and Linux platforms, but it split from its parent project in early 2009 so that TightVNC could focus on Windows platforms. TigerVNC supports a variant of Tight encoding that is greatly accelerated by the use of the libjpeg-turbo JPEG codec."
-msgstr "TigerVNC je vysokorychlostní verze VNC založená na kódu RealVNC 4 a X.org. TigerVNC začalo jako úsilí o vývoj nové generace TightVNC pro Unix a Linux, ale na počátku roku 2009 se oddělilo od rodičovského projektu, aby se TightVNC mohlo soustředit na platformu Windows. TigerVNC podporuje variantu kódování Tight, která je značně urychlena použitím libjpeg-turbo, kodéru a dekodéru formátu JPEG."
+msgid "LionRemote is a high-speed version of VNC based on the RealVNC 4 and X.org code bases. LionRemote started as a next-generation development effort for TightVNC on Unix and Linux platforms, but it split from its parent project in early 2009 so that TightVNC could focus on Windows platforms. LionRemote supports a variant of Tight encoding that is greatly accelerated by the use of the libjpeg-turbo JPEG codec."
+msgstr "LionRemote je vysokorychlostní verze VNC založená na kódu RealVNC 4 a X.org. LionRemote začalo jako úsilí o vývoj nové generace TightVNC pro Unix a Linux, ale na počátku roku 2009 se oddělilo od rodičovského projektu, aby se TightVNC mohlo soustředit na platformu Windows. LionRemote podporuje variantu kódování Tight, která je značně urychlena použitím libjpeg-turbo, kodéru a dekodéru formátu JPEG."
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:33
-msgid "TigerVNC connection to a CentOS machine"
-msgstr "Spojení TigerVNC ke stroji s CentOS"
+msgid "LionRemote connection to a CentOS machine"
+msgstr "Spojení LionRemote ke stroji s CentOS"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:37
-msgid "TigerVNC connection to a macOS machine"
-msgstr "Spojení TigerVNC ke stroji s macOS"
+msgid "LionRemote connection to a macOS machine"
+msgstr "Spojení LionRemote ke stroji s macOS"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:41
-msgid "TigerVNC connection to a Windows machine"
-msgstr "Spojení TigerVNC ke stroji s Windows"
+msgid "LionRemote connection to a Windows machine"
+msgstr "Spojení LionRemote ke stroji s Windows"
 
 #. developer_name tag deprecated with Appstream 1.0
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:46
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:48
-msgid "The TigerVNC team"
-msgstr "Tým TigerVNC"
+msgid "The LionRemote team"
+msgstr "Tým LionRemote"
 
 #: vncviewer/parameters.cxx:386 vncviewer/parameters.cxx:411
 #: vncviewer/parameters.cxx:428 vncviewer/parameters.cxx:468
@@ -937,19 +937,19 @@ msgstr "Rozšíření X Input 2.2 (nebo novější) není dostupné. Dotyková 
 #: vncviewer/vncviewer.cxx:103
 #, c-format
 msgid ""
-"TigerVNC v%s\n"
+"LionRemote v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC team and many others (see README.rst)\n"
 "See https://www.tigervnc.org for information on TigerVNC."
 msgstr ""
-"TigerVNC v%s\n"
+"LionRemote v%s\n"
 "Sestaven v: %s\n"
 "Copyright © 1999–%d tým TigerVNC a mnozí další (vizte README.rst)\n"
 "Podrobnosti o TigerVNC naleznete na <https://www.tigervnc.org/>."
 
 #: vncviewer/vncviewer.cxx:173
-msgid "About TigerVNC"
-msgstr "O TigerVNC"
+msgid "About LionRemote"
+msgstr "O LionRemote"
 
 #: vncviewer/vncviewer.cxx:195
 msgid "Internal FLTK error. Exiting."
@@ -973,8 +973,8 @@ msgstr "Chyba při zahajování nového spojení: %s"
 
 #: vncviewer/vncviewer.cxx:266
 #, c-format
-msgid "Termination signal %d has been received. TigerVNC will now exit."
-msgstr "Byl přijat ukončovací signál %d. TigerVNC se nyní ukončí."
+msgid "Termination signal %d has been received. LionRemote will now exit."
+msgstr "Byl přijat ukončovací signál %d. LionRemote se nyní ukončí."
 
 #: vncviewer/vncviewer.cxx:395
 msgid "Yes"
@@ -1042,14 +1042,14 @@ msgid ""
 "Options:\n"
 "\n"
 "  -display Xdisplay  - Specifies the X display for the viewer window\n"
-"  -geometry geometry - Initial position of the main TigerVNC window. See the\n"
+"  -geometry geometry - Initial position of the main LionRemote window. See the\n"
 "                       man page for details.\n"
 msgstr ""
 "\n"
 "Přepínače:\n"
 "\n"
 "  -display displej    − Určuje displej X pro okno prohlížeče\n"
-"  -geometry geometrie − Počáteční umístění hlavního okna TigerVNC. Pro\n"
+"  -geometry geometrie − Počáteční umístění hlavního okna LionRemote. Pro\n"
 "                        podrobnosti nahlédněte to manuálu.\n"
 
 #: vncviewer/vncviewer.cxx:472

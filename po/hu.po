@@ -329,16 +329,16 @@ msgid "Connect"
 msgstr "Kapcsolódás"
 
 #: vncviewer/ServerDialog.cxx:137 vncviewer/ServerDialog.cxx:171
-msgid "TigerVNC configuration (*.tigervnc)"
-msgstr "TigerVNC-beállítás (*.tigervnc)"
+msgid "LionRemote configuration (*.tigervnc)"
+msgstr "LionRemote-beállítás (*.tigervnc)"
 
 #: vncviewer/ServerDialog.cxx:138
-msgid "Select a TigerVNC configuration file"
-msgstr "Válasszon egy TigerVNC-beállítófájlt"
+msgid "Select a LionRemote configuration file"
+msgstr "Válasszon egy LionRemote-beállítófájlt"
 
 #: vncviewer/ServerDialog.cxx:172
-msgid "Save the TigerVNC configuration to file"
-msgstr "A TigerVNC-beállítás mentése fájlba"
+msgid "Save the LionRemote configuration to file"
+msgstr "A LionRemote-beállítás mentése fájlba"
 
 #: vncviewer/ServerDialog.cxx:197
 #, c-format
@@ -498,8 +498,8 @@ msgstr "Kapcsolat&információk…"
 
 #: vncviewer/Viewport.cxx:1237
 msgctxt "ContextMenu|"
-msgid "About &TigerVNC viewer..."
-msgstr "A &TigerVNC megjelenítő névjegye…"
+msgid "About &LionRemote viewer..."
+msgstr "A &LionRemote megjelenítő névjegye…"
 
 #: vncviewer/Viewport.cxx:1240
 msgctxt "ContextMenu|"
@@ -611,19 +611,19 @@ msgstr "Ismeretlen %s paraméter a(z) %d. sornál a(z) %s fájlban"
 #: vncviewer/vncviewer.cxx:100
 #, c-format
 msgid ""
-"TigerVNC Viewer %d-bit v%s\n"
+"LionRemote Viewer %d-bit v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC Team and many others (see README.rst)\n"
 "See https://www.tigervnc.org for information on TigerVNC."
 msgstr ""
-"TigerVNC megjelenítő: %d bites, %s verzió\n"
+"LionRemote megjelenítő: %d bites, %s verzió\n"
 "Összeállítva: %s\n"
 "Copyright (C) 1999-%d TigerVNC csapat és sokan mások (lásd: README.rst)\n"
 "Nézze meg a https://www.tigervnc.org oldalt a TigerVNC információiért."
 
 #: vncviewer/vncviewer.cxx:127
-msgid "About TigerVNC Viewer"
-msgstr "A TigerVNC megjelenítő névjegye"
+msgid "About LionRemote Viewer"
+msgstr "A LionRemote megjelenítő névjegye"
 
 #: vncviewer/vncviewer.cxx:140
 msgid "Internal FLTK error. Exiting."
@@ -631,17 +631,17 @@ msgstr "Belső FLTK hiba. Kilépés."
 
 #: vncviewer/vncviewer.cxx:158 vncviewer/vncviewer.cxx:170
 #, c-format
-msgid "Error starting new TigerVNC Viewer: %s"
-msgstr "Hiba az új TigerVNC megjelenítő indításakor: %s"
+msgid "Error starting new LionRemote Viewer: %s"
+msgstr "Hiba az új LionRemote megjelenítő indításakor: %s"
 
 #: vncviewer/vncviewer.cxx:179
 #, c-format
-msgid "Termination signal %d has been received. TigerVNC Viewer will now exit."
-msgstr "%d befejezési szignál érkezett. A TigerVNC megjelenítő most ki fog lépni."
+msgid "Termination signal %d has been received. LionRemote Viewer will now exit."
+msgstr "%d befejezési szignál érkezett. A LionRemote megjelenítő most ki fog lépni."
 
 #: vncviewer/vncviewer.cxx:271 vncviewer/vncviewer.desktop.in.in:3
-msgid "TigerVNC Viewer"
-msgstr "TigerVNC megjelenítő"
+msgid "LionRemote Viewer"
+msgstr "LionRemote megjelenítő"
 
 #: vncviewer/vncviewer.cxx:280
 msgid "Yes"

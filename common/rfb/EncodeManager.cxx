@@ -330,8 +330,8 @@ void EncodeManager::writeLosslessRefresh(const core::Region& req,
                                          const RenderedCursor* renderedCursor,
                                          size_t maxUpdateSize)
 {
-  doUpdate(false, getLosslessRefresh(req, maxUpdateSize),
-           {}, {}, pb, renderedCursor);
+  lastRefresh = getLosslessRefresh(req, maxUpdateSize);
+  doUpdate(false, lastRefresh, {}, {}, pb, renderedCursor);
 }
 
 void EncodeManager::handleTimeout(core::Timer* t)

@@ -107,6 +107,11 @@ core::BoolParameter
         _("Receive moving parts of the desktop as a video stream, if the "
           "server supports it"),
         true);
+core::BoolParameter
+  videoUdp("VideoUdp",
+           _("Receive video over UDP when that gets through, so that lost "
+             "packets don't hold up the picture"),
+           true);
 core::EnumParameter
   videoCodec("VideoCodec",
              core::format(
@@ -296,6 +301,7 @@ static core::Parameter* parameterArray[] = {
   /* Compression */
 #ifdef HAVE_VIDEO
   &video,
+  &videoUdp,
   &videoCodec,
 #endif
   &autoSelect,

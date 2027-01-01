@@ -51,6 +51,12 @@ namespace rfb {
     bool decodeRect(const core::Rect& r, int encoding,
                     ModifiablePixelBuffer* pb);
 
+    // decodeBuffer() is for data that didn't come with the RFB connection,
+    // in the format that Decoder::readRect() gives
+    void decodeBuffer(const core::Rect& r, int encoding,
+                      const uint8_t* data, size_t len,
+                      ModifiablePixelBuffer* pb);
+
     void flush();
 
   private:

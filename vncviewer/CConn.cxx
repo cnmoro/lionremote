@@ -93,7 +93,11 @@ static const unsigned bpsEstimateWindow = 1000;
 
 CConn::CConn()
   : serverPort(0), sock(nullptr),
-    msgTimer(this, &CConn::processNextMsg), desktop(nullptr),
+    msgTimer(this, &CConn::processNextMsg),
+#ifdef HAVE_VIDEO_UDP
+    videoUdpTimer(this, &CConn::videoUdpTick),
+#endif
+    desktop(nullptr),
     audioOutput(nullptr),
     updateCount(0), pixelCount(0),
     lastServerEncoding((unsigned int)-1), bpsEstimate(20000000)
@@ -113,6 +117,9 @@ CConn::CConn()
     videoCodec = rfb::videoCodecHEVC;
   else if (::videoCodec == "av1")
     videoCodec = rfb::videoCodecAV1;
+#endif
+#ifdef HAVE_VIDEO_UDP
+  supportsVideoUdp = ::videoUdp;
 #endif
 
 #ifdef HAVE_AUDIO
@@ -144,6 +151,11 @@ CConn::~CConn()
     delete desktop;
 
   delete audioOutput;
+
+#ifdef HAVE_VIDEO_UDP
+  if (CConnection::videoUdp)
+    Fl::remove_fd(CConnection::videoUdp->getFd());
+#endif
 
   if (sock) {
     struct timeval now;
@@ -339,6 +351,11 @@ void CConn::processNextMsg(core::Timer*)
 
   recursing = false;
 
+#ifdef HAVE_VIDEO_UDP
+  // Some frames wait for what we might have got here
+  updateVideo();
+#endif
+
   if (again) {
     msgTimer.repeat();
     return;
@@ -354,6 +371,51 @@ void CConn::processNextMsg(core::Timer*)
 
   Fl::add_fd(sock->getFd(), when, socketEvent, this);
 }
+
+#ifdef HAVE_VIDEO_UDP
+void CConn::videoUdpOffer(const rfb::VideoUdpOffer& offer)
+{
+  if (!::videoUdp || CConnection::videoUdp)
+    return;
+  try {
+    CConnection::videoUdp.reset(
+      new rfb::VideoUdpClient(sock->getFd(), offer));
+  } catch (std::exception& e) {
+    // It also works without
+    vlog.info("%s", e.what());
+    return;
+  }
+  Fl::add_fd(CConnection::videoUdp->getFd(), FL_READ, videoUdpEvent, this);
+  CConnection::videoUdp->tick();
+  videoUdpTimer.start(5);
+}
+
+void CConn::videoUdpEvent(FL_SOCKET /*fd*/, void* data)
+{
+  CConn* self = (CConn*)data;
+  self->CConnection::videoUdp->receive();
+  self->updateVideo();
+}
+
+void CConn::videoUdpTick(core::Timer*)
+{
+  CConnection::videoUdp->tick();
+  videoUdpTimer.repeat();
+}
+
+void CConn::updateVideo()
+{
+  try {
+    if (!drawVideo())
+      return;
+    updateCount++;
+    desktop->updateWindow();
+  } catch (std::exception& e) {
+    vlog.error("%s", e.what());
+    abort_connection_unexpected(getServerName(), e);
+  }
+}
+#endif
 
 ////////////////////// CConnection callback methods //////////////////////
 
@@ -1062,6 +1124,9 @@ void CConn::handleOptions(void *data)
 {
   CConn *self = (CConn*)data;
 
+#ifdef HAVE_VIDEO
+  self->setSupportsVideo(::video);
+#endif
   self->updateEncoding();
   self->updateCompressLevel();
   self->updateQualityLevel();

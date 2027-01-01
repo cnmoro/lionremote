@@ -52,7 +52,7 @@ while [ ! -s "$logs/glass.json" ]; do sleep 0.2; done
 out=$(cat "$logs/glass.json")
 s1=$(cpu $sp) v1=$(cpu $vp) n1=$(net) t1=$(date +%s.%N)
 if [ -n "${LOGS:-}" ]; then
-  sleep 2
+  sleep "${SETTLE:-2}"
   convert "xwd:$logs/moving.xwd" "$logs/moving.png"
   import -display :17 -window root "$logs/server.png"
   xwd -display :18 -root -silent | convert xwd:- -crop ${size}+$OFFX+$OFFY +repage "$logs/viewer.png"

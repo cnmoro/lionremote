@@ -340,16 +340,16 @@ msgid "Connect"
 msgstr "Σύνδεση"
 
 #: vncviewer/ServerDialog.cxx:137 vncviewer/ServerDialog.cxx:171
-msgid "TigerVNC configuration (*.tigervnc)"
-msgstr "Ρυθμίσεις TigerVNC (*.tigervnc)"
+msgid "LionRemote configuration (*.tigervnc)"
+msgstr "Ρυθμίσεις LionRemote (*.tigervnc)"
 
 #: vncviewer/ServerDialog.cxx:138
-msgid "Select a TigerVNC configuration file"
-msgstr "Επιλογή αρχείου ρυθμίσεων του TigerVNC"
+msgid "Select a LionRemote configuration file"
+msgstr "Επιλογή αρχείου ρυθμίσεων του LionRemote"
 
 #: vncviewer/ServerDialog.cxx:172
-msgid "Save the TigerVNC configuration to file"
-msgstr "Αποθήκευση ρυθμίσεων του TigerVNC σε αρχείο"
+msgid "Save the LionRemote configuration to file"
+msgstr "Αποθήκευση ρυθμίσεων του LionRemote σε αρχείο"
 
 #: vncviewer/ServerDialog.cxx:197
 #, c-format
@@ -530,8 +530,8 @@ msgstr "Πληροφορίες &σύνδεσης..."
 #, fuzzy
 #| msgid "About TigerVNC viewer..."
 msgctxt "ContextMenu|"
-msgid "About &TigerVNC viewer..."
-msgstr "Σχετικά με τον θεατή &TigerVNC..."
+msgid "About &LionRemote viewer..."
+msgstr "Σχετικά με τον θεατή &LionRemote..."
 
 #: vncviewer/Viewport.cxx:1240
 #, fuzzy
@@ -654,19 +654,19 @@ msgstr "Άκυρο όνομα παραμέτρου στην γραμμή %d στ
 #| "Copyright (C) 1999-%d TigerVNC Team and many others (see README.txt)\n"
 #| "See http://www.tigervnc.org for information on TigerVNC."
 msgid ""
-"TigerVNC Viewer %d-bit v%s\n"
+"LionRemote Viewer %d-bit v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC Team and many others (see README.rst)\n"
 "See https://www.tigervnc.org for information on TigerVNC."
 msgstr ""
-"Θεατής TigerVNC %d-bit v%s\n"
+"Θεατής LionRemote %d-bit v%s\n"
 "Built on: %s\n"
-"Πνευματικά δικαιώματα (C) 1999-%d Ομάδα TigerVNC και πολλοί άλλοι (δείτε το README.txt)\n"
+"Πνευματικά δικαιώματα (C) 1999-%d Ομάδα LionRemote και πολλοί άλλοι (δείτε το README.txt)\n"
 "Δείτε στο http://www.tigervnc.org για πληροφορίες σχετικά με το TigerVNC."
 
 #: vncviewer/vncviewer.cxx:127
-msgid "About TigerVNC Viewer"
-msgstr "Σχετικά με τον Θεατή TigerVNC"
+msgid "About LionRemote Viewer"
+msgstr "Σχετικά με τον Θεατή LionRemote"
 
 #: vncviewer/vncviewer.cxx:140
 msgid "Internal FLTK error. Exiting."
@@ -675,17 +675,17 @@ msgstr "Εσωτερικό σφάλμα του FLTK. Γίνεται έξοδος
 #: vncviewer/vncviewer.cxx:158 vncviewer/vncviewer.cxx:170
 #, fuzzy, c-format
 #| msgid "About TigerVNC Viewer"
-msgid "Error starting new TigerVNC Viewer: %s"
-msgstr "Σχετικά με τον Θεατή TigerVNC"
+msgid "Error starting new LionRemote Viewer: %s"
+msgstr "Σχετικά με τον Θεατή LionRemote"
 
 #: vncviewer/vncviewer.cxx:179
 #, c-format
-msgid "Termination signal %d has been received. TigerVNC Viewer will now exit."
-msgstr "Λήφθηκε σήμα τερματισμού %d. Το TigerVNC θα τερματιστεί."
+msgid "Termination signal %d has been received. LionRemote Viewer will now exit."
+msgstr "Λήφθηκε σήμα τερματισμού %d. Το LionRemote θα τερματιστεί."
 
 #: vncviewer/vncviewer.cxx:271 vncviewer/vncviewer.desktop.in.in:3
-msgid "TigerVNC Viewer"
-msgstr "Θεατής TigerVNC"
+msgid "LionRemote Viewer"
+msgstr "Θεατής LionRemote"
 
 #: vncviewer/vncviewer.cxx:280
 msgid "Yes"

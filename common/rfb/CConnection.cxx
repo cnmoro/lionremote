@@ -56,6 +56,8 @@
 #include <rfb/keysymdef.h>
 
 #include <rdr/InStream.h>
+#include <rdr/MemInStream.h>
+#include <rdr/MemOutStream.h>
 #include <rdr/OutStream.h>
 
 using namespace rfb;
@@ -78,6 +80,8 @@ CConnection::CConnection()
     supportsLocalCursor(false), supportsCursorPosition(false),
     supportsDesktopResize(false), supportsLEDState(false),
     supportsAudio(false), supportsVideo(false), videoCodec(-1),
+    supportsVideoUdp(false), orderEpoch(0), orderFrame(0),
+    lastVideoFrame(0),
     is(nullptr), os(nullptr), reader_(nullptr), writer_(nullptr),
     shared(false),
     state_(RFBSTATE_UNINITIALISED),
@@ -676,8 +680,124 @@ void CConnection::audioData(const uint8_t* data, size_t length)
 
 bool CConnection::dataRect(const core::Rect& r, int encoding)
 {
-  return decoder.decodeRect(r, encoding, framebuffer);
+  if (!decoder.decodeRect(r, encoding, framebuffer))
+    return false;
+
+#ifdef HAVE_VIDEO_UDP
+  if (videoUdp) {
+    if (encoding == encodingLionVideo) {
+      // The server went back to this connection for its video
+      videoUdp->restart(orderFrame);
+      while (!heldVideo.empty() && heldVideo.front().first <= orderFrame)
+        heldVideo.pop_front();
+      lastVideoFrame = std::max(lastVideoFrame, orderFrame);
+    } else if (orderFrame > lastVideoFrame) {
+      // Newer than a video frame that isn't here yet
+      orderRects.push_back(std::make_pair(orderFrame, r));
+    }
+  }
+#endif
+
+  return true;
 }
+
+void CConnection::videoOrder(uint32_t epoch, uint32_t frame)
+{
+  orderEpoch = epoch;
+  orderFrame = frame;
+#ifdef HAVE_VIDEO_UDP
+  if (videoUdp)
+    videoUdp->setEpoch(epoch);
+#endif
+}
+
+#ifdef HAVE_VIDEO_UDP
+bool CConnection::drawVideo()
+{
+  std::vector<uint8_t> data;
+  uint32_t number;
+  bool drawn = false;
+
+  if (!videoUdp || framebuffer == nullptr)
+    return false;
+  while (videoUdp->next(&data, &number))
+    heldVideo.push_back(std::make_pair(number, std::move(data)));
+
+  while (!heldVideo.empty()) {
+    rdr::MemInStream in(heldVideo.front().second.data(),
+                        heldVideo.front().second.size());
+    rdr::MemOutStream out;
+    std::vector<core::Rect> rects;
+    core::Region region;
+    core::Rect full;
+    uint32_t length;
+    int w, h, codec, flags, count;
+
+    number = heldVideo.front().first;
+    if (heldVideo.front().second.size() < 20)
+      throw protocol_error(_("Invalid video frame"));
+
+    // Is there an older update that hasn't arrived yet?
+    if ((int32_t)(in.readU32() - orderEpoch) > 0)
+      break;
+
+    w = in.readU16();
+    h = in.readU16();
+    full = {0, 0, w, h};
+    codec = in.readU8();
+    flags = in.readU8();
+    count = in.readU16();
+    in.skip(4);
+    length = in.readU32();
+    if (codec >= videoCodecMax ||
+        heldVideo.front().second.size() < 20 + (size_t)count * 8 + length)
+      throw protocol_error(_("Invalid video frame"));
+    while (count--) {
+      int x = in.readU16();
+      int y = in.readU16();
+      int rw = in.readU16();
+      int rh = in.readU16();
+      region.assign_union(core::Rect(x, y, x + rw, y + rh).intersect(full));
+    }
+
+    // Leave out what is newer already. Every frame has to be decoded,
+    // though, as the next one depends on it.
+    for (const std::pair<uint32_t, core::Rect>& r : orderRects) {
+      if (r.first >= number)
+        region.assign_subtract(r.second);
+    }
+    if (w != server.width() || h != server.height())
+      region.clear();
+    while (!orderRects.empty() && orderRects.front().first <= number)
+      orderRects.pop_front();
+
+    region.get_rects(&rects);
+    out.writeU8(codec);
+    out.writeU8(flags);
+    out.writeU16(rects.size());
+    out.writeU32(number);
+    out.writeU32(length);
+    for (const core::Rect& r : rects) {
+      out.writeU16(r.tl.x);
+      out.writeU16(r.tl.y);
+      out.writeU16(r.width());
+      out.writeU16(r.height());
+    }
+    out.writeBytes(in.getptr(length), length);
+
+    decoder.decodeBuffer(framebuffer->getRect(), encodingLionVideo,
+                         (const uint8_t*)out.data(), out.length(),
+                         framebuffer);
+    lastVideoFrame = number;
+    heldVideo.pop_front();
+    drawn = true;
+  }
+
+  if (drawn)
+    decoder.flush();
+  return drawn;
+}
+#endif
 
 void CConnection::setColourMapEntries(int /*firstColour*/,
                                       int /*nColours*/,
@@ -1067,6 +1187,14 @@ void CConnection::setPF(const PixelFormat& pf)
   formatChange = true;
 }
 
+void CConnection::setSupportsVideo(bool enable)
+{
+  if (supportsVideo == enable)
+    return;
+  supportsVideo = enable;
+  encodingChange = true;
+}
+
 bool CConnection::isSecure() const
 {
   return csecurity ? csecurity->isSecure() : false;
@@ -1168,6 +1296,8 @@ void CConnection::updateEncodings()
           i == videoCodec && VideoDecoder::supported(i))
         encodings.push_back(pseudoEncodingLionCodec0 + i);
     }
+    if (supportsVideoUdp)
+      encodings.push_back(pseudoEncodingLionUdp);
   }
 #endif
 

@@ -134,12 +134,12 @@ msgstr ""
 
 #: vncviewer/DesktopWindow.cxx:312
 #, c-format
-msgid "%s - TigerVNC (keyboard grabbed)"
+msgid "%s - LionRemote (keyboard grabbed)"
 msgstr ""
 
 #: vncviewer/DesktopWindow.cxx:314
 #, c-format
-msgid "%s - TigerVNC"
+msgid "%s - LionRemote"
 msgstr ""
 
 #: vncviewer/DesktopWindow.cxx:705
@@ -225,7 +225,7 @@ msgid "Monitor index %d does not exist"
 msgstr ""
 
 #: vncviewer/OptionsDialog.cxx:70
-msgid "TigerVNC options"
+msgid "LionRemote options"
 msgstr ""
 
 #: vncviewer/OptionsDialog.cxx:104 vncviewer/ServerDialog.cxx:110
@@ -546,11 +546,11 @@ msgid ""
 msgstr ""
 
 #: vncviewer/ServerDialog.cxx:175 vncviewer/ServerDialog.cxx:215
-msgid "TigerVNC configuration (*.tigervnc)"
+msgid "LionRemote configuration (*.tigervnc)"
 msgstr ""
 
 #: vncviewer/ServerDialog.cxx:176
-msgid "Select a TigerVNC configuration file"
+msgid "Select a LionRemote configuration file"
 msgstr ""
 
 #: vncviewer/ServerDialog.cxx:198 vncviewer/vncviewer.cxx:517
@@ -562,7 +562,7 @@ msgid ""
 msgstr ""
 
 #: vncviewer/ServerDialog.cxx:216
-msgid "Save the TigerVNC configuration to file"
+msgid "Save the LionRemote configuration to file"
 msgstr ""
 
 #: vncviewer/ServerDialog.cxx:242
@@ -714,7 +714,7 @@ msgstr ""
 
 #: vncviewer/Viewport.cxx:935
 msgctxt "ContextMenu|"
-msgid "About &TigerVNC..."
+msgid "About &LionRemote..."
 msgstr ""
 
 #: vncviewer/Viewport.cxx:1027
@@ -767,7 +767,7 @@ msgstr ""
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:13
 #: vncviewer/vncviewer.desktop.in.in:2
-msgid "TigerVNC"
+msgid "LionRemote"
 msgstr ""
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:14
@@ -789,30 +789,30 @@ msgstr ""
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:23
 msgid ""
-"TigerVNC is a high-speed version of VNC based on the RealVNC 4 and X.org "
-"code bases. TigerVNC started as a next-generation development effort for "
+"LionRemote is a high-speed version of VNC based on the RealVNC 4 and X.org "
+"code bases. LionRemote started as a next-generation development effort for "
 "TightVNC on Unix and Linux platforms, but it split from its parent project "
-"in early 2009 so that TightVNC could focus on Windows platforms. TigerVNC "
+"in early 2009 so that TightVNC could focus on Windows platforms. LionRemote "
 "supports a variant of Tight encoding that is greatly accelerated by the use "
 "of the libjpeg-turbo JPEG codec."
 msgstr ""
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:33
-msgid "TigerVNC connection to a CentOS machine"
+msgid "LionRemote connection to a CentOS machine"
 msgstr ""
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:37
-msgid "TigerVNC connection to a macOS machine"
+msgid "LionRemote connection to a macOS machine"
 msgstr ""
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:41
-msgid "TigerVNC connection to a Windows machine"
+msgid "LionRemote connection to a Windows machine"
 msgstr ""
 
 #. developer_name tag deprecated with Appstream 1.0
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:46
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:48
-msgid "The TigerVNC team"
+msgid "The LionRemote team"
 msgstr ""
 
 #: vncviewer/parameters.cxx:386 vncviewer/parameters.cxx:411
@@ -932,14 +932,14 @@ msgstr ""
 #: vncviewer/vncviewer.cxx:103
 #, c-format
 msgid ""
-"TigerVNC v%s\n"
+"LionRemote v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC team and many others (see README.rst)\n"
 "See https://www.tigervnc.org for information on TigerVNC."
 msgstr ""
 
 #: vncviewer/vncviewer.cxx:173
-msgid "About TigerVNC"
+msgid "About LionRemote"
 msgstr ""
 
 #: vncviewer/vncviewer.cxx:195
@@ -961,7 +961,7 @@ msgstr ""
 
 #: vncviewer/vncviewer.cxx:266
 #, c-format
-msgid "Termination signal %d has been received. TigerVNC will now exit."
+msgid "Termination signal %d has been received. LionRemote will now exit."
 msgstr ""
 
 #: vncviewer/vncviewer.cxx:395
@@ -1024,7 +1024,7 @@ msgid ""
 "Options:\n"
 "\n"
 "  -display Xdisplay  - Specifies the X display for the viewer window\n"
-"  -geometry geometry - Initial position of the main TigerVNC window. See "
+"  -geometry geometry - Initial position of the main LionRemote window. See "
 "the\n"
 "                       man page for details.\n"
 msgstr ""

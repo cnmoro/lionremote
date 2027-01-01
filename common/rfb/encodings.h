@@ -78,6 +78,14 @@ namespace rfb {
   // decode: pseudoEncodingLionCodec0 + VideoCodec
   const int pseudoEncodingLionCodec0 = 0x4C494F00;
 
+  // The server may send video over UDP, see VideoUdp.h. In a rect this has
+  // a VideoUdpOffer.
+  const int pseudoEncodingLionUdp = 0x4C494F10;
+  // Keeps the order between UDP and the RFB connection. Has two u32: how many
+  // updates with pixels came before this on the RFB connection, and the last
+  // video frame that is older than the next one of those updates.
+  const int pseudoEncodingLionOrder = 0x4C494F11;
+
   int encodingNum(const char* name);
   const char* encodingName(int num);
 }

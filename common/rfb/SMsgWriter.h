@@ -31,6 +31,8 @@ namespace rdr { class OutStream; }
 
 namespace rfb {
 
+  struct VideoUdpOffer;
+
   class ClientParams;
   class PixelFormat;
   struct ScreenSet;
@@ -76,6 +78,10 @@ namespace rfb {
     // writeDesktopSize() won't actually write immediately, but will
     // write the relevant pseudo-rectangle as part of the next update.
     void writeDesktopSize(uint16_t reason, uint16_t result=0);
+
+    // Video over UDP, see encodings.h
+    void writeLionUdp(const VideoUdpOffer& offer);
+    void writeLionOrder(uint32_t epoch, uint32_t frame);
 
     void writeSetDesktopName();
 

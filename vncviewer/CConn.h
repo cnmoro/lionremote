@@ -85,6 +85,13 @@ protected:
   void handleClipboardAnnounce(bool available) override;
   void handleClipboardData(const char* data) override;
 
+#ifdef HAVE_VIDEO_UDP
+  void videoUdpOffer(const rfb::VideoUdpOffer& offer) override;
+  static void videoUdpEvent(FL_SOCKET fd, void* data);
+  void videoUdpTick(core::Timer*);
+  void updateVideo();
+#endif
+
   void handleAudioBegin() override;
   void handleAudioEnd() override;
   void handleAudioData(const uint8_t* data, size_t length) override;
@@ -107,6 +114,9 @@ private:
   int serverPort;
   network::Socket* sock;
   core::MethodTimer<CConn> msgTimer;
+#ifdef HAVE_VIDEO_UDP
+  core::MethodTimer<CConn> videoUdpTimer;
+#endif
 
   DesktopWindow *desktop;
 

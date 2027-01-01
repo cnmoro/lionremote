@@ -23,12 +23,12 @@ msgid "About"
 msgstr "O programie..."
 
 #: /home/ossman/devel/tigervnc/vncviewer/vncviewer.cxx:103
-msgid "About TigerVNC Viewer"
+msgid "About LionRemote Viewer"
 msgstr "O Przeglądarce VNC"
 
 #: /home/ossman/devel/tigervnc/vncviewer/Viewport.cxx:1086
 #, fuzzy
-msgid "About TigerVNC viewer..."
+msgid "About LionRemote viewer..."
 msgstr "O Przeglądarce VNC"
 
 #: /home/ossman/devel/tigervnc/vncviewer/ServerDialog.cxx:86
@@ -218,22 +218,22 @@ msgstr ""
 
 #: /home/ossman/devel/tigervnc/vncviewer/parameters.cxx:503
 #, c-format
-msgid "Error(%d) closing key:  Software\\TigerVNC\\vncviewer"
+msgid "Error(%d) closing key:  Software\\LionRemote\\vncviewer"
 msgstr ""
 
 #: /home/ossman/devel/tigervnc/vncviewer/parameters.cxx:455
 #, c-format
-msgid "Error(%d) closing key: Software\\TigerVNC\\vncviewer"
+msgid "Error(%d) closing key: Software\\LionRemote\\vncviewer"
 msgstr ""
 
 #: /home/ossman/devel/tigervnc/vncviewer/parameters.cxx:434
 #, c-format
-msgid "Error(%d) creating key: Software\\TigerVNC\\vncviewer"
+msgid "Error(%d) creating key: Software\\LionRemote\\vncviewer"
 msgstr ""
 
 #: /home/ossman/devel/tigervnc/vncviewer/parameters.cxx:471
 #, c-format
-msgid "Error(%d) opening key: Software\\TigerVNC\\vncviewer"
+msgid "Error(%d) opening key: Software\\LionRemote\\vncviewer"
 msgstr ""
 
 #: /home/ossman/devel/tigervnc/vncviewer/parameters.cxx:373
@@ -366,7 +366,7 @@ msgstr ""
 #, c-format
 msgid ""
 "Line 1 in file %s\n"
-"must contain the TigerVNC configuration file identifier string:\n"
+"must contain the LionRemote configuration file identifier string:\n"
 "\"%s\""
 msgstr ""
 
@@ -624,18 +624,18 @@ msgstr ""
 
 #: /home/ossman/devel/tigervnc/vncviewer/vncviewer.cxx:210
 #, fuzzy
-msgid "TigerVNC Viewer"
+msgid "LionRemote Viewer"
 msgstr "O Przeglądarce VNC"
 
 #: /home/ossman/devel/tigervnc/vncviewer/vncviewer.cxx:80
 #, fuzzy, c-format
 msgid ""
-"TigerVNC Viewer %d-bit v%s\n"
+"LionRemote Viewer %d-bit v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC Team and many others (see README.txt)\n"
 "See http://www.tigervnc.org for information on TigerVNC."
 msgstr ""
-"Przeglądarka TigerVNC %d-bit wersja %s (%s)\n"
+"Przeglądarka LionRemote %d-bit wersja %s (%s)\n"
 "%s\n"
 "Copyright (C) 1999-2011 TigerVNC Team and many others (see README.txt)\n"
 "Zobacz http://www.tigervnc.org, aby dowiedzieć się więcej o TigerVNC."

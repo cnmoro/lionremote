@@ -83,6 +83,9 @@ protected:
 
   /* Compression */
   Fl_Check_Button *autoselectCheckbox;
+#ifdef HAVE_VIDEO
+  Fl_Check_Button *videoCheckbox;
+#endif
   Fl_Check_Button *jpegCheckbox;
 
   Fl_Group *encodingGroup;

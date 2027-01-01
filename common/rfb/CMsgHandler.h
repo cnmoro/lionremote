@@ -35,6 +35,8 @@ namespace core {
 
 namespace rfb {
 
+  struct VideoUdpOffer;
+
   class ModifiablePixelBuffer;
   struct ScreenSet;
 
@@ -85,6 +87,10 @@ namespace rfb {
     virtual void clipboardProvide(uint32_t flags,
                                   const size_t* lengths,
                                   const uint8_t* const* data) = 0;
+
+    // Video over UDP, see encodings.h
+    virtual void videoUdpOffer(const VideoUdpOffer& /*offer*/) {}
+    virtual void videoOrder(uint32_t /*epoch*/, uint32_t /*frame*/) {}
 
     virtual void audioBegin() = 0;
     virtual void audioEnd() = 0;

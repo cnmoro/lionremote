@@ -341,16 +341,16 @@ msgid "Connect"
 msgstr "Kết nối"
 
 #: vncviewer/ServerDialog.cxx:137 vncviewer/ServerDialog.cxx:171
-msgid "TigerVNC configuration (*.tigervnc)"
-msgstr "Cấu hình TigerVNC (*.tigervnc)"
+msgid "LionRemote configuration (*.tigervnc)"
+msgstr "Cấu hình LionRemote (*.tigervnc)"
 
 #: vncviewer/ServerDialog.cxx:138
-msgid "Select a TigerVNC configuration file"
-msgstr "Chọn một tập tin cấu hình TigerVNC"
+msgid "Select a LionRemote configuration file"
+msgstr "Chọn một tập tin cấu hình LionRemote"
 
 #: vncviewer/ServerDialog.cxx:172
-msgid "Save the TigerVNC configuration to file"
-msgstr "Lưu cấu hình TigerVNC vào tập tin"
+msgid "Save the LionRemote configuration to file"
+msgstr "Lưu cấu hình LionRemote vào tập tin"
 
 #: vncviewer/ServerDialog.cxx:197
 #, c-format
@@ -510,8 +510,8 @@ msgstr "Thông t&in về kết nối…"
 
 #: vncviewer/Viewport.cxx:1208
 msgctxt "ContextMenu|"
-msgid "About &TigerVNC viewer..."
-msgstr "Giới thiệu Bộ xem &TigerVNC…"
+msgid "About &LionRemote viewer..."
+msgstr "Giới thiệu Bộ xem &LionRemote…"
 
 #: vncviewer/Viewport.cxx:1211
 msgctxt "ContextMenu|"
@@ -623,19 +623,19 @@ msgstr "Không hiểu tham số %s trên dòng %d ở tập tin %s"
 #: vncviewer/vncviewer.cxx:100
 #, c-format
 msgid ""
-"TigerVNC Viewer %d-bit v%s\n"
+"LionRemote Viewer %d-bit v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC Team and many others (see README.rst)\n"
 "See http://www.tigervnc.org for information on TigerVNC."
 msgstr ""
-"TigerVNC Viewer %d-bít v%s\n"
+"LionRemote Viewer %d-bít v%s\n"
 "Biên dịch vào: %s\n"
 "Copyright (C) 1999-%d Nhóm TigerVNC và nhiều người khác (xem README.rst)\n"
 "Truy cập http://www.tigervnc.org để biết thêm thông tin về TigerVNC."
 
 #: vncviewer/vncviewer.cxx:127
-msgid "About TigerVNC Viewer"
-msgstr "Giới thiệu về bộ xem TigerVNC"
+msgid "About LionRemote Viewer"
+msgstr "Giới thiệu về bộ xem LionRemote"
 
 #: vncviewer/vncviewer.cxx:140
 msgid "Internal FLTK error. Exiting."
@@ -643,17 +643,17 @@ msgstr "Lỗi bên trong FLTK. Nên thoát."
 
 #: vncviewer/vncviewer.cxx:158 vncviewer/vncviewer.cxx:170
 #, c-format
-msgid "Error starting new TigerVNC Viewer: %s"
-msgstr "Gặp lỗi khi khởi chạy bộ xem TigerVNC mới: %s"
+msgid "Error starting new LionRemote Viewer: %s"
+msgstr "Gặp lỗi khi khởi chạy bộ xem LionRemote mới: %s"
 
 #: vncviewer/vncviewer.cxx:179
 #, c-format
-msgid "Termination signal %d has been received. TigerVNC Viewer will now exit."
-msgstr "Đã nhận được tín hiệu kết thúc %d. Bộ xem TigerVNC bây giờ sẽ thoát."
+msgid "Termination signal %d has been received. LionRemote Viewer will now exit."
+msgstr "Đã nhận được tín hiệu kết thúc %d. Bộ xem LionRemote bây giờ sẽ thoát."
 
 #: vncviewer/vncviewer.cxx:271 vncviewer/vncviewer.desktop.in.in:3
-msgid "TigerVNC Viewer"
-msgstr "Bộ xem TigerVNC"
+msgid "LionRemote Viewer"
+msgstr "Bộ xem LionRemote"
 
 #: vncviewer/vncviewer.cxx:280
 msgid "Yes"

@@ -139,13 +139,13 @@ msgstr "Pulse %sM para abrir el menú contextual"
 
 #: vncviewer/DesktopWindow.cxx:312
 #, c-format
-msgid "%s - TigerVNC (keyboard grabbed)"
-msgstr "%s - TigerVNC (teclado capturado)"
+msgid "%s - LionRemote (keyboard grabbed)"
+msgstr "%s - LionRemote (teclado capturado)"
 
 #: vncviewer/DesktopWindow.cxx:314
 #, c-format
-msgid "%s - TigerVNC"
-msgstr "%s - TigerVNC"
+msgid "%s - LionRemote"
+msgstr "%s - LionRemote"
 
 #: vncviewer/DesktopWindow.cxx:705
 msgid "Adjusting window size to avoid accidental full-screen request"
@@ -230,8 +230,8 @@ msgid "Monitor index %d does not exist"
 msgstr "El índice de monitor %d no existe"
 
 #: vncviewer/OptionsDialog.cxx:70
-msgid "TigerVNC options"
-msgstr "Opciones de TigerVNC"
+msgid "LionRemote options"
+msgstr "Opciones de LionRemote"
 
 #: vncviewer/OptionsDialog.cxx:104 vncviewer/ServerDialog.cxx:110
 #: vncviewer/vncviewer.cxx:397
@@ -551,12 +551,12 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:175 vncviewer/ServerDialog.cxx:215
-msgid "TigerVNC configuration (*.tigervnc)"
-msgstr "Configuración de TigerVNC (*.tigervnc)"
+msgid "LionRemote configuration (*.tigervnc)"
+msgstr "Configuración de LionRemote (*.tigervnc)"
 
 #: vncviewer/ServerDialog.cxx:176
-msgid "Select a TigerVNC configuration file"
-msgstr "Selecciona un fichero de configuración TigerVNC"
+msgid "Select a LionRemote configuration file"
+msgstr "Selecciona un fichero de configuración LionRemote"
 
 #: vncviewer/ServerDialog.cxx:198 vncviewer/vncviewer.cxx:517
 #, c-format
@@ -570,8 +570,8 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:216
-msgid "Save the TigerVNC configuration to file"
-msgstr "Guarda la configuración de TigerVNC en el fichero"
+msgid "Save the LionRemote configuration to file"
+msgstr "Guarda la configuración de LionRemote en el fichero"
 
 #: vncviewer/ServerDialog.cxx:242
 #, c-format
@@ -733,8 +733,8 @@ msgstr "&Info de conexión..."
 
 #: vncviewer/Viewport.cxx:935
 msgctxt "ContextMenu|"
-msgid "About &TigerVNC..."
-msgstr "Acerca de &TigerVNC..."
+msgid "About &LionRemote..."
+msgstr "Acerca de &LionRemote..."
 
 #: vncviewer/Viewport.cxx:1027
 msgid "VNC connection info"
@@ -786,8 +786,8 @@ msgstr "Error al coger el dispositivo %i"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:13
 #: vncviewer/vncviewer.desktop.in.in:2
-msgid "TigerVNC"
-msgstr "TigerVNC"
+msgid "LionRemote"
+msgstr "LionRemote"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:14
 #: vncviewer/vncviewer.desktop.in.in:4
@@ -799,26 +799,26 @@ msgid "Virtual Network Computing (VNC) is a remote display system that allows yo
 msgstr "Cómputo de Red Virtual (VNC, por sus siglas en inglés) es un sistema de despliegue remoto que le permite ver e interactuar con un ambiente de escritorio virtual ejecutándose en otra computadora en la red. Al usar VNC, puede ejecutar aplicaciones gráficas en una máquina remota y enviar solamente el despliegue de esas aplicaciones a su dispositivo local. Este paquete contiene un cliente, el cual le permitirá conectarse a otros escritorios que estén ejecutando un servidor VNC. VNC es independiente de plataforma y admite varios sistemas operativos y arquitecturas como servidores así como clientes."
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:23
-msgid "TigerVNC is a high-speed version of VNC based on the RealVNC 4 and X.org code bases. TigerVNC started as a next-generation development effort for TightVNC on Unix and Linux platforms, but it split from its parent project in early 2009 so that TightVNC could focus on Windows platforms. TigerVNC supports a variant of Tight encoding that is greatly accelerated by the use of the libjpeg-turbo JPEG codec."
-msgstr "TigerVNC es una versión de alta velocidad de VNC basada en las bases de código de RealVNC 4 y X.org. TigerVNC empezó como un esfuerzo de desarrollo de próxima generación para TightVNC en plataformas Unix y Linux, pero se separó de su proyecto padre a inicios del 2009 para que TightVNC se enfocara en plataformas Windows. TigerVNC admite una variante de la codificación Tight que tiene una gran aceleración por el uso del codificador JPEG de libjpeg-turbo."
+msgid "LionRemote is a high-speed version of VNC based on the RealVNC 4 and X.org code bases. LionRemote started as a next-generation development effort for TightVNC on Unix and Linux platforms, but it split from its parent project in early 2009 so that TightVNC could focus on Windows platforms. LionRemote supports a variant of Tight encoding that is greatly accelerated by the use of the libjpeg-turbo JPEG codec."
+msgstr "LionRemote es una versión de alta velocidad de VNC basada en las bases de código de RealVNC 4 y X.org. LionRemote empezó como un esfuerzo de desarrollo de próxima generación para TightVNC en plataformas Unix y Linux, pero se separó de su proyecto padre a inicios del 2009 para que TightVNC se enfocara en plataformas Windows. LionRemote admite una variante de la codificación Tight que tiene una gran aceleración por el uso del codificador JPEG de libjpeg-turbo."
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:33
-msgid "TigerVNC connection to a CentOS machine"
-msgstr "Conexión TigerVNC a una máquina CentOS"
+msgid "LionRemote connection to a CentOS machine"
+msgstr "Conexión LionRemote a una máquina CentOS"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:37
-msgid "TigerVNC connection to a macOS machine"
-msgstr "Conexión TigerVNC a una máquina macOS"
+msgid "LionRemote connection to a macOS machine"
+msgstr "Conexión LionRemote a una máquina macOS"
 
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:41
-msgid "TigerVNC connection to a Windows machine"
-msgstr "Conexión TigerVNC a una máquina Windows"
+msgid "LionRemote connection to a Windows machine"
+msgstr "Conexión LionRemote a una máquina Windows"
 
 #. developer_name tag deprecated with Appstream 1.0
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:46
 #: vncviewer/org.tigervnc.vncviewer.metainfo.xml.in:48
-msgid "The TigerVNC team"
-msgstr "El equipo TigerVNC"
+msgid "The LionRemote team"
+msgstr "El equipo LionRemote"
 
 #: vncviewer/parameters.cxx:386 vncviewer/parameters.cxx:411
 #: vncviewer/parameters.cxx:428 vncviewer/parameters.cxx:468
@@ -935,19 +935,19 @@ msgstr "X Input 2.2 (o más reciente) no está disponible. No se admitirán los 
 #: vncviewer/vncviewer.cxx:103
 #, c-format
 msgid ""
-"TigerVNC v%s\n"
+"LionRemote v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC team and many others (see README.rst)\n"
 "See https://www.tigervnc.org for information on TigerVNC."
 msgstr ""
-"TigerVNC v%s\n"
+"LionRemote v%s\n"
 "Compilado en: %s\n"
 "Copyright (C) 1999-%d Equipo TigerVNC y muchos otros (vea README.rst)\n"
 "Vea https://www.tigervnc.org para más información sobre TigerVNC."
 
 #: vncviewer/vncviewer.cxx:173
-msgid "About TigerVNC"
-msgstr "Acerca de TigerVNC"
+msgid "About LionRemote"
+msgstr "Acerca de LionRemote"
 
 #: vncviewer/vncviewer.cxx:195
 msgid "Internal FLTK error. Exiting."
@@ -971,8 +971,8 @@ msgstr "Error al iniciar una nueva conexión: %s"
 
 #: vncviewer/vncviewer.cxx:266
 #, c-format
-msgid "Termination signal %d has been received. TigerVNC will now exit."
-msgstr "Se recibió la señal de terminación %d. TigerVNC terminará ahora."
+msgid "Termination signal %d has been received. LionRemote will now exit."
+msgstr "Se recibió la señal de terminación %d. LionRemote terminará ahora."
 
 #: vncviewer/vncviewer.cxx:395
 msgid "Yes"
@@ -1040,14 +1040,14 @@ msgid ""
 "Options:\n"
 "\n"
 "  -display Xdisplay  - Specifies the X display for the viewer window\n"
-"  -geometry geometry - Initial position of the main TigerVNC window. See the\n"
+"  -geometry geometry - Initial position of the main LionRemote window. See the\n"
 "                       man page for details.\n"
 msgstr ""
 "\n"
 "Opciones:\n"
 "\n"
 "  -display Xdisplay   - Especifica el despliegue X para la ventana del visor\n"
-"  -geometry geometría - Posición inicial de la ventana principal de TigerVNC\n"
+"  -geometry geometría - Posición inicial de la ventana principal de LionRemote\n"
 "                        Consulte la página del manual para más detalles.\n"
 
 #: vncviewer/vncviewer.cxx:472

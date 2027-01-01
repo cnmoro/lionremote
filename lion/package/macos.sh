@@ -15,7 +15,7 @@ app() { # <name> <bundle id> <program> <extra keys>
   local root="$stage/$1.app/Contents"
   mkdir -p "$root/MacOS" "$root/Resources" "$root/Frameworks"
   install -m 755 "$3" "$root/MacOS/"
-  cp "$src/media/icons/tigervnc.icns" "$root/Resources/lionremote.icns"
+  cp "$src/media/icons/lionremote.icns" "$root/Resources/lionremote.icns"
   cat > "$root/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

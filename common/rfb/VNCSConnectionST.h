@@ -27,6 +27,7 @@
 #ifndef __RFB_VNCSCONNECTIONST_H__
 #define __RFB_VNCSCONNECTIONST_H__
 
+#include <list>
 #include <map>
 #include <memory>
 
@@ -35,6 +36,7 @@
 #include <rfb/Congestion.h>
 #include <rfb/EncodeManager.h>
 #include <rfb/SConnection.h>
+#include <rfb/VideoUdp.h>
 
 namespace rfb {
   class VNCServerST;
@@ -177,6 +179,15 @@ namespace rfb {
                           const RenderedCursor* cursor);
     void sendVideoFrame();
     void writeVideoRect(const VideoFrame& frame);
+    // Keeps video over UDP in order with what goes over this connection
+    void orderBefore(uint32_t frame);
+    void orderAfter(const core::Region& region);
+#ifdef HAVE_VIDEO_UDP
+    void startVideoUdp();
+    void checkVideoUdp();
+    void sendVideoUdp(const VideoFrame& frame, const core::Region& region);
+    void resendVideoUdp();
+#endif
 #endif
 
     void screenLayoutChange(uint16_t reason);
@@ -212,6 +223,16 @@ namespace rfb {
 #ifdef HAVE_VIDEO
     std::unique_ptr<VideoStream> videoStream;
     core::Timer videoTimer;
+#ifdef HAVE_VIDEO_UDP
+    std::unique_ptr<VideoUdpServer> videoUdp;
+    core::Timer videoUdpTimer;
+    bool videoOnUdp, videoUdpNeedsKey;
+    uint32_t videoEpoch, videoMinEpoch, videoLast;
+    core::Point videoLastSize;
+    // What the client might not have yet
+    std::map<uint32_t, core::Region> videoUnacked;
+    std::list<std::pair<uint32_t, core::Region>> videoClassic;
+#endif
 #endif
 
     std::map<uint32_t, uint32_t> pressedKeys;
