@@ -58,7 +58,7 @@ core::IntParameter
   pointerEventInterval("PointerEventInterval",
                        _("Time in milliseconds to rate-limit "
                          "successive pointer events"),
-                       17, 0, INT_MAX);
+                       4, 0, INT_MAX);
 core::BoolParameter
   emulateMiddleButton("EmulateMiddleButton",
                       _("Emulate middle mouse button by pressing left "

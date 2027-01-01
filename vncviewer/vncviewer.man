@@ -290,7 +290,7 @@ if the former is unset.
 .TP
 .B \-PointerEventInterval \fItime\fP
 Time in milliseconds to rate-limit successive pointer events. Default is
-17 ms (60 Hz).
+4 ms.
 .
 .TP
 .B \-PreferredEncoding \fIencoding\fP

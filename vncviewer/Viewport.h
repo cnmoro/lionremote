@@ -20,6 +20,8 @@
 #ifndef __VIEWPORT_H__
 #define __VIEWPORT_H__
 
+#include <chrono>
+
 #include <core/Rect.h>
 
 #include <FL/Fl_Widget.H>
@@ -110,6 +112,7 @@ private:
 
   core::Point lastPointerPos;
   uint16_t lastButtonMask;
+  std::chrono::steady_clock::time_point lastPointerTime;
 
   Keyboard* keyboard;
   ShortcutHandler shortcutHandler;

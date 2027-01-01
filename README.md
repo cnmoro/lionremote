@@ -80,7 +80,7 @@ The package is for Ubuntu 24.04, Linux Mint 22 and later. It replaces the
 `tigervnc-*` packages and uses the same configuration files.
 
 ```sh
-sudo apt install ./lionremote_1.1.1_amd64.deb    # or _arm64.deb
+sudo apt install ./lionremote_1.1.2_amd64.deb    # or _arm64.deb
 ```
 
 To give a user a virtual desktop that runs as a service:

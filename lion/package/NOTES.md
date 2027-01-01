@@ -1,3 +1,9 @@
+**New in 1.1.2**
+
+- **Dragging windows is smooth.** The viewer sent only about 41 mouse positions per
+  second with a normal mouse, so a dragged window moved at 41 frames per second. It
+  is 59 now, in the same measurement. Only the viewer has to be updated for this.
+
 **New in 1.1.1**
 
 - **New icon**, in every program, the tray, the dialogs and the macOS apps. On Linux

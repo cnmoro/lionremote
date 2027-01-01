@@ -545,7 +545,15 @@ void Viewport::sendPointerEvent(const core::Point& pos,
   if (viewOnly)
       return;
 
-  if ((pointerEventInterval == 0) || (buttonMask != lastButtonMask)) {
+  // The time counts from the last event that was sent, rather than from this
+  // one. Otherwise a mouse with 125 events per second gets only 41 through.
+  std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+  double wait = pointerEventInterval / 1000.0 -
+    std::chrono::duration<double>(now - lastPointerTime).count();
+
+  if ((wait <= 0) || (buttonMask != lastButtonMask)) {
+    Fl::remove_timeout(handlePointerTimeout, this);
+    lastPointerTime = now;
     try {
       cc->sendPointerEvent(pos, buttonMask);
     } catch (std::exception& e) {
@@ -554,8 +562,7 @@ void Viewport::sendPointerEvent(const core::Point& pos,
     }
   } else {
     if (!Fl::has_timeout(handlePointerTimeout, this))
-      Fl::add_timeout((double)pointerEventInterval/1000.0,
-                      handlePointerTimeout, this);
+      Fl::add_timeout(wait, handlePointerTimeout, this);
   }
   lastPointerPos = pos;
   lastButtonMask = buttonMask;
@@ -665,6 +672,7 @@ void Viewport::handlePointerTimeout(void *data)
 
   assert(self);
 
+  self->lastPointerTime = std::chrono::steady_clock::now();
   try {
     self->cc->sendPointerEvent(self->lastPointerPos,
                                self->lastButtonMask);
