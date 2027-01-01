@@ -88,6 +88,15 @@ XserverDesktop::XserverDesktop(int screenIndex_,
 {
   format = pf;
 
+#ifdef HAVE_PULSE
+  if (screenIndex == 0 && rfb::Server::audio) {
+    std::string display = vncGetDisplay();
+    // libpulse would look for settings there, and that could be this server
+    unsetenv("DISPLAY");
+    sound.reset(new PulseSource(display.c_str()));
+  }
+#endif
+
   server = new rfb::VNCServerST(name, this);
   setFramebuffer(width, height, fbptr, stride_);
 
@@ -412,6 +421,15 @@ void XserverDesktop::blockHandler(int* timeout)
   } catch (std::exception& e) {
     vlog.error("XserverDesktop::blockHandler: %s", e.what());
   }
+}
+
+rfb::AudioSource* XserverDesktop::audioSource()
+{
+#ifdef HAVE_PULSE
+  return sound.get();
+#else
+  return nullptr;
+#endif
 }
 
 bool XserverDesktop::addClient(network::Socket* sock,

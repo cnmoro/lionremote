@@ -46,6 +46,7 @@ namespace core { struct Point; }
 
 namespace rfb {
 
+  class AudioSource;
   class SConnection;
   struct ScreenSet;
   class VNCServer;
@@ -123,6 +124,10 @@ namespace rfb {
     // never be called if the clipboard data was no longer available
     // when the client received the request.
     virtual void handleClipboardData(const char* /*data*/) {}
+
+    // audioSource() is what clients hear, or nothing if that can't be
+    // captured here. It has to live as long as the desktop.
+    virtual AudioSource* audioSource() { return nullptr; }
 
   };
 

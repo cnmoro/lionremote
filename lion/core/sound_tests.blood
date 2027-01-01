@@ -1,0 +1,139 @@
+namespace lioncore
+
+priv fn tone(i: u64, pitch: f64) -> i16 {
+    (std.f64.sin(i.to_f64() * pitch * 6.283185307179586 / 48000.0) * 10000.0).to_i16()
+}
+
+priv fn block(from: u64, n: u64, mut out: [i16]) {
+    for i in 0..n {
+        out[2 * i] = tone(from + i, 440.0)
+        out[2 * i + 1] = tone(from + i, 440.0)
+    }
+}
+
+/// Plays a minute of sound that comes every 10 ms, up to `jitter` late, from a clock that is off by
+/// `drift`. Returns the gaps of the last half, and the mean supply there in milliseconds.
+priv fn listen(jitter: f64, drift: f64) -> (u32, f64) {
+    let ring = [0i16; 96000]
+    let data = [0i16; 960]
+    let out = [0i16; 480]
+    let p = player_new()
+    let sent = 0u64
+    let gaps = 0u32
+    let sum = 0.0f64
+    let count = 0.0f64
+    for tick in 0..12000u64 {
+        let now = tick.to_f64() * 5.0
+        // Later ones wait for those before, as TCP does
+        let more = true
+        while more {
+            let due = (sent + 1).to_f64() * 10.0 * (1.0 + drift) + jitter * ((sent * 7919 + 17) % 101).to_f64() / 101.0
+            if due <= now {
+                block(sent * 480, 480, mut data)
+                player_put(mut p, mut ring, data)
+                sent += 1
+            } else {
+                more = false
+            }
+        }
+        player_take(mut p, ring, mut out)
+        if tick == 6000 { gaps = p.gaps }
+        if tick > 6000 {
+            sum += (p.written - p.read).to_f64() / 48.0
+            count += 1.0
+        }
+    }
+    (p.gaps - gaps, sum / count)
+}
+
+test "sound has no gaps, and waits no longer than the network needs" {
+    for jitter in [0.0f64, 10.0, 40.0] {
+        let (gaps, wait) = listen(jitter, 0.0)
+        assert gaps == 0
+        assert wait < jitter + 25.0
+    }
+}
+
+test "clocks that don't agree make no difference" {
+    for drift in [0.0005f64, -0.0005] {
+        let (gaps, wait) = listen(5.0, drift)
+        assert gaps == 0
+        assert wait < 30.0
+    }
+}
+
+test "the end of a stream is not a gap" {
+    let ring = [0i16; 96000]
+    let data = [0i16; 4800]
+    let out = [0i16; 480]
+    let p = player_new()
+    block(0, 2400, mut data)
+    player_put(mut p, mut ring, data)
+    player_end(mut p)
+    for _ in 0..30u64 { player_take(mut p, ring, mut out) }
+    assert p.gaps == 0 && p.playing == 0
+    assert out[0] == 0
+}
+
+test "silence isn't sent, and sound is complete from its first sample" {
+    let ring = [0i16; 96000]
+    let quiet = [0i16; 960]
+    let data = [0i16; 960]
+    let out = [0u8; 8192]
+    let f = feed_new()
+    for _ in 0..10u64 { feed_put(mut f, mut ring, quiet) }
+    assert feed_take(mut f, ring, mut out) == 0
+    block(1, 480, mut data)
+    feed_put(mut f, mut ring, data)
+    assert f.active == 1
+    assert feed_take(mut f, ring, mut out) == 1920
+    assert out[0].to_i32() + out[1].to_i32() * 256 == data[0].to_i32()
+    for _ in 0..101u64 {
+        feed_put(mut f, mut ring, quiet)
+        let _ = feed_take(mut f, ring, mut out)
+    }
+    assert f.active == 0
+}
+
+test "another rate has the same pitch and strength" {
+    let ring = [0i16; 96000]
+    let data = [0i16; 9600]
+    let out = [0u8; 20000]
+    for rate in [44100u32, 22050, 96000] {
+        let f = feed_new()
+        assert feed_format(mut f, 3, 1, rate)
+        block(0, 4800, mut data)
+        feed_put(mut f, mut ring, data)
+        let n = feed_take(mut f, ring, mut out) / 2
+        let expected = rate.to_f64() / 10.0
+        assert n.to_f64() > expected * 0.99 && n.to_f64() < expected * 1.01
+        let worst = 0.0f64
+        for i in 50..n - 50 {
+            let raw = out[2 * i].to_i32() + out[2 * i + 1].to_i32() * 256
+            let v = if raw > 32767 { raw - 65536 } else { raw }
+            let want = std.f64.sin(i.to_f64() * 440.0 * 6.283185307179586 / rate.to_f64()) * 10000.0
+            worst = std.f64.max(worst, std.f64.max(v.to_f64() - want, want - v.to_f64()))
+        }
+        assert worst < 150.0
+    }
+}
+
+test "nonsense is refused" {
+    let f = feed_new()
+    assert !feed_format(mut f, 6, 2, 48000)
+    assert !feed_format(mut f, 3, 0, 48000)
+    assert !feed_format(mut f, 3, 2, 0)
+}
+
+test "a client that can't keep up gets what is new" {
+    let ring = [0i16; 96000]
+    let data = [0i16; 960]
+    let out = [0u8; 65536]
+    let f = feed_new()
+    for i in 0..40u64 {
+        block(i * 480, 480, mut data)
+        feed_put(mut f, mut ring, data)
+    }
+    assert feed_take(mut f, ring, mut out) == 960 * 4
+    assert f.skipped == 1
+}

@@ -88,6 +88,10 @@ core::BoolParameter rfb::Server::videoSmallUpdates
    "video"),
  true);
 #endif
+core::BoolParameter rfb::Server::audio
+("Audio",
+ _("Let clients hear the sound of this desktop"),
+ true);
 core::BoolParameter rfb::Server::fileTransfer
 ("FileTransfer",
  _("Let viewers send and receive files, with the rights of the user of the "

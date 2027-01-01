@@ -21,6 +21,8 @@
 
 #include <core/LogWriter.h>
 
+#include <lioncore.h>
+
 #include "ScreenCapture.h"
 
 static core::LogWriter vlog("ScreenCapture");
@@ -39,6 +41,12 @@ static const int tileSize = 64;
 {
   CVImageBufferRef buffer;
 
+  if (@available(macOS 13.0, *)) {
+    if (type == SCStreamOutputTypeAudio) {
+      [self heard:sample];
+      return;
+    }
+  }
   if (type != SCStreamOutputTypeScreen || !CMSampleBufferIsValid(sample))
     return;
   // Frames without new content have no picture
@@ -56,6 +64,42 @@ static const int tileSize = 64;
         (int)CVPixelBufferGetHeight(buffer));
   }
   CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+}
+
+- (void)heard:(CMSampleBufferRef)sample
+{
+  // Both sides are apart, but that isn't promised
+  struct { AudioBufferList list; AudioBuffer more; } space;
+  const AudioStreamBasicDescription* format;
+  CMBlockBufferRef block = nullptr;
+  CMItemCount frames;
+
+  if (!CMSampleBufferIsValid(sample))
+    return;
+  frames = CMSampleBufferGetNumSamples(sample);
+  format = CMAudioFormatDescriptionGetStreamBasicDescription(
+    CMSampleBufferGetFormatDescription(sample));
+  if (!format || frames <= 0 || format->mBitsPerChannel != 32 ||
+      !(format->mFormatFlags & kAudioFormatFlagIsFloat) ||
+      !(format->mFormatFlags & kAudioFormatFlagIsNonInterleaved))
+    return;
+  if (CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+        sample, nullptr, &space.list, sizeof(space), nullptr, nullptr,
+        kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+        &block) != noErr)
+    return;
+
+  const AudioBuffer* buffers = space.list.mBuffers;
+  int other = space.list.mNumberBuffers > 1 ? 1 : 0;
+  if (space.list.mNumberBuffers > 0 &&
+      buffers[0].mDataByteSize >= frames * sizeof(float)) {
+    @synchronized (self) {
+      if (self.capture)
+        self.capture->heard((const float*)buffers[0].mData,
+                            (const float*)buffers[other].mData, frames);
+    }
+  }
+  CFRelease(block);
 }
 
 - (void)stream:(SCStream*)stream didStopWithError:(NSError*)error
@@ -76,8 +120,10 @@ struct ScreenCapture::Objects {
 };
 
 ScreenCapture::ScreenCapture(CGDirectDisplayID display, int width, int height,
-                             int fps, const std::function<void()>& notify_)
-  : width_(width), height_(height), notify(notify_), failed_(false),
+                             int fps, const std::function<void()>& notify_,
+                             const Sound& sound_)
+  : width_(width), height_(height), notify(notify_), sound(sound_),
+    failed_(false),
     pixels((size_t)width * height * 4), first(true), objects(nullptr)
 {
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
@@ -118,6 +164,14 @@ ScreenCapture::ScreenCapture(CGDirectDisplayID display, int width, int height,
   config.colorSpaceName = kCGColorSpaceSRGB;
   config.showsCursor = NO;
   config.queueDepth = 4;
+  bool audio = false;
+  if (@available(macOS 13.0, *)) {
+    audio = (bool)sound;
+    config.capturesAudio = audio;
+    config.sampleRate = 48000;
+    config.channelCount = 2;
+    config.excludesCurrentProcessAudio = YES;
+  }
 
   objects = new Objects;
   objects->output = [[LionStreamOutput alloc] init];
@@ -136,6 +190,16 @@ ScreenCapture::ScreenCapture(CGDirectDisplayID display, int width, int height,
                 sampleHandlerQueue:objects->queue
                              error:&error];
   problem = error;
+  if (@available(macOS 13.0, *)) {
+    // The screen matters more, so go on without it
+    if (audio && ![objects->stream addStreamOutput:objects->output
+                                              type:SCStreamOutputTypeAudio
+                                sampleHandlerQueue:dispatch_queue_create(
+                                                     "lionremote.sound",
+                                                     DISPATCH_QUEUE_SERIAL)
+                                             error:&error])
+      vlog.error("No sound: %s", error.localizedDescription.UTF8String);
+  }
   if (problem == nil) {
     [objects->stream startCaptureWithCompletionHandler:^(NSError* e) {
       problem = e;
@@ -209,6 +273,14 @@ void ScreenCapture::frame(const uint8_t* src, size_t stride, int w, int h)
 
   if (!dirty.is_empty())
     notify();
+}
+
+void ScreenCapture::heard(const float* left, const float* right,
+                          size_t frames)
+{
+  samples.resize(frames * 2);
+  lc_sound_join(left, frames, right, frames, samples.data(), samples.size());
+  sound(samples.data(), frames);
 }
 
 core::Region ScreenCapture::take(uint8_t* dst, size_t stride)

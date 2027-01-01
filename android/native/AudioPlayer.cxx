@@ -12,8 +12,6 @@
 
 #include <string.h>
 
-#include <algorithm>
-
 #include <aaudio/AAudio.h>
 
 #include <core/LogWriter.h>
@@ -23,15 +21,18 @@
 static core::LogWriter vlog("Audio");
 
 static const int rate = 48000;
-// Samples arrive unevenly over a network. This much is kept back for that,
-// and what goes over the maximum is thrown away to not fall behind.
-static const size_t reserve = rate * 50 / 1000;
-static const size_t maximum = rate * 200 / 1000;
+// Opening a device takes a while, so it is kept for the next sound. But it
+// uses power, and there might not be one.
+static const unsigned longestSilence = rate * 30;
 
 static aaudio_data_callback_result_t fillBuffer(AAudioStream*, void* user,
                                                 void* data, int32_t frames)
 {
   ((AudioPlayer*)user)->fill((int16_t*)data, frames);
+  if (((AudioPlayer*)user)->idle()) {
+    ((AudioPlayer*)user)->lost();
+    return AAUDIO_CALLBACK_RESULT_STOP;
+  }
   return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 
@@ -42,9 +43,9 @@ static void streamError(AAudioStream*, void* user, aaudio_result_t)
 }
 
 AudioPlayer::AudioPlayer()
-  : stream(nullptr), broken(false), ring(rate * 2), readPos(0), used(0),
-    playing(false)
+  : stream(nullptr), broken(false), ring(rate * 2), silent(0)
 {
+  lc_player_init(&player);
 }
 
 AudioPlayer::~AudioPlayer()
@@ -80,33 +81,36 @@ void AudioPlayer::open()
 
 void AudioPlayer::close()
 {
-  if (stream)
-    AAudioStream_close(stream);
+  if (!stream)
+    return;
+  AAudioStream_close(stream);
   stream = nullptr;
+  vlog.info("%u gaps in the sound, and %u times too much of it",
+            player.gaps, player.skipped);
 }
 
 void AudioPlayer::start()
 {
   {
     std::lock_guard<std::mutex> guard(lock);
-    used = 0;
-    playing = false;
+    lc_player_begin(&player);
     rest.clear();
+    silent = 0;
   }
-  close();
-  open();
+  if (broken)
+    close();
+  if (!stream)
+    open();
 }
 
 void AudioPlayer::stop()
 {
-  // What is left is less than the reserve, and not worth a wait
-  close();
+  std::lock_guard<std::mutex> guard(lock);
+  lc_player_end(&player);
 }
 
 void AudioPlayer::play(const uint8_t* data, size_t length)
 {
-  const size_t frames = ring.size() / 2;
-
   if (broken) {
     close();
     open();
@@ -116,36 +120,23 @@ void AudioPlayer::play(const uint8_t* data, size_t length)
 
   std::lock_guard<std::mutex> guard(lock);
   rest.insert(rest.end(), data, data + length);
-  size_t count = rest.size() / 4;
-  for (size_t i = 0; i < count; i++) {
-    size_t pos = (readPos + used) % frames;
-    if (used == frames)
-      break;
-    // Little endian on the network, as well as here
-    memcpy(&ring[pos * 2], &rest[i * 4], 4);
-    used++;
-  }
-  rest.erase(rest.begin(), rest.begin() + count * 4);
-  if (used > maximum) {
-    readPos = (readPos + used - reserve) % frames;
-    used = reserve;
-  }
+  // Little endian on the network, as well as here
+  samples.resize(rest.size() / 4 * 2);
+  memcpy(samples.data(), rest.data(), samples.size() * 2);
+  rest.erase(rest.begin(), rest.begin() + samples.size() * 2);
+  lc_player_put(&player, ring.data(), ring.size(),
+                samples.data(), samples.size());
 }
 
 void AudioPlayer::fill(int16_t* out, int wanted)
 {
   std::lock_guard<std::mutex> guard(lock);
-  const size_t frames = ring.size() / 2;
-  size_t count;
+  lc_player_take(&player, ring.data(), ring.size(), out, wanted * 2);
+  silent = player.ending && !player.playing ? silent + wanted : 0;
+}
 
-  if (!playing && used >= reserve)
-    playing = true;
-  count = playing ? std::min(used, (size_t)wanted) : 0;
-  for (size_t i = 0; i < count; i++)
-    memcpy(&out[i * 2], &ring[(readPos + i) % frames * 2], 4);
-  memset(&out[count * 2], 0, (wanted - count) * 4);
-  readPos = (readPos + count) % frames;
-  used -= count;
-  if (count < (size_t)wanted)
-    playing = false;
+bool AudioPlayer::idle()
+{
+  std::lock_guard<std::mutex> guard(lock);
+  return silent > longestSilence;
 }

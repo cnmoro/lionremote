@@ -50,6 +50,7 @@
 #include <rfb/VNCSConnectionST.h>
 #include <rfb/encodings.h>
 #ifdef HAVE_VIDEO
+#include <rfb/AudioSource.h>
 #include <rfb/VideoStream.h>
 #include <rdr/MemOutStream.h>
 #endif
@@ -85,6 +86,8 @@ VNCSConnectionST::VNCSConnectionST(VNCServerST* server_, network::Socket *s,
     videoEpoch(0), videoMinEpoch(0), videoLast(0),
 #endif
     idleTimer(this), fileTimer(this), fileBytes(0),
+    audioOffered(false), audioStarted(false), audioSource(nullptr),
+    audioTimer(this),
     pointerEventTime(0), clientHasCursor(false)
 {
 }
@@ -96,6 +99,8 @@ VNCSConnectionST::~VNCSConnectionST()
   if (!closeReason.empty())
     vlog.info(_("Closing %s: %s"), getPeerEndpoint(),
               closeReason.c_str());
+
+  enableAudio(false);
 
   // Release any keys the client still had pressed
   while (!pressedKeys.empty()) {
@@ -868,6 +873,79 @@ void VNCSConnectionST::setEncodings(int nEncodings, const int32_t* encodings)
     }));
     fileServer->hello();
   }
+
+#ifdef HAVE_VIDEO
+  if (!audioOffered && client.supportsEncoding(pseudoEncodingQEMUAudio) &&
+      rfb::Server::audio && server->getAudioSource() != nullptr) {
+    audioOffered = true;
+    writer()->writeQEMUAudio();
+  }
+#endif
+}
+
+void VNCSConnectionST::enableAudio(bool enable)
+{
+#ifdef HAVE_VIDEO
+  if (enable == (audioSource != nullptr))
+    return;
+
+  if (!enable) {
+    audioTimer.stop();
+    audioSource->remove(audioFeed.get());
+    audioSource = nullptr;
+    return;
+  }
+
+  if (!audioOffered || !rfb::Server::audio)
+    return;
+  if (!audioFeed)
+    audioFeed.reset(new AudioFeed);
+  audioSource = server->getAudioSource();
+  audioSource->add(audioFeed.get());
+  audioTimer.start(5);
+  vlog.info("Sending the sound of the desktop to %s", getPeerEndpoint());
+#else
+  (void)enable;
+#endif
+}
+
+void VNCSConnectionST::setAudioFormat(uint8_t format, uint8_t channels,
+                                      uint32_t rate)
+{
+#ifdef HAVE_VIDEO
+  if (!audioFeed)
+    audioFeed.reset(new AudioFeed);
+  if (!audioFeed->setFormat(format, channels, rate))
+    throw protocol_error(_("Unknown audio format"));
+#else
+  (void)format;
+  (void)channels;
+  (void)rate;
+#endif
+}
+
+void VNCSConnectionST::sendAudio()
+{
+#ifdef HAVE_VIDEO
+  std::vector<uint8_t> data;
+  bool active;
+
+  // It can wait where it is, and will be dropped there if that takes long
+  if (getSock()->outStream().hasBufferedData())
+    return;
+
+  active = audioFeed->take(&data);
+  if (!data.empty()) {
+    if (!audioStarted)
+      writer()->writeAudioBegin();
+    audioStarted = true;
+    writer()->writeAudioData(data.data(), data.size());
+  }
+  if (!active && audioStarted) {
+    writer()->writeAudioEnd();
+    audioStarted = false;
+  }
+#endif
 }
 
 void VNCSConnectionST::fileMessage(const uint8_t* data, size_t length)
@@ -889,6 +967,10 @@ void VNCSConnectionST::fileMessage(const uint8_t* data, size_t length)
 void VNCSConnectionST::handleTimeout(core::Timer* t)
 {
   try {
+    if (t == &audioTimer) {
+      sendAudio();
+      audioTimer.repeat();
+    }
     if (t == &fileTimer) {
       fileServer->poll();
       if (fileServer->busy())

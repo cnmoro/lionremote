@@ -28,6 +28,8 @@
 #endif
 
 #include <map>
+#include <memory>
+#include <string>
 
 #include <stdint.h>
 
@@ -37,6 +39,10 @@
 #include <rfb/PixelBuffer.h>
 
 #include <unixcommon.h>
+
+#ifdef HAVE_PULSE
+#include <PulseSource.h>
+#endif
 
 #include "vncInput.h"
 
@@ -105,6 +111,7 @@ public:
   void handleClipboardRequest() override;
   void handleClipboardAnnounce(bool available) override;
   void handleClipboardData(const char* data) override;
+  rfb::AudioSource* audioSource() override;
 
   // rfb::PixelBuffer callbacks
   void grabRegion(const core::Region& r) override;
@@ -121,6 +128,11 @@ private:
   rfb::VNCServer* server;
   std::list<network::SocketListener*> listeners;
   uint8_t* shadowFramebuffer;
+
+#ifdef HAVE_PULSE
+  // Programs in this desktop play here
+  std::unique_ptr<PulseSource> sound;
+#endif
 
   rfb::SConnection* pendingQuery;
   core::Timer queryConnectTimer;

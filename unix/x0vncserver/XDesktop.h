@@ -34,6 +34,10 @@
 
 #include "XSelection.h"
 
+#ifdef HAVE_PULSE
+#include <PulseSource.h>
+#endif
+
 class Geometry;
 class XPixelBuffer;
 
@@ -70,6 +74,9 @@ public:
   void handleClipboardRequest() override;
   void handleClipboardAnnounce(bool available) override;
   void handleClipboardData(const char* data) override;
+#ifdef HAVE_PULSE
+  rfb::AudioSource* audioSource() override { return &sound; }
+#endif
 
   // -=- XSelectionHandler interface
   void handleXSelectionAnnounce(bool available) override;
@@ -83,6 +90,9 @@ public:
   void queryRejected() override;
 
 protected:
+#ifdef HAVE_PULSE
+  PulseSource sound;
+#endif
   Display* dpy;
   Geometry* geometry;
   XPixelBuffer* pb;

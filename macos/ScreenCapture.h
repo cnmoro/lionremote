@@ -15,6 +15,7 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -23,8 +24,10 @@
 class ScreenCapture {
 public:
   // notify is called on a thread of ScreenCaptureKit for every new frame
+  // and sound for everything the computer plays, as 48 kHz stereo
+  typedef std::function<void(const int16_t*, size_t)> Sound;
   ScreenCapture(CGDirectDisplayID display, int width, int height, int fps,
-                const std::function<void()>& notify);
+                const std::function<void()>& notify, const Sound& sound);
   ~ScreenCapture();
 
   int width() const { return width_; }
@@ -39,11 +42,14 @@ public:
 
   // Called from the delegate
   void frame(const uint8_t* src, size_t stride, int w, int h);
+  void heard(const float* left, const float* right, size_t frames);
   void stopped() { failed_ = true; notify(); }
 
 private:
   int width_, height_;
   std::function<void()> notify;
+  Sound sound;
+  std::vector<int16_t> samples;
   std::atomic<bool> failed_;
 
   std::mutex mutex;

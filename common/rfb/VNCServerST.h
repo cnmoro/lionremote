@@ -35,6 +35,7 @@
 
 namespace rfb {
 
+  class AudioSource;
   class VNCSConnectionST;
   class ComparingUpdateTracker;
   class ListConnInfo;
@@ -115,6 +116,7 @@ namespace rfb {
     const Cursor* getCursor() const { return cursor; }
     const core::Point& getCursorPos() const { return cursorPos; }
     const char* getName() const { return name.c_str(); }
+    AudioSource* getAudioSource() const;
     unsigned getLEDState() const { return ledState; }
     bool isDesktopReady() const { return desktopStarted; }
 

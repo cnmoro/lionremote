@@ -17,10 +17,21 @@
 #include <core/Timer.h>
 
 #include <rfb/PixelBuffer.h>
+#include <rfb/AudioSource.h>
 #include <rfb/SDesktop.h>
 
 #include "MacInput.h"
 #include "ScreenCapture.h"
+
+// Comes along with the picture, so there is nothing to start
+class MacSound : public rfb::AudioSource {
+public:
+  void put(const int16_t* samples, size_t frames)
+    { captured(samples, frames); }
+protected:
+  void start() override {}
+  void stop() override {}
+};
 
 class MacDesktop : public rfb::SDesktop, public core::Timer::Callback {
 public:
@@ -40,6 +51,7 @@ public:
   void handleClipboardRequest() override;
   void handleClipboardAnnounce(bool available) override;
   void handleClipboardData(const char* data) override;
+  rfb::AudioSource* audioSource() override { return &sound; }
 
   void handleTimeout(core::Timer* t) override;
 
@@ -57,6 +69,7 @@ private:
   int width, height;
 
   std::unique_ptr<rfb::ManagedPixelBuffer> pb;
+  MacSound sound;
   std::unique_ptr<ScreenCapture> capture;
   std::unique_ptr<MacInput> input;
 

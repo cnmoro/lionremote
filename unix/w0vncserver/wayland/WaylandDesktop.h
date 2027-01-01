@@ -24,6 +24,10 @@
 
 #include <rfb/SDesktop.h>
 
+#ifdef HAVE_PULSE
+#include <PulseSource.h>
+#endif
+
 namespace rfb { class VNCServer; }
 
 namespace wayland {
@@ -57,6 +61,9 @@ public:
   virtual void handleClipboardRequest() override;
   virtual void handleClipboardAnnounce(bool available) override;
   virtual void handleClipboardData(const char* data) override;
+#ifdef HAVE_PULSE
+  rfb::AudioSource* audioSource() override { return &sound; }
+#endif
 
   // Check if necessary wayland protocols are available
   static bool available();
@@ -66,6 +73,9 @@ private:
 
 protected:
   rfb::VNCServer* server;
+#ifdef HAVE_PULSE
+  PulseSource sound;
+#endif
 
 private:
   uint16_t oldButtonMask;

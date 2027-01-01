@@ -16,6 +16,8 @@
 #include <mutex>
 #include <vector>
 
+#include <lioncore.h>
+
 struct AAudioStreamStruct;
 
 // Plays 48 kHz 16 bit stereo, which is what CConnection asks the server for
@@ -31,6 +33,7 @@ public:
 
   // Called by AAudio, in a thread of its own
   void fill(int16_t* out, int frames);
+  bool idle();
   void lost() { broken = true; }
 
 private:
@@ -41,10 +44,11 @@ private:
   std::atomic<bool> broken;
 
   std::mutex lock;
+  lioncore_Player player;
   std::vector<int16_t> ring;      // both channels of every frame
-  size_t readPos, used;
-  bool playing;
+  std::vector<int16_t> samples;
   std::vector<uint8_t> rest;      // of a frame that was cut in two
+  unsigned silent;                // since the end of the last stream
 };
 
 #endif

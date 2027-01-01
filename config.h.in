@@ -15,6 +15,7 @@
 #cmakedefine HAVE_XTEST
 
 #cmakedefine HAVE_AUDIO
+#cmakedefine HAVE_PULSE
 
 #cmakedefine HAVE_VIDEO
 

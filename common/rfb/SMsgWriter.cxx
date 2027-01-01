@@ -32,6 +32,7 @@
 #include <rdr/ZlibOutStream.h>
 
 #include <rfb/msgTypes.h>
+#include <rfb/qemuTypes.h>
 #include <rfb/fenceTypes.h>
 #include <rfb/clipboardTypes.h>
 #include <rfb/ClientParams.h>
@@ -53,7 +54,7 @@ SMsgWriter::SMsgWriter(ClientParams* client_, rdr::OutStream* os_)
     nRectsInUpdate(0), nRectsInHeader(0),
     needSetDesktopName(false), needCursor(false),
     needCursorPos(false), needLEDState(false),
-    needQEMUKeyEvent(false), needExtMouseButtonsEvent(false)
+    needQEMUKeyEvent(false), needQEMUAudio(false), needExtMouseButtonsEvent(false)
 {
 }
 
@@ -329,6 +330,40 @@ void SMsgWriter::writeQEMUKeyEvent()
   needQEMUKeyEvent = true;
 }
 
+void SMsgWriter::writeQEMUAudio()
+{
+  if (!client->supportsEncoding(pseudoEncodingQEMUAudio))
+    throw std::logic_error("Client does not support QEMU audio");
+
+  needQEMUAudio = true;
+}
+
+void SMsgWriter::writeAudioBegin()
+{
+  startMsg(msgTypeQEMUServerMessage);
+  os->writeU8(qemuAudio);
+  os->writeU16(msgFromQemuAudioBegin);
+  endMsg();
+}
+
+void SMsgWriter::writeAudioEnd()
+{
+  startMsg(msgTypeQEMUServerMessage);
+  os->writeU8(qemuAudio);
+  os->writeU16(msgFromQemuAudioEnd);
+  endMsg();
+}
+
+void SMsgWriter::writeAudioData(const uint8_t* data, size_t length)
+{
+  startMsg(msgTypeQEMUServerMessage);
+  os->writeU8(qemuAudio);
+  os->writeU16(msgFromQemuAudioData);
+  os->writeU32(length);
+  os->writeBytes(data, length);
+  endMsg();
+}
+
 void SMsgWriter::writeExtendedMouseButtonsSupport()
 {
   if (!client->supportsEncoding(pseudoEncodingExtendedMouseButtons))
@@ -348,6 +383,8 @@ bool SMsgWriter::needFakeUpdate()
   if (needLEDState)
     return true;
   if (needQEMUKeyEvent)
+    return true;
+  if (needQEMUAudio)
     return true;
   if (needExtMouseButtonsEvent)
     return true;
@@ -398,6 +435,8 @@ void SMsgWriter::writeFramebufferUpdateStart(int nRects)
     if (needLEDState)
       nRects++;
     if (needQEMUKeyEvent)
+      nRects++;
+    if (needQEMUAudio)
       nRects++;
     if (needExtMouseButtonsEvent)
       nRects++;
@@ -547,6 +586,11 @@ void SMsgWriter::writePseudoRects()
   if (needQEMUKeyEvent) {
     writeQEMUKeyEventRect();
     needQEMUKeyEvent = false;
+  }
+
+  if (needQEMUAudio) {
+    writeQEMUAudioRect();
+    needQEMUAudio = false;
   }
 
   if (needExtMouseButtonsEvent) {
@@ -784,6 +828,20 @@ void SMsgWriter::writeQEMUKeyEventRect()
   os->writeU16(0);
   os->writeU16(0);
   os->writeU32(pseudoEncodingQEMUKeyEvent);
+}
+
+void SMsgWriter::writeQEMUAudioRect()
+{
+  if (!client->supportsEncoding(pseudoEncodingQEMUAudio))
+    throw std::logic_error("Client does not support QEMU audio");
+  if (++nRectsInUpdate > nRectsInHeader && nRectsInHeader)
+    throw std::logic_error("SMsgWriter::writeQEMUAudioRect: nRects out of sync");
+
+  os->writeS16(0);
+  os->writeS16(0);
+  os->writeU16(0);
+  os->writeU16(0);
+  os->writeU32(pseudoEncodingQEMUAudio);
 }
 
 void SMsgWriter::writeExtendedMouseButtonsRect()

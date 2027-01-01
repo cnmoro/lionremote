@@ -514,6 +514,9 @@ bool SMsgReader::readQEMUMessage()
   case qemuExtendedKeyEvent:
     ret = readQEMUKeyEvent();
     break;
+  case qemuAudio:
+    ret = readQEMUAudio();
+    break;
   default:
     throw protocol_error(
       core::format(_("Unknown QEMU submessage type %d"), subType));
@@ -525,6 +528,34 @@ bool SMsgReader::readQEMUMessage()
   } else {
     is->clearRestorePoint();
     return true;
+  }
+}
+
+bool SMsgReader::readQEMUAudio()
+{
+  int operation;
+
+  if (!is->hasData(2))
+    return false;
+
+  operation = is->readU16();
+  switch (operation) {
+  case msgToQemuEnableAudio:
+  case msgToQemuDisableAudio:
+    handler->enableAudio(operation == msgToQemuEnableAudio);
+    return true;
+  case msgToQemuSetAudioFormat: {
+    if (!is->hasData(1 + 1 + 4))
+      return false;
+    uint8_t format = is->readU8();
+    uint8_t channels = is->readU8();
+    uint32_t rate = is->readU32();
+    handler->setAudioFormat(format, channels, rate);
+    return true;
+  }
+  default:
+    throw protocol_error(
+      core::format(_("Unknown QEMU audio operation %d"), operation));
   }
 }
 

@@ -85,7 +85,10 @@ void MacDesktop::open()
     char c = 0;
     // A full pipe is fine, that wakes up the main loop as well
     (void)!write(fd, &c, 1);
-  }));
+  }, rfb::Server::audio ?
+    ScreenCapture::Sound([this](const int16_t* samples, size_t frames) {
+      sound.put(samples, frames);
+    }) : ScreenCapture::Sound()));
 
   std::unique_ptr<rfb::ManagedPixelBuffer> old = std::move(pb);
   pb.reset(new rfb::ManagedPixelBuffer(bgrx, width, height));

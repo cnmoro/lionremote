@@ -28,6 +28,7 @@ add_library(rfb_win32 STATIC
   SocketManager.cxx
   TsSessions.cxx
   VirtualDisplay.cxx
+  WasapiSource.cxx
   Win32Util.cxx
   WMCursor.cxx
   WMHooks.cxx
@@ -44,4 +45,4 @@ target_include_directories(rfb_win32 PUBLIC ${CMAKE_SOURCE_DIR}/win)
 
 target_link_libraries(rfb_win32 PRIVATE rfbserver rfb network rdr core)
 target_link_libraries(rfb_win32 PRIVATE user32.lib comctl32.lib wtsapi32.lib version.lib
-                      d3d11.lib)
+                      d3d11.lib ole32.lib)

@@ -39,6 +39,8 @@
 #include <rfb/VideoUdp.h>
 
 namespace rfb {
+  class AudioFeed;
+  class AudioSource;
   class VNCServerST;
   class FileServer;
 #ifdef HAVE_VIDEO
@@ -159,6 +161,9 @@ namespace rfb {
     void supportsLEDState() override;
     void setEncodings(int nEncodings, const int32_t* encodings) override;
     void fileMessage(const uint8_t* data, size_t length) override;
+    void enableAudio(bool enable) override;
+    void setAudioFormat(uint8_t format, uint8_t channels,
+                        uint32_t rate) override;
 
     // Timer callbacks
     void handleTimeout(core::Timer* t) override;
@@ -166,6 +171,7 @@ namespace rfb {
     // Internal methods
 
     bool filesAllowed();
+    void sendAudio();
 
     bool isShiftPressed();
 
@@ -253,6 +259,13 @@ namespace rfb {
     unsigned fileBytes;
     struct timeval lastFileData;
     unsigned streamPosition();
+
+    bool audioOffered, audioStarted;
+    AudioSource* audioSource;       // while the client listens
+#ifdef HAVE_VIDEO
+    std::unique_ptr<AudioFeed> audioFeed;
+#endif
+    core::Timer audioTimer;
 
     time_t pointerEventTime;
     core::Point pointerEventPos;

@@ -77,3 +77,41 @@ pub fn c_phase_init(mut p: lioncore.Phase) { p = lioncore.phase_new() }
 pub fn c_phase_align(mut p: lioncore.Phase, due: f64, refresh: f64, period: f64) -> f64 {
     lioncore.phase_align(mut p, due, refresh, period)
 }
+
+@export("lc_sound_join")
+pub fn c_sound_join(left: [f32], right: [f32], mut out: [i16]) { lioncore.sound_join(left, right, mut out) }
+
+@export("lc_feed_init")
+pub fn c_feed_init(mut f: lioncore.Feed) { f = lioncore.feed_new() }
+
+@export("lc_feed_format")
+pub fn c_feed_format(mut f: lioncore.Feed, format: u32, channels: u32, rate: u32) -> bool {
+    lioncore.feed_format(mut f, format, channels, rate)
+}
+
+@export("lc_feed_put")
+pub fn c_feed_put(mut f: lioncore.Feed, mut ring: [i16], data: [i16]) { lioncore.feed_put(mut f, mut ring, data) }
+
+@export("lc_feed_take")
+pub fn c_feed_take(mut f: lioncore.Feed, ring: [i16], mut out: [u8]) -> u64 {
+    lioncore.feed_take(mut f, ring, mut out)
+}
+
+@export("lc_player_init")
+pub fn c_player_init(mut p: lioncore.Player) { p = lioncore.player_new() }
+
+@export("lc_player_begin")
+pub fn c_player_begin(mut p: lioncore.Player) { lioncore.player_begin(mut p) }
+
+@export("lc_player_end")
+pub fn c_player_end(mut p: lioncore.Player) { lioncore.player_end(mut p) }
+
+@export("lc_player_put")
+pub fn c_player_put(mut p: lioncore.Player, mut ring: [i16], data: [i16]) {
+    lioncore.player_put(mut p, mut ring, data)
+}
+
+@export("lc_player_take")
+pub fn c_player_take(mut p: lioncore.Player, ring: [i16], mut out: [i16]) {
+    lioncore.player_take(mut p, ring, mut out)
+}

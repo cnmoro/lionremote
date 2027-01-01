@@ -39,6 +39,7 @@
 #include <rfb_win32/DeviceFrameBuffer.h>
 #include <rfb_win32/DeviceContext.h>
 #include <rfb_win32/VirtualDisplay.h>
+#include <rfb_win32/WasapiSource.h>
 
 namespace rfb {
 
@@ -83,6 +84,7 @@ namespace rfb {
       void handleClipboardRequest() override;
       void handleClipboardAnnounce(bool available) override;
       void handleClipboardData(const char* data) override;
+      AudioSource* audioSource() override { return &sound; }
       void pointerEvent(const core::Point& pos,
                         uint16_t buttonmask) override;
       void keyEvent(uint32_t keysym, uint32_t keycode, bool down) override;
@@ -131,6 +133,7 @@ namespace rfb {
       bool checkLedState();
 
       VNCServer* server;
+      WasapiSource sound;
 
       // -=- Display pixel buffer
       DeviceFrameBuffer* pb;

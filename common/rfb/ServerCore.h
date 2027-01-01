@@ -38,6 +38,7 @@ namespace rfb {
     static core::IntParameter compareFB;
     static core::IntParameter frameRate;
     static core::BoolParameter fileTransfer;
+    static core::BoolParameter audio;
 #ifdef HAVE_VIDEO
     static core::BoolParameter video;
     static core::BoolParameter videoUdp;

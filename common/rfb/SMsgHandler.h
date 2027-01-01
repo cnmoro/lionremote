@@ -67,6 +67,12 @@ namespace rfb {
                                   const size_t* lengths,
                                   const uint8_t* const* data) = 0;
 
+    // The client wants to hear the desktop, or not anymore. The format
+    // comes first, with the values of qemuTypes.h.
+    virtual void enableAudio(bool /*enable*/) {}
+    virtual void setAudioFormat(uint8_t /*format*/, uint8_t /*channels*/,
+                                uint32_t /*rate*/) {}
+
     // See FileTransfer.h
     virtual void fileMessage(const uint8_t* /*data*/, size_t /*length*/) {}
 

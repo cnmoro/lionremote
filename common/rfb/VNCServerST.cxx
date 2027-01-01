@@ -407,6 +407,11 @@ void VNCServerST::setScreenLayout(const ScreenSet& layout)
     (*ci)->screenLayoutChangeOrClose(reasonServer);
 }
 
+AudioSource* VNCServerST::getAudioSource() const
+{
+  return desktop->audioSource();
+}
+
 void VNCServerST::requestClipboard()
 {
   if (!rfb::Server::acceptCutText)

@@ -1,0 +1,307 @@
+/// Everything between the sound card of one computer and that of the other.
+///
+/// Sound is stereo with 48000 frames a second, and a frame has one sample per side. It waits in a
+/// ring that the caller owns, whose length is that of `ring` in frames. Positions only ever grow,
+/// and where they are in the ring is what remains after a division.
+namespace lioncore
+
+/// A frame between two others, as a low-pass filter sees it. `pos` is the frame before, `frac`
+/// how far it is to the next one, and `cutoff` what to keep of the frequencies.
+///
+/// It is a sinc with 16 taps under a Hann window. Both are waves with a fixed step, so those are
+/// turned instead of calculated anew.
+priv fn between(ring: [i16], first: u64, end: u64, pos: u64, frac: f64, cutoff: f64) -> (f64, f64) {
+    let frames = ring.len() / 2
+    let pi = 3.141592653589793
+    let start = frac + 7.0
+    let (s_step, c_step) = (std.f64.sin(pi * cutoff), std.f64.cos(pi * cutoff))
+    let (ws_step, wc_step) = (std.f64.sin(pi / 8.0), std.f64.cos(pi / 8.0))
+    let s = std.f64.sin(pi * cutoff * start)
+    let c = std.f64.cos(pi * cutoff * start)
+    let ws = std.f64.sin(pi * start / 8.0)
+    let wc = std.f64.cos(pi * start / 8.0)
+    let left = 0.0f64
+    let right = 0.0f64
+    for k in 0..16u64 {
+        let d = start - k.to_f64()
+        let near = d < 0.000001 && d > -0.000001
+        let wave = if near { cutoff } else { s / (pi * d) }
+        let weight = wave * (0.5 + 0.5 * wc)
+        if pos + k >= first + 7 && pos + k < end + 7 {
+            let i = (pos + k - 7) % frames
+            left += ring[2 * i].to_f64() * weight
+            right += ring[2 * i + 1].to_f64() * weight
+        }
+        let s2 = s * c_step - c * s_step
+        c = c * c_step + s * s_step
+        s = s2
+        let ws2 = ws * wc_step - wc * ws_step
+        wc = wc * wc_step + ws * ws_step
+        ws = ws2
+    }
+    (left, right)
+}
+
+priv fn to_sample(v: f64) -> i16 { std.f64.round(std.f64.clamp(v, -32768.0, 32767.0)).to_i16() }
+
+/// Puts separate sides with samples from -1 to 1 together.
+pub fn sound_join(left: [f32], right: [f32], mut out: [i16]) {
+    for i in 0..left.len() {
+        out[2 * i] = to_sample(left[i].to_f64() * 32767.0)
+        out[2 * i + 1] = to_sample(right[i].to_f64() * 32767.0)
+    }
+}
+
+/// What one client of the server gets to hear, in the format it asked for.
+///
+/// Silence isn't sent. That saves the network something, and lets the client start over with a
+/// short delay.
+@repr(C)
+@derive(Copy)
+pub struct Feed {
+    pub written: u64
+    pub read: u64
+    pub frac: f64
+    /// How long there has been silence, in frames.
+    pub quiet: u64
+    pub rate: f64
+    /// As QEMU numbers them: U8, S8, U16, S16, U32 and S32.
+    pub format: u32
+    pub channels: u32
+    /// 1 while there is something to hear.
+    pub active: u32
+    pub skipped: u32
+}
+
+pub fn feed_new() -> Feed {
+    Feed { written: 0, read: 0, frac: 0.0, quiet: 0, rate: 48000.0, format: 3, channels: 2, active: 0, skipped: 0 }
+}
+
+/// Returns false for a format that makes no sense.
+pub fn feed_format(mut f: Feed, format: u32, channels: u32, rate: u32) -> bool {
+    if format > 5 || channels < 1 || channels > 2 || rate < 8000 || rate > 96000 { return false }
+    f.format = format
+    f.channels = channels
+    f.rate = rate.to_f64()
+    f.frac = 0.0
+    true
+}
+
+pub fn feed_put(mut f: Feed, mut ring: [i16], data: [i16]) {
+    let frames = ring.len() / 2
+    let n = std.num.min(data.len() / 2, frames)
+    let loud = false
+    for i in 0..2 * n {
+        if data[i] > 1 || data[i] < -1 { loud = true }
+    }
+    if f.active == 0 {
+        if !loud { return }
+        f.active = 1
+        f.read = f.written
+        f.frac = 0.0
+    }
+    f.quiet = if loud { 0 } else { f.quiet + n }
+    for i in 0..n {
+        let at = (f.written + i) % frames
+        ring[2 * at] = data[2 * i]
+        ring[2 * at + 1] = data[2 * i + 1]
+    }
+    f.written += n
+    if f.written - f.read > frames { f.read = f.written - frames }
+}
+
+priv fn store(v: f64, format: u32, mut out: [u8], at: u64) -> u64 {
+    let s = to_sample(v).to_i32() + if format % 2 == 0 { 32768 } else { 0 }
+    let low = (s & 255).to_u8()
+    let high = (s >> 8 & 255).to_u8()
+    if format < 2 {
+        out[at] = high
+        return at + 1
+    }
+    let wide = if format < 4 { at } else { at + 2 }
+    if format >= 4 {
+        out[at] = 0
+        out[at + 1] = 0
+    }
+    out[wide] = low
+    out[wide + 1] = high
+    wide + 2
+}
+
+/// Fills `out` with what there is, and returns how many bytes that is.
+pub fn feed_take(mut f: Feed, ring: [i16], mut out: [u8]) -> u64 {
+    if f.active == 0 { return 0 }
+    let frames = ring.len() / 2
+    // The network can't keep up. Sound that is late is worse than a gap.
+    if f.written - f.read > 7200 {
+        f.read = f.written - 960
+        f.skipped += 1
+    }
+    let width = if f.format < 2 { 1u64 } else { if f.format < 4 { 2u64 } else { 4u64 } }
+    let size = width * f.channels.to_u64()
+    let same = f.rate == 48000.0
+    let step = 48000.0 / f.rate
+    let cutoff = std.f64.min(1.0, f.rate / 48000.0)
+    let ahead = if same { 0u64 } else { 8u64 }
+    let oldest = if f.written > frames { f.written - frames } else { 0u64 }
+    let at = 0u64
+    while f.read + ahead < f.written && at + size <= out.len() {
+        let i = f.read % frames
+        let (l, r) = if same {
+            (ring[2 * i].to_f64(), ring[2 * i + 1].to_f64())
+        } else {
+            between(ring, oldest, f.written, f.read, f.frac, cutoff)
+        }
+        if f.channels == 2 {
+            at = store(l, f.format, mut out, at)
+            at = store(r, f.format, mut out, at)
+        } else {
+            at = store((l + r) * 0.5, f.format, mut out, at)
+        }
+        let next = f.frac + step
+        let whole = std.f64.floor(next)
+        f.read += whole.to_u64()
+        f.frac = next - whole
+    }
+    if f.quiet > 48000 {
+        f.active = 0
+        f.quiet = 0
+    }
+    at
+}
+
+/// Plays what comes from the network, as soon as that is possible without gaps.
+///
+/// Sound arrives in bunches, while the sound card takes it at a steady pace. So some of it has to
+/// wait. How much is learned from how low the supply gets: that should be a little above nothing.
+/// The clocks of both sides never agree either. Both are solved by playing a tiny bit faster or
+/// slower, by half a percent at most, which nobody hears.
+@repr(C)
+@derive(Copy)
+pub struct Player {
+    pub written: u64
+    pub read: u64
+    pub frac: f64
+    pub rate: f64
+    /// The lowest the supply should get, and how much is needed to begin, in frames.
+    pub margin: f64
+    pub start: f64
+    /// The supply since the last look at it.
+    pub low: f64
+    pub high: f64
+    pub window: u64
+    /// Frames played since the last silence.
+    pub since: u64
+    pub playing: u32
+    /// 1 when no more will come, and running dry is no surprise.
+    pub ending: u32
+    pub gaps: u32
+    pub skipped: u32
+}
+
+pub fn player_new() -> Player {
+    Player {
+        written: 0, read: 0, frac: 0.0, rate: 1.0, margin: 240.0, start: 1440.0, low: 1000000.0, high: 0.0,
+        window: 0, since: 0, playing: 0, ending: 0, gaps: 0, skipped: 0,
+    }
+}
+
+/// Another stream begins. What was learned about the network stays.
+pub fn player_begin(mut p: Player) {
+    p.read = p.written
+    p.frac = 0.0
+    p.rate = 1.0
+    p.playing = 0
+    p.ending = 0
+}
+
+pub fn player_end(mut p: Player) { p.ending = 1 }
+
+pub fn player_put(mut p: Player, mut ring: [i16], data: [i16]) {
+    let frames = ring.len() / 2
+    let n = std.num.min(data.len() / 2, frames)
+    for i in 0..n {
+        let at = (p.written + i) % frames
+        ring[2 * at] = data[2 * i]
+        ring[2 * at + 1] = data[2 * i + 1]
+    }
+    p.written += n
+    // Far behind, which playing faster would take too long to make up for
+    if (p.written - p.read).to_f64() > std.f64.min(p.start + 9600.0, frames.to_f64()) {
+        p.read = p.written - std.num.min(p.start.to_u64(), p.written)
+        p.frac = 0.0
+        p.since = 0
+        p.skipped += 1
+    }
+}
+
+/// Once per second: what the supply was like, and what follows from that.
+priv fn player_look(mut p: Player) {
+    let excess = p.low - p.margin
+    let most = if excess > 1440.0 { 0.01 } else { 0.005 }
+    p.rate = if excess < 48.0 && excess > -48.0 {
+        1.0
+    } else {
+        1.0 + std.f64.clamp(excess / 240000.0, 0.0 - most, most)
+    }
+    p.start = std.f64.clamp(p.start + (p.margin + p.high - p.low - p.start) * 0.1, 480.0, 7200.0)
+    p.margin = std.f64.max(p.margin - 4.0, 240.0)
+    p.low = 1000000.0
+    p.high = 0.0
+    p.window = 0
+}
+
+/// Fills `out`, with silence where there is nothing.
+pub fn player_take(mut p: Player, ring: [i16], mut out: [i16]) {
+    let n = out.len() / 2
+    let frames = ring.len() / 2
+    let level = (p.written - p.read).to_f64() - p.frac
+    if p.playing == 0 && (level >= p.start || (p.ending == 1 && level > 8.0)) {
+        p.playing = 1
+        p.since = 0
+        p.low = 1000000.0
+        p.high = 0.0
+        p.window = 0
+    }
+    let done = 0u64
+    if p.playing == 1 {
+        let need = n.to_f64() * p.rate + 8.0
+        p.low = std.f64.min(p.low, level - need)
+        p.high = std.f64.max(p.high, level)
+        p.window += n
+        // Going silent at once would be a click
+        let dry = level < need
+        let last = if dry { std.f64.floor(std.f64.max(level - 8.0, 0.0) / p.rate).to_u64() } else { n }
+        let oldest = if p.written > frames { p.written - frames } else { 0u64 }
+        while done < last && p.read + 8 < p.written {
+            let i = p.read % frames
+            let (l, r) = if p.rate == 1.0 && p.frac == 0.0 {
+                (ring[2 * i].to_f64(), ring[2 * i + 1].to_f64())
+            } else {
+                between(ring, oldest, p.written, p.read, p.frac, 1.0)
+            }
+            let up = std.f64.min(1.0, (p.since + 1).to_f64() / 64.0)
+            let down = if dry { std.f64.min(1.0, (last - done).to_f64() / 64.0) } else { 1.0 }
+            out[2 * done] = to_sample(l * up * down)
+            out[2 * done + 1] = to_sample(r * up * down)
+            let next = p.frac + p.rate
+            let whole = std.f64.floor(next)
+            p.read += whole.to_u64()
+            p.frac = next - whole
+            p.since += 1
+            done += 1
+        }
+        if dry {
+            p.playing = 0
+            p.rate = 1.0
+            if p.ending == 0 {
+                p.gaps += 1
+                p.margin = std.f64.min(p.margin + 240.0, 2880.0)
+                p.start = std.f64.min(p.start * 1.25 + 240.0, 7200.0)
+            }
+        } else {
+            if p.window >= 48000 { player_look(mut p) }
+        }
+    }
+    for i in 2 * done..2 * n { out[i] = 0 }
+}

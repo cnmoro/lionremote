@@ -25,6 +25,10 @@
 
 #include <rfb/SDesktop.h>
 
+#ifdef HAVE_PULSE
+#include <PulseSource.h>
+#endif
+
 class PipeWirePixelBuffer;
 class Clipboard;
 
@@ -52,12 +56,18 @@ public:
   void handleClipboardRequest() override;
   void handleClipboardAnnounce(bool available) override;
   void handleClipboardData(const char* data) override;
+#ifdef HAVE_PULSE
+  rfb::AudioSource* audioSource() override { return &sound; }
+#endif
 
   // Check if portals implementations are available
   static bool available();
 
 protected:
   rfb::VNCServer* server;
+#ifdef HAVE_PULSE
+  PulseSource sound;
+#endif
 
   RemoteDesktop* remoteDesktop;
   Clipboard* clipboard;

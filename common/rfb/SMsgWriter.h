@@ -101,6 +101,14 @@ namespace rfb {
     // And QEMU keyboard event handshake
     void writeQEMUKeyEvent();
 
+    // And that there is sound to be heard
+    void writeQEMUAudio();
+
+    // The sound itself, between a begin and an end
+    void writeAudioBegin();
+    void writeAudioEnd();
+    void writeAudioData(const uint8_t* data, size_t length);
+
     // let the client know we support extended mouse button support
     void writeExtendedMouseButtonsSupport();
 
@@ -159,6 +167,7 @@ namespace rfb {
     void writeSetVMwareCursorPositionRect(int hotspotX, int hotspotY);
     void writeLEDStateRect(uint8_t state);
     void writeQEMUKeyEventRect();
+    void writeQEMUAudioRect();
     void writeExtendedMouseButtonsRect();
 
     ClientParams* client;
@@ -172,6 +181,7 @@ namespace rfb {
     bool needCursorPos;
     bool needLEDState;
     bool needQEMUKeyEvent;
+    bool needQEMUAudio;
     bool needExtMouseButtonsEvent;
 
     typedef struct {

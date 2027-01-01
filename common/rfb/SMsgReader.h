@@ -58,6 +58,7 @@ namespace rfb {
 
     bool readQEMUMessage();
     bool readQEMUKeyEvent();
+    bool readQEMUAudio();
     bool readFileMessage();
 
   private:
