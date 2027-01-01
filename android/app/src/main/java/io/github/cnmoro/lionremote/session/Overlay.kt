@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -91,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import io.github.cnmoro.lionremote.R
 import io.github.cnmoro.lionremote.core.Settings
 import io.github.cnmoro.lionremote.core.TouchMode
+import io.github.cnmoro.lionremote.devices.DevicesScreen
 import io.github.cnmoro.lionremote.files.FilesScreen
 import io.github.cnmoro.lionremote.ui.ControlOptions
 import io.github.cnmoro.lionremote.ui.KeyboardOptions as KeyboardSection
@@ -122,6 +124,7 @@ fun Overlay(activity: SessionActivity, session: Session) {
             Panel.FILES -> FilesScreen(session.transfers, activity::pickFiles) {
                 activity.panel = Panel.NONE
             }
+            Panel.DEVICES -> DevicesScreen(session.devices) { activity.panel = Panel.NONE }
         }
     }
     when (val q = session.question) {
@@ -354,6 +357,7 @@ private fun Actions(activity: SessionActivity, session: Session) {
                  R.string.full_screen, activity.full,
                  then { activity.fullScreen(!activity.full) })
             Tile(m, Icons.Default.Folder, R.string.files) { activity.panel = Panel.FILES }
+            Tile(m, Icons.Default.Usb, R.string.devices) { activity.panel = Panel.DEVICES }
             Tile(m, Icons.Default.ContentPaste, R.string.paste, onClick = then(session::typeClipboard))
             Tile(m, Icons.Default.LockReset, R.string.ctrl_alt_del,
                  onClick = then { session.tapKeys(Keys.CTRL, Keys.ALT, Keys.DELETE) })

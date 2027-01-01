@@ -88,7 +88,7 @@ jobs:
       - uses: ./.github/actions/blood
       - name: Dependencies
         run: |
-          brew install fltk@1.3 pixman jpeg-turbo gnutls nettle gmp gettext \
+          brew install fltk@1.3 pixman jpeg-turbo gnutls nettle gmp gettext libusb \
             googletest meson ninja dylibbundler
           brew link --force fltk@1.3
       - uses: actions/cache@v5
@@ -104,7 +104,8 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
             -DCMAKE_PREFIX_PATH="$(brew --prefix jpeg-turbo);$(brew --prefix)" \
-            -DFFMPEG_DIR="$PWD/deps" -DENABLE_AUDIO=AUTO -DBUILD_VIEWER=ON
+            -DFFMPEG_DIR="$PWD/deps" -DENABLE_AUDIO=AUTO -DENABLE_DEVICES=ON \
+            -DBUILD_VIEWER=ON
           ninja -k 0 -C build
           ctest --test-dir build/tests/unit --output-on-failure
       - name: Package
@@ -180,7 +181,8 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DLIONCORE_DIR="$(cygpath -m "$PWD/engine/${{ matrix.arch }}")" \
-            -DFFMPEG_DIR="$(cygpath -m "$PWD/deps")" -DBUILD_VIEWER=ON
+            -DFFMPEG_DIR="$(cygpath -m "$PWD/deps")" -DENABLE_DEVICES=ON \
+            -DBUILD_VIEWER=ON
           # The tests are run during the build to find out their names
           mkdir -p build/tests/unit
           cp engine/${{ matrix.arch }}/lioncore.dll build/tests/unit/

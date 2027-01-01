@@ -125,6 +125,12 @@
     <string name="got_it">Got it</string>
     <string name="k_hide">Hide keyboard</string>
     <string name="k_win_help">Hold a modifier to lock it</string>
+    <string name="devices">USB devices</string>
+    <string name="devices_help">What is switched on here is used by the server, and not by the phone.</string>
+    <string name="devices_empty">Nothing is plugged into the phone. Most devices need an OTG adapter.</string>
+    <string name="devices_none">This server doesn’t offer USB devices. It has to be LionRemote 1.5 or newer, and the Devices setting has to be on.</string>
+    <string name="device_used">Used on the server</string>
+    <string name="device_starting">Connecting…</string>
     <string name="files_none">This server doesn’t offer files. It has to be LionRemote 1.1 or newer.</string>
     <string name="upload">Send files</string>
     <string name="download">Download</string>

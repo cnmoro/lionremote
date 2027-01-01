@@ -12,9 +12,11 @@
 #include <config.h>
 #endif
 
+#include <fcntl.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <map>
 #include <thread>
@@ -141,6 +143,8 @@ public:
     mFileDone = env_->GetMethodID(c, "onFileDone", "(ILjava/lang/String;)V");
     mFileChanged = env_->GetMethodID(c, "onFileChanged", "(Ljava/lang/String;)V");
     mFileJobs = env_->GetMethodID(c, "onFileJobs", "([J[Ljava/lang/String;)V");
+    mDevices = env_->GetMethodID(c, "onDevices",
+      "(ILjava/lang/String;[Ljava/lang/String;[I[Ljava/lang/String;)V");
   }
 
   ~JavaEvents()
@@ -290,6 +294,31 @@ public:
     env->CallVoidMethod(object, mFileChanged, toJava(env, path));
     check();
   }
+#ifdef HAVE_DEVICES
+  void devices(rfb::DeviceClient::State state, const std::string& problem,
+               const std::vector<rfb::DeviceForwarder::Device>& list) override
+  {
+    Frame frame(env);
+    jobjectArray ids = env->NewObjectArray(list.size(), strings, nullptr);
+    jobjectArray errors = env->NewObjectArray(list.size(), strings, nullptr);
+    jintArray states = env->NewIntArray(list.size());
+
+    for (size_t i = 0; i < list.size(); i++) {
+      jint value = list[i].state;
+      jstring id = toJava(env, list[i].info.id);
+      jstring error = toJava(env, list[i].error);
+      env->SetObjectArrayElement(ids, i, id);
+      env->SetObjectArrayElement(errors, i, error);
+      env->SetIntArrayRegion(states, i, 1, &value);
+      env->DeleteLocalRef(id);
+      env->DeleteLocalRef(error);
+    }
+    env->CallVoidMethod(object, mDevices, (jint)state, toJava(env, problem),
+                        ids, states, errors);
+    check();
+  }
+#endif
+
   void fileJobs(const std::vector<rfb::FileClient::JobPtr>& jobs) override
   {
     Frame frame(env);
@@ -334,7 +363,7 @@ private:
   jclass strings;
   jmethodID mConnected, mResized, mFrame, mCursorMoved, mCursorShape, mBell, mClosed,
     mAskPassword, mVerify, mClipboardRequested, mClipboard, mInfo,
-    mFilesAllowed, mFileList, mFileDone, mFileChanged, mFileJobs;
+    mFilesAllowed, mFileList, mFileDone, mFileChanged, mFileJobs, mDevices;
 };
 
 // Java has numbers instead of pointers. One that is too old does nothing.
@@ -551,6 +580,73 @@ NATIVE(void, sendClipboard)(JNIEnv* env, jobject, jint id, jstring text)
 {
   std::string data = core::convertLF(fromJava(env, text).c_str());
   post(id, [data](Client* c) { c->sendClipboardData(data.c_str()); });
+}
+
+// USB devices. Java has to ask the user for each, and to open it.
+
+static std::mutex openedLock;
+static std::map<std::string, int> opened;
+
+NATIVE(void, setUsbDevices)(JNIEnv* env, jobject, jobjectArray ids,
+                            jobjectArray names, jintArray numbers)
+{
+#ifdef HAVE_DEVICES
+  std::vector<rfb::usb::Info> devices(env->GetArrayLength(ids));
+  std::vector<jint> values(env->GetArrayLength(numbers));
+
+  if (values.size() != devices.size() * 3)
+    return;
+  env->GetIntArrayRegion(numbers, 0, values.size(), values.data());
+  for (size_t i = 0; i < devices.size(); i++) {
+    jstring id = (jstring)env->GetObjectArrayElement(ids, i);
+    jstring name = (jstring)env->GetObjectArrayElement(names, i);
+    devices[i].id = fromJava(env, id);
+    devices[i].name = fromJava(env, name);
+    devices[i].vendor = values[i * 3];
+    devices[i].product = values[i * 3 + 1];
+    devices[i].deviceClass = values[i * 3 + 2];
+    devices[i].speed = rfb::usb::SpeedUnknown;
+    env->DeleteLocalRef(id);
+    env->DeleteLocalRef(name);
+  }
+  rfb::usb::setDevices(devices, [](const std::string& id) {
+    std::lock_guard<std::mutex> guard(openedLock);
+    int fd = opened.count(id) ? opened[id] : -1;
+    opened.erase(id);
+    return fd;
+  });
+#endif
+}
+
+NATIVE(void, connectDevices)(JNIEnv*, jobject, jint id)
+{
+#ifdef HAVE_DEVICES
+  post(id, [](Client* c) { c->connectDevices(); });
+#endif
+}
+
+NATIVE(void, startDevice)(JNIEnv* env, jobject, jint id, jstring device,
+                          jint fd)
+{
+#ifdef HAVE_DEVICES
+  std::string d = fromJava(env, device);
+  {
+    // Java closes its own
+    std::lock_guard<std::mutex> guard(openedLock);
+    if (opened.count(d))
+      close(opened[d]);
+    opened[d] = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+  }
+  post(id, [d](Client* c) { c->forwardDevice(true, d); });
+#endif
+}
+
+NATIVE(void, stopDevice)(JNIEnv* env, jobject, jint id, jstring device)
+{
+#ifdef HAVE_DEVICES
+  std::string d = fromJava(env, device);
+  post(id, [d](Client* c) { c->forwardDevice(false, d); });
+#endif
 }
 
 // Files. The answers have the number of the request.

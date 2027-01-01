@@ -159,6 +159,12 @@ Client::Client(const Options& options_, std::shared_ptr<Display> display_,
       events->fileChanged(path);
   };
 
+#ifdef HAVE_DEVICES
+  supportsDevices = true;
+  deviceClient.reset(new rfb::DeviceClient());
+  deviceClient->changed = [this] { post([this] { reportDevices(); }); };
+#endif
+
   setPreferredEncoding(rfb::encodingTight);
   setQualityLevel(options.quality);
   setCompressLevel(options.compression);
@@ -166,6 +172,9 @@ Client::Client(const Options& options_, std::shared_ptr<Display> display_,
 
 Client::~Client()
 {
+#ifdef HAVE_DEVICES
+  deviceClient.reset();
+#endif
   // It uses the connection
   fileClient.reset();
   // and this the sink
@@ -695,6 +704,47 @@ void Client::videoUdpOffer(const rfb::VideoUdpOffer& offer)
     vlog.info("%s", e.what());
   }
 }
+
+#ifdef HAVE_DEVICES
+void Client::deviceOffer(const rfb::DeviceOffer& offer)
+{
+  deviceClient->setOffer(offer);
+}
+
+void Client::connectDevices()
+{
+  deviceClient->connect(sock->getFd());
+  reportDevices();
+}
+
+void Client::forwardDevice(bool start, const std::string& id)
+{
+  std::shared_ptr<rfb::DeviceForwarder> forwarder = deviceClient->forwarder();
+
+  if (!forwarder)
+    return;
+  if (start)
+    forwarder->start(false, id);
+  else
+    forwarder->stop(false, id);
+}
+
+void Client::reportDevices()
+{
+  std::string problem;
+  rfb::DeviceClient::State state = deviceClient->state(&problem);
+  std::shared_ptr<rfb::DeviceForwarder> forwarder = deviceClient->forwarder();
+  std::vector<rfb::DeviceForwarder::Device> devices;
+
+  if (state == rfb::DeviceClient::Connected && forwarder) {
+    rfb::DeviceForwarder::Side there = forwarder->side(true);
+    devices = forwarder->side(false).devices;
+    if (!there.receives)
+      problem = there.receiveProblem;
+  }
+  events->devices(state, problem, devices);
+}
+#endif
 
 void Client::fileMessage(const uint8_t* data, size_t length)
 {

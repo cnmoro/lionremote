@@ -124,6 +124,12 @@
     <string name="got_it">Entendi</string>
     <string name="k_hide">Esconder teclado</string>
     <string name="k_win_help">Segure um modificador para travar</string>
+    <string name="devices">Dispositivos USB</string>
+    <string name="devices_help">O que estiver ligado aqui é usado pelo servidor, e não pelo celular.</string>
+    <string name="devices_empty">Não há nada conectado ao celular. A maioria dos dispositivos precisa de um adaptador OTG.</string>
+    <string name="devices_none">Este servidor não oferece dispositivos USB. Ele precisa ser o LionRemote 1.5 ou mais novo, com a opção Devices ligada.</string>
+    <string name="device_used">Em uso no servidor</string>
+    <string name="device_starting">Conectando…</string>
     <string name="files_none">Este servidor não oferece arquivos. Precisa ser o LionRemote 1.1 ou mais novo.</string>
     <string name="upload">Enviar arquivos</string>
     <string name="download">Baixar</string>

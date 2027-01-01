@@ -31,6 +31,8 @@ interface NativeEvents {
     fun onFileDone(request: Int, error: String)
     fun onFileChanged(path: String)
     fun onFileJobs(numbers: LongArray, texts: Array<String>)
+    fun onDevices(state: Int, problem: String, ids: Array<String>, states: IntArray,
+                  errors: Array<String>)
 }
 
 /** android/native/jni.cxx */
@@ -78,6 +80,13 @@ object Native {
     external fun cancelJob(client: Int, job: Long)
     external fun answerJob(client: Int, job: Long, overwrite: Boolean, always: Boolean)
     external fun clearJobs(client: Int)
+
+    /** Three numbers for each: vendor, product and class */
+    external fun setUsbDevices(ids: Array<String>, names: Array<String>, numbers: IntArray)
+    external fun connectDevices(client: Int)
+    /** The descriptor still belongs to the caller */
+    external fun startDevice(client: Int, device: String, fd: Int)
+    external fun stopDevice(client: Int, device: String)
 }
 
 object VideoDecoders {

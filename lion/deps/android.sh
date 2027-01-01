@@ -19,6 +19,7 @@ GNUTLS=3.8.9
 PIXMAN=0.44.2
 JPEG=3.1.0
 FFMPEG=n7.1.1
+LIBUSB=1.0.28
 
 export CC=$tools/$host$api-clang CXX=$tools/$host$api-clang++
 export AR=$tools/llvm-ar RANLIB=$tools/llvm-ranlib STRIP=$tools/llvm-strip NM=$tools/llvm-nm
@@ -86,6 +87,10 @@ env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u LDFLAGS -u CPPFLAGS cmake -S libjpeg-t
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-$api -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$prefix" -DENABLE_SHARED=OFF -DWITH_TURBOJPEG=OFF > /dev/null
 ninja -C jpeg install > /dev/null
+
+# The app gets its devices from Android, and only hands them over
+fetch libusb.tar.bz2 966bb0d231f94a474eaae2e67da5ec844d3527a1f386456394ff432580634b29 https://github.com/libusb/libusb/releases/download/v$LIBUSB/libusb-$LIBUSB.tar.bz2
+autotools libusb-$LIBUSB --disable-udev
 
 # For phones without a usable decoder in hardware
 [ -d ffmpeg ] || git -c advice.detachedHead=false clone -q --depth 1 -b $FFMPEG \

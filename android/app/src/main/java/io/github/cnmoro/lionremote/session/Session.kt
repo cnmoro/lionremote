@@ -25,6 +25,7 @@ import io.github.cnmoro.lionremote.core.Connections
 import io.github.cnmoro.lionremote.core.Native
 import io.github.cnmoro.lionremote.core.NativeEvents
 import io.github.cnmoro.lionremote.core.Secrets
+import io.github.cnmoro.lionremote.devices.Devices
 import io.github.cnmoro.lionremote.files.Transfers
 import java.util.concurrent.CompletableFuture
 import kotlin.math.abs
@@ -73,6 +74,7 @@ class Session(private val context: Context, connection: Connection) : TextOutput
     val display = Native.createDisplay()
     val viewport = Viewport()
     val transfers = Transfers(context, this)
+    val devices = Devices(context, this)
     /** The view has to be drawn again */
     var changed: () -> Unit = {}
     /** How often the screen can show something new, in a second */
@@ -139,6 +141,7 @@ class Session(private val context: Context, connection: Connection) : TextOutput
         modifiers.clear()
         buttons = 0
         transfers.disconnected()
+        devices.disconnected()
         if (client != 0) Native.disconnect(client)
         client = 0
     }
@@ -148,6 +151,7 @@ class Session(private val context: Context, connection: Connection) : TextOutput
         savePicture()
         leaveClipboard()
         drop()
+        devices.end()
         status = Status.Ended
         KeepAlive.stop()
         Native.destroyDisplay(display)
@@ -183,7 +187,7 @@ class Session(private val context: Context, connection: Connection) : TextOutput
 
     private fun sleepLater() {
         main.postAtTime({
-            if (transfers.active) {
+            if (transfers.active || devices.active) {
                 sleepLater()
             } else if (status == Status.Connected || status == Status.Reconnecting) {
                 drop()
@@ -439,6 +443,7 @@ class Session(private val context: Context, connection: Connection) : TextOutput
         modifiers.clear()
         buttons = 0
         transfers.disconnected()
+        devices.disconnected()
         when {
             reason == CANCELLED -> status = Status.Ended
             reason == REFUSED && asked -> {
@@ -574,6 +579,9 @@ class Session(private val context: Context, connection: Connection) : TextOutput
         override fun onFileChanged(path: String) = later { transfers.changed(path) }
         override fun onFileJobs(numbers: LongArray, texts: Array<String>) =
             later { transfers.progress(numbers, texts) }
+        override fun onDevices(state: Int, problem: String, ids: Array<String>,
+                               states: IntArray, errors: Array<String>) =
+            later { devices.changed(state, problem, ids, states, errors) }
     }
 
     companion object {

@@ -43,7 +43,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** What is open on top of the desktop */
-enum class Panel { NONE, MENU, OPTIONS, GESTURES, FILES }
+enum class Panel { NONE, MENU, OPTIONS, GESTURES, FILES, DEVICES }
 
 class SessionActivity : ComponentActivity() {
     private lateinit var session: Session

@@ -25,12 +25,15 @@ set(NETTLE_LIBRARIES ${deps}/libnettle.a)
 set(HOGWEED_LIBRARIES ${deps}/libhogweed.a ${deps}/libnettle.a ${deps}/libgmp.a)
 set(GNUTLS_INCLUDE_DIR ${ANDROID_DEPS}/include)
 set(GNUTLS_LIBRARIES ${deps}/libgnutls.a ${HOGWEED_LIBRARIES})
+set(LIBUSB_INCLUDE_DIRS ${ANDROID_DEPS}/include/libusb-1.0)
+set(LIBUSB_LIBRARIES ${deps}/libusb-1.0.a)
 
 set(NETTLE_FOUND 1)
 set(GNUTLS_FOUND 1)
 set(HAVE_NETTLE 1)
 set(HAVE_GNUTLS 1)
 set(HAVE_VIDEO 1)
+set(HAVE_DEVICES 1)
 
 include(${CMAKE_SOURCE_DIR}/cmake/Lioncore.cmake)
 

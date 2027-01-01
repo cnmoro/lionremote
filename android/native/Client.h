@@ -23,6 +23,9 @@
 #include <vector>
 
 #include <rfb/CConnection.h>
+#ifdef HAVE_DEVICES
+#include <rfb/DeviceClient.h>
+#endif
 #include <rfb/FileTransfer.h>
 
 namespace network { class Socket; }
@@ -91,6 +94,15 @@ public:
   virtual void fileChanged(const std::string& path) = 0;
   virtual void fileJobs(
     const std::vector<rfb::FileClient::JobPtr>& jobs) = 0;
+
+#ifdef HAVE_DEVICES
+  // problem is why there is no connection for them, or why the server can't
+  // use them
+  virtual void devices(rfb::DeviceClient::State state,
+                       const std::string& problem,
+                       const std::vector<rfb::DeviceForwarder::Device>&
+                         devices) = 0;
+#endif
 };
 
 class Client : public rfb::CConnection {
@@ -115,6 +127,10 @@ public:
   void resize(int width, int height);
   void askInfo();
   rfb::FileClient* files() { return fileClient.get(); }
+#ifdef HAVE_DEVICES
+  void connectDevices();
+  void forwardDevice(bool start, const std::string& id);
+#endif
   Events* listener() { return events.get(); }
   void jobsChanged() { jobsReport = true; }
 
@@ -146,6 +162,9 @@ protected:
 
   void videoUdpOffer(const rfb::VideoUdpOffer& offer) override;
   void fileMessage(const uint8_t* data, size_t length) override;
+#ifdef HAVE_DEVICES
+  void deviceOffer(const rfb::DeviceOffer& offer) override;
+#endif
 
 private:
   struct Command {
@@ -160,6 +179,9 @@ private:
   void present();
   void tryResize();
   void reportJobs(double now);
+#ifdef HAVE_DEVICES
+  void reportDevices();
+#endif
 
   Options options;
   std::shared_ptr<Display> display;
@@ -168,6 +190,9 @@ private:
   std::unique_ptr<network::Socket> sock;
   std::unique_ptr<AudioPlayer> audio;
   std::unique_ptr<rfb::FileClient> fileClient;
+#ifdef HAVE_DEVICES
+  std::unique_ptr<rfb::DeviceClient> deviceClient;
+#endif
   FrameBuffer* framebuffer;       // owned by CConnection
 
   std::atomic<bool> quit;
