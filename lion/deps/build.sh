@@ -84,7 +84,9 @@ esac
 
 fetch ffmpeg https://github.com/FFmpeg/FFmpeg.git $FFMPEG
 cd ffmpeg
-grep -q live_quality libavcodec/nvenc.c || git apply "$here/nvenc.patch"
+# Git on Windows may have given it other line endings
+grep -q live_quality libavcodec/nvenc.c ||
+  tr -d '\r' < "$here/nvenc.patch" | git apply --ignore-whitespace -
 ./configure --prefix="$prefix" --cc="$cc" --enable-gpl --enable-static \
   --disable-shared --enable-pic --disable-programs --disable-doc \
   --disable-everything --disable-autodetect --disable-network \
