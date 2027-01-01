@@ -54,8 +54,11 @@ protected:
         toClient.emplace_back(d, d + n);
       })
   {
-    char name[] = "/tmp/filetransferXXXXXX";
-    root = mkdtemp(name);
+    const char* temporary = getenv("TEMP");
+    root = files::join(files::absolute(temporary ? temporary : "/tmp"),
+                       "filetransfer" + std::to_string(getpid()) + "-" +
+                       std::to_string(rand()));
+    files::makeDirectory(root);
     here = root + "/here";
     there = root + "/there";
     files::makeDirectory(here);
@@ -131,7 +134,9 @@ TEST_F(FileTransfer, bothWays)
   write(here + "/up", big);
   write(there + "/down", big + "x");
   write(here + "/empty", "");
+#ifndef WIN32
   chmod((here + "/up").c_str(), 0755);
+#endif
   transfer(true, "up");
   transfer(false, "down");
   transfer(true, "empty");
@@ -147,7 +152,9 @@ TEST_F(FileTransfer, bothWays)
   files::stat(here + "/up", &a);
   files::stat(there + "/up", &b);
   EXPECT_EQ(a.mtime, b.mtime);
+#ifndef WIN32
   EXPECT_TRUE(b.mode & 0100);
+#endif
   expectNames(here, 3);
   expectNames(there, 3);
 }
@@ -162,7 +169,9 @@ TEST_F(FileTransfer, directories)
       write(dir + "/" + std::to_string(j), std::to_string(i * j));
   }
   files::makeDirectory(there + "/tree/empty");
+#ifndef WIN32
   ASSERT_EQ(symlink("..", (there + "/tree/loop").c_str()), 0);
+#endif
 
   transfer(false, "tree");
   finish();
@@ -343,8 +352,19 @@ TEST_F(FileTransfer, hostileServer)
 
 TEST(FilePaths, lexical)
 {
+#ifdef WIN32
+  EXPECT_EQ(files::absolute("C:\\a\\.\\b\\..\\c\\"), "C:/a/c");
+  EXPECT_EQ(files::absolute("C:/../.."), "C:/");
+  EXPECT_EQ(files::absolute("C:"), "C:/");
+  EXPECT_EQ(files::absolute("/C:/a"), "C:/a");
+  EXPECT_EQ(files::absolute("//server/share/a/../.."), "//server/share/");
+  EXPECT_THROW(files::absolute("a"), std::runtime_error);
+  EXPECT_FALSE(files::list("/").empty());
+#else
   EXPECT_EQ(files::absolute("/a/./b//../c/"), "/a/c");
   EXPECT_EQ(files::absolute("/../.."), "/");
+#endif
+  EXPECT_FALSE(files::list(files::absolute("")).empty());
   EXPECT_EQ(files::parent("/a/b"), "/a");
   EXPECT_EQ(files::parent("/a"), "/");
   EXPECT_EQ(files::parent("C:/a"), "C:/");

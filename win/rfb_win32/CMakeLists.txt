@@ -27,6 +27,7 @@ add_library(rfb_win32 STATIC
   SInput.cxx
   SocketManager.cxx
   TsSessions.cxx
+  VirtualDisplay.cxx
   Win32Util.cxx
   WMCursor.cxx
   WMHooks.cxx

@@ -42,6 +42,7 @@
 #include <rfb_win32/SDisplayCoreWMHooks.h>
 #include <rfb/VNCServer.h>
 #include <rfb/ledStates.h>
+#include <rfb/screenTypes.h>
 
 
 using namespace core;
@@ -80,7 +81,7 @@ BoolParameter rfb::win32::SDisplay::disableEffects("DisableEffects",
 
 SDisplay::SDisplay()
   : server(nullptr), pb(nullptr), device(nullptr),
-    core(nullptr), ptr(nullptr), kbd(nullptr), clipboard(nullptr),
+    core(nullptr), duplicationWorked(false), ptr(nullptr), kbd(nullptr), clipboard(nullptr),
     inputs(nullptr), monitor(nullptr), cleanDesktop(nullptr), cursor(nullptr),
     statusLocation(nullptr), queryConnectionHandler(nullptr), ledState(0)
 {
@@ -150,6 +151,7 @@ void SDisplay::stop()
   // Stop the SDisplayCore
   server->setPixelBuffer(nullptr);
   stopCore();
+  virtualDisplay.close();
 
   vlog.debug("Stopped");
 
@@ -172,6 +174,37 @@ void SDisplay::queryConnection(rfb::SConnection* conn)
   }
 
   server->approveConnection(conn, true);
+}
+
+
+// A real display only has a few sizes, so this needs the virtual one
+
+unsigned int SDisplay::setScreenLayout(int fb_width, int fb_height,
+                                       const ScreenSet& layout)
+{
+  if (strlen(displayDevice) > 0) {
+    vlog.info(_("The size can't change while DisplayDevice is set"));
+    return resultProhibited;
+  }
+  if (!core || !virtualDisplay.open())
+    return resultProhibited;
+
+  try {
+    virtualDisplay.setSize(fb_width, fb_height);
+  } catch (std::exception& e) {
+    vlog.error(_("Could not change the size to %dx%d: %s"), fb_width,
+               fb_height, e.what());
+    // It might have changed nevertheless
+    restartCore();
+    return resultInvalid;
+  }
+
+  // The capture has to start again on a display that is new to it
+  restartCore();
+  if (!pb || pb->width() != fb_width || pb->height() != fb_height)
+    return resultInvalid;
+  server->setScreenLayout(layout);
+  return resultSuccess;
 }
 
 
@@ -198,6 +231,7 @@ void SDisplay::startCore() {
   // Create the SDisplayCore
   updateMethod_ = updateMethod;
   int tryMethod = updateMethod_;
+  ULONGLONG started = GetTickCount64();
   while (!core) {
     try {
       if (tryMethod == 2)
@@ -208,8 +242,16 @@ void SDisplay::startCore() {
         core = new SDisplayCorePolling(this, &updates);
       core->setScreenRect(screenRect);
       pb->setSource(dynamic_cast<FrameSource*>(core), screenRect.tl);
+      if (tryMethod == 2)
+        duplicationWorked = true;
     } catch (std::exception& e) {
       delete core; core = nullptr;
+      if (tryMethod == 2 && duplicationWorked &&
+          GetTickCount64() - started < 2000) {
+        Sleep(50);
+        recreatePixelBuffer();
+        continue;
+      }
       if (tryMethod == 0)
         throw std::runtime_error(_("Unable to access desktop"));
       tryMethod--;

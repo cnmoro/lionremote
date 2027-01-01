@@ -38,6 +38,7 @@
 #include <rfb_win32/WMNotifier.h>
 #include <rfb_win32/DeviceFrameBuffer.h>
 #include <rfb_win32/DeviceContext.h>
+#include <rfb_win32/VirtualDisplay.h>
 
 namespace rfb {
 
@@ -77,6 +78,8 @@ namespace rfb {
       void stop() override;
       void terminate() override;
       void queryConnection(rfb::SConnection* conn) override;
+      unsigned int setScreenLayout(int fb_width, int fb_height,
+                                   const ScreenSet& layout) override;
       void handleClipboardRequest() override;
       void handleClipboardAnnounce(bool available) override;
       void handleClipboardData(const char* data) override;
@@ -145,6 +148,11 @@ namespace rfb {
       // -=- Internal SDisplay implementation
       SDisplayCore* core;
       int updateMethod_;
+
+      // The display that has the size of the client, if it is in use
+      VirtualDisplay virtualDisplay;
+      // Duplication fails for a moment after a display has changed
+      bool duplicationWorked;
 
       // Inputs
       SPointer* ptr;
