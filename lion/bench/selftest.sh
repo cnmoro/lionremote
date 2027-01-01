@@ -1,7 +1,8 @@
 #!/bin/bash
 # Shares the desktop of this computer with a viewer on the same desktop, and
 # checks that video went from one to the other. The viewer sees itself, so
-# there is always something that moves. For macOS and Windows.
+# there is always something that moves. It doesn't play sound, as the server
+# would hear that again. For macOS and Windows.
 #
 #   lion/bench/selftest.sh <server> <viewer> [server options]
 #
@@ -21,7 +22,7 @@ mkdir -p selftest
 sp=$!
 sleep 5
 "$viewer" -SecurityTypes None -Log '*:stderr:30' -geometry 900x600+50+50 \
-  -ReconnectOnError=0 -AlertOnFatalError=0 127.0.0.1::$port \
+  -ReconnectOnError=0 -AlertOnFatalError=0 -Audio=0 127.0.0.1::$port \
   > selftest/viewer.log 2>&1 &
 vp=$!
 sleep 15
