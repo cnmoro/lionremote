@@ -64,6 +64,7 @@ private:
   void worker();
   bool capture();
   void copy(ID3D11Texture2D* frame, const std::vector<Rect>& rects);
+  void copyFromGDI();
 
   HANDLE event;
   ID3D11Device* device;
@@ -101,9 +102,10 @@ SDisplayCoreDXGI::Output::Output(HANDLE event_, IDXGIAdapter1* adapter,
   release(&output1);
 
   if (SUCCEEDED(hr)) {
+    // The format in here is the one of the monitor, which is something else
+    // in HDR and 10 bit modes. We still get frames with 8 bits.
     duplication->GetDesc(&dupl);
-    if ((dupl.ModeDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM) ||
-        ((dupl.Rotation != DXGI_MODE_ROTATION_IDENTITY) &&
+    if (((dupl.Rotation != DXGI_MODE_ROTATION_IDENTITY) &&
          (dupl.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED)) ||
         ((int)dupl.ModeDesc.Width != area.width()) ||
         ((int)dupl.ModeDesc.Height != area.height()))
@@ -137,6 +139,16 @@ SDisplayCoreDXGI::Output::Output(HANDLE event_, IDXGIAdapter1* adapter,
   // client starts with a black screen.
   for (int i = 0; i < 20 && first && !failed; i++)
     capture();
+  if (failed) {
+    release(&staging);
+    release(&duplication);
+    release(&context);
+    release(&device);
+    throw std::runtime_error(_("Desktop duplication does not work"));
+  }
+  // Nothing is presented while the monitor sleeps
+  if (first)
+    copyFromGDI();
 
   thread = std::thread(&Output::worker, this);
 }
@@ -233,7 +245,15 @@ void SDisplayCoreDXGI::Output::copy(ID3D11Texture2D* frame,
                                     const std::vector<Rect>& rects)
 {
   D3D11_MAPPED_SUBRESOURCE map;
+  D3D11_TEXTURE2D_DESC desc;
   Rect whole(0, 0, area.width(), area.height());
+
+  frame->GetDesc(&desc);
+  if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM) {
+    vlog.error(_("Unexpected format of the desktop: %d"), (int)desc.Format);
+    failed = true;
+    return;
+  }
 
   for (const Rect& r_ : rects) {
     Rect r = r_.intersect(whole);
@@ -272,6 +292,40 @@ void SDisplayCoreDXGI::Output::copy(ID3D11Texture2D* frame,
   }
 
   context->Unmap(staging, 0);
+}
+
+void SDisplayCoreDXGI::Output::copyFromGDI()
+{
+  BITMAPINFO info;
+  void* bits = nullptr;
+  HDC screen, memory;
+  HBITMAP bitmap;
+
+  memset(&info, 0, sizeof(info));
+  info.bmiHeader.biSize = sizeof(info.bmiHeader);
+  info.bmiHeader.biWidth = area.width();
+  info.bmiHeader.biHeight = -area.height();
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  info.bmiHeader.biCompression = BI_RGB;
+
+  screen = GetDC(nullptr);
+  memory = CreateCompatibleDC(screen);
+  bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (memory && bitmap) {
+    HGDIOBJ old = SelectObject(memory, bitmap);
+    if (BitBlt(memory, 0, 0, area.width(), area.height(), screen,
+               area.tl.x, area.tl.y, SRCCOPY | CAPTUREBLT)) {
+      GdiFlush();
+      memcpy(pixels.data(), bits, pixels.size());
+    }
+    SelectObject(memory, old);
+  }
+  if (bitmap)
+    DeleteObject(bitmap);
+  if (memory)
+    DeleteDC(memory);
+  ReleaseDC(nullptr, screen);
 }
 
 // -=- SDisplayCoreDXGI
