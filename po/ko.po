@@ -417,8 +417,8 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:173 vncviewer/ServerDialog.cxx:212
-msgid "LionRemote configuration (*.tigervnc)"
-msgstr "LionRemote 환경 설정(*.tigervnc)"
+msgid "LionRemote configuration (*.lionremote)"
+msgstr "LionRemote 환경 설정(*.lionremote)"
 
 # 구성 vs 환경설정
 #: vncviewer/ServerDialog.cxx:174
@@ -856,12 +856,12 @@ msgid ""
 "LionRemote Viewer v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC Team and many others (see README.rst)\n"
-"See https://www.tigervnc.org for information on TigerVNC."
+"See https://github.com/cnmoro/lionremote for information on LionRemote."
 msgstr ""
 "LionRemote Viewer v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC Team and many others (see README.rst)\n"
-"TigerVNC에 대한 자세한 정보는 https://www.tigervnc.org를 참조하십시오."
+"LionRemote에 대한 자세한 정보는 https://github.com/cnmoro/lionremote를 참조하십시오."
 
 #: vncviewer/vncviewer.cxx:161
 #, c-format

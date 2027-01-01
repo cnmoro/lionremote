@@ -133,7 +133,7 @@ bool AudioOutputPulse::connect()
   proplist = pa_proplist_new();
   pa_proplist_sets(proplist, PA_PROP_APPLICATION_NAME, "LionRemote");
   pa_proplist_sets(proplist, PA_PROP_APPLICATION_ID, "vncviewer");
-  pa_proplist_sets(proplist, PA_PROP_APPLICATION_ICON_NAME, "tigervnc");
+  pa_proplist_sets(proplist, PA_PROP_APPLICATION_ICON_NAME, "lionremote");
 
   context = pa_context_new_with_proplist(api, "LionRemote", proplist);
 

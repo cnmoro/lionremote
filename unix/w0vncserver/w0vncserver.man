@@ -1,6 +1,6 @@
-.TH w0vncserver 1 "" "TigerVNC" "TigerVNC Manual"
+.TH w0vncserver 1 "" "LionRemote" "LionRemote Manual"
 .SH NAME
-w0vncserver \- TigerVNC server for Wayland compositors
+w0vncserver \- LionRemote server for Wayland compositors
 .SH SYNOPSIS
 .B w0vncserver
 .RI [ options ]
@@ -8,9 +8,9 @@ w0vncserver \- TigerVNC server for Wayland compositors
 .B w0vncserver -version
 .SH DESCRIPTION
 .B w0vncserver
-is a TigerVNC server which makes a Wayland compositor that is based on
+is a LionRemote server which makes a Wayland compositor that is based on
 wlroots, or has the RemoteDesktop portal implemented, remotely
-accessible via VNC, TigerVNC or compatible viewers. It does not create
+accessible via VNC, LionRemote or compatible viewers. It does not create
 a virtual display, instead, it shares an existing display (typically,
 hat one connected to the physical screen).
 
@@ -304,7 +304,7 @@ also be in PEM format.
 .BR Xvnc (1),
 .BR vncpasswd (1),
 .br
-https://www.tigervnc.org/
+https://github.com/cnmoro/lionremote
 
 .SH AUTHOR
 TigerVNC Team
@@ -313,4 +313,4 @@ VNC was originally developed by the RealVNC team while at Olivetti
 Research Ltd / AT&T Laboratories Cambridge.  TightVNC additions were
 implemented by Constantin Kaplinsky. Many other people have since
 participated in development, testing and support. This manual is part
-of the TigerVNC software suite.
+of the LionRemote software suite.

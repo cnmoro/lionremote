@@ -552,8 +552,8 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:175 vncviewer/ServerDialog.cxx:215
-msgid "LionRemote configuration (*.tigervnc)"
-msgstr "LionRemote konfigurācija (*.tigervnc)"
+msgid "LionRemote configuration (*.lionremote)"
+msgstr "LionRemote konfigurācija (*.lionremote)"
 
 #: vncviewer/ServerDialog.cxx:176
 msgid "Select a LionRemote configuration file"
@@ -940,12 +940,12 @@ msgid ""
 "LionRemote v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC team and many others (see README.rst)\n"
-"See https://www.tigervnc.org for information on TigerVNC."
+"See https://github.com/cnmoro/lionremote for information on LionRemote."
 msgstr ""
 "LionRemote v%s\n"
 "Būvēts: %s\n"
 "Autortiesības © 1999-%d LionRemote komanda un daudzi citi (skatiet README.rst)\n"
-"Informāciju par TigerVNC skatiet https://www.tigervnc.org."
+"Informāciju par LionRemote skatiet https://github.com/cnmoro/lionremote."
 
 #: vncviewer/vncviewer.cxx:173
 msgid "About LionRemote"
@@ -1026,14 +1026,14 @@ msgid ""
 "       %s [parameters] [host][::port]\n"
 "       %s [parameters] [unix socket]\n"
 "       %s [parameters] -listen [port]\n"
-"       %s [parameters] [.tigervnc file]\n"
+"       %s [parameters] [.lionremote file]\n"
 msgstr ""
 "\n"
 "Lietošana: %s [parametri] [resursdators][:displeja_nr]\n"
 "           %s [parametri] [resursdators][::ports]\n"
 "           %s [parametri] [unix ligzda]\n"
 "           %s [parametri] -listen [ports]\n"
-"           %s [parametri] [.tigervnc fails]\n"
+"           %s [parametri] [.lionremote fails]\n"
 
 #: vncviewer/vncviewer.cxx:465
 #, c-format

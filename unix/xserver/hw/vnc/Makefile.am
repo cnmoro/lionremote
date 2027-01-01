@@ -44,7 +44,8 @@ Xvnc_SOURCES = xvnc.c \
 # recommendation for coaxing automake.
 nodist_EXTRA_Xvnc_SOURCES = dummy.cxx
 
-Xvnc_CPPFLAGS = $(AM_CPPFLAGS)
+Xvnc_CPPFLAGS = $(AM_CPPFLAGS) \
+	-DLIONREMOTE_VERSION=\"`sed -n "s/^set.VERSION \([0-9.]*\).*/\1/p" $(TIGERVNC_SRCDIR)/CMakeLists.txt`\"
 
 LOCAL_LIBS = \
 	$(XVNC_LIBS) \

@@ -555,8 +555,8 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:175 vncviewer/ServerDialog.cxx:215
-msgid "LionRemote configuration (*.tigervnc)"
-msgstr "LionRemote 配置（*.tigervnc）"
+msgid "LionRemote configuration (*.lionremote)"
+msgstr "LionRemote 配置（*.lionremote）"
 
 #: vncviewer/ServerDialog.cxx:176
 msgid "Select a LionRemote configuration file"
@@ -943,12 +943,12 @@ msgid ""
 "LionRemote v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC team and many others (see README.rst)\n"
-"See https://www.tigervnc.org for information on TigerVNC."
+"See https://github.com/cnmoro/lionremote for information on LionRemote."
 msgstr ""
 "LionRemote v%s\n"
 "构建于：%s\n"
 "版权所有 1999-%d LionRemote 团队及众多开发者（参见 README.rst）\n"
-"访问 https://www.tigervnc.org 以获取更多关于 TigerVNC 的信息。"
+"访问 https://github.com/cnmoro/lionremote 以获取更多关于 LionRemote 的信息。"
 
 #: vncviewer/vncviewer.cxx:173
 msgid "About LionRemote"
@@ -1029,14 +1029,14 @@ msgid ""
 "       %s [parameters] [host][::port]\n"
 "       %s [parameters] [unix socket]\n"
 "       %s [parameters] -listen [port]\n"
-"       %s [parameters] [.tigervnc file]\n"
+"       %s [parameters] [.lionremote file]\n"
 msgstr ""
 "\n"
 "用法：%s [参数] [主机][:显示编号]\n"
 "      %s [参数] [主机][::端口]\n"
 "      %s [参数] [unix 套接字]\n"
 "      %s [参数] -listen [端口]\n"
-"      %s [参数] [.tigervnc 文件]\n"
+"      %s [参数] [.lionremote 文件]\n"
 
 #: vncviewer/vncviewer.cxx:465
 #, c-format

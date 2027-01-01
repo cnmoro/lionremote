@@ -552,8 +552,8 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:175 vncviewer/ServerDialog.cxx:215
-msgid "LionRemote configuration (*.tigervnc)"
-msgstr "LionRemote-ის კონფიგურაცია (*.tigervnc)"
+msgid "LionRemote configuration (*.lionremote)"
+msgstr "LionRemote-ის კონფიგურაცია (*.lionremote)"
 
 #: vncviewer/ServerDialog.cxx:176
 msgid "Select a LionRemote configuration file"
@@ -940,12 +940,12 @@ msgid ""
 "LionRemote v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC team and many others (see README.rst)\n"
-"See https://www.tigervnc.org for information on TigerVNC."
+"See https://github.com/cnmoro/lionremote for information on LionRemote."
 msgstr ""
 "LionRemote v%s\n"
 "აგების თარიღი: %s\n"
 "Copyright (C) 1999-%d TigerVNC-ის გუნდი და მრავალი სხვა (იხ README.rst)\n"
-"მეტი ინფორმაციისთვის TigerVNC-ის შესახებ იხილეთ https://www.tigervnc.org ."
+"მეტი ინფორმაციისთვის LionRemote-ის შესახებ იხილეთ https://github.com/cnmoro/lionremote ."
 
 #: vncviewer/vncviewer.cxx:173
 msgid "About LionRemote"
@@ -1026,14 +1026,14 @@ msgid ""
 "       %s [parameters] [host][::port]\n"
 "       %s [parameters] [unix socket]\n"
 "       %s [parameters] -listen [port]\n"
-"       %s [parameters] [.tigervnc file]\n"
+"       %s [parameters] [.lionremote file]\n"
 msgstr ""
 "\n"
 "გამოყენება: %s [პარამეტრები] [ჰოსტი][:ეკრანისნომ]\n"
 "       %s [პარამეტრები] [ჰოსტი][::პორტი]\n"
 "       %s [პარამეტრები] [unix სოკეტი]\n"
 "       %s [პარამეტრები] -listen [პორტი]\n"
-"       %s [პარამეტრები] [.tigervnc ფაილი]\n"
+"       %s [პარამეტრები] [.lionremote ფაილი]\n"
 
 #: vncviewer/vncviewer.cxx:465
 #, c-format

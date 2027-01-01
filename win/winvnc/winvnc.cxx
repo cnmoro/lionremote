@@ -46,7 +46,7 @@ using namespace win32;
 
 static LogWriter vlog("main");
 
-const char* rfb::win32::AppName = "TigerVNC Server";
+const char* rfb::win32::AppName = "LionRemote Server";
 
 
 extern bool runAsService;
@@ -192,7 +192,7 @@ static void processParams(int argc, char** argv) {
         }
 
         if (rfb::win32::registerService(VNCServerService::Name,
-                                        "TigerVNC Server",
+                                        "LionRemote Server",
                                         "Provides remote access to this machine via the VNC/RFB protocol.",
                                         argc-(j+1), &argv[j+1]))
           MsgBoxOrLog(_("Registered service successfully"));

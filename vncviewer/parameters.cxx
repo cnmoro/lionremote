@@ -290,7 +290,11 @@ core::StringParameter
   via("via", _("SSH gateway to tunnel the connection via"), "");
 #endif
 
-static const char* IDENTIFIER_STRING = "TigerVNC Configuration file Version 1.0";
+static const char* IDENTIFIER_STRING = "LionRemote Configuration file Version 1.0";
+
+// Older files have this one, and so does the file with the defaults, which
+// is shared with a TigerVNC viewer on the same system
+static const char* TIGERVNC_IDENTIFIER_STRING = "TigerVNC Configuration file Version 1.0";
 
 /*
  * We only save the sub set of parameters that can be modified from
@@ -815,7 +819,8 @@ void saveViewerParameters(const char *filename, const char *servername) {
     throw core::posix_error(
       core::format(_("Failed to open \"%s\""), filepath), errno);
 
-  fprintf(f, "%s\n", IDENTIFIER_STRING);
+  fprintf(f, "%s\n", filename == nullptr ? TIGERVNC_IDENTIFIER_STRING :
+                                            IDENTIFIER_STRING);
   fprintf(f, "\n");
 
   if (!encodeValue(servername, encodingBuffer, buffersize)) {
@@ -923,7 +928,9 @@ std::string loadViewerParameters(const char *filename) {
 
     // Make sure that the first line of the file has the file identifier string
     if(lineNr == 1) {
-      if(strncmp(line, IDENTIFIER_STRING, strlen(IDENTIFIER_STRING)) == 0)
+      if(strncmp(line, IDENTIFIER_STRING, strlen(IDENTIFIER_STRING)) == 0 ||
+         strncmp(line, TIGERVNC_IDENTIFIER_STRING,
+                 strlen(TIGERVNC_IDENTIFIER_STRING)) == 0)
         continue;
 
       fclose(f);

@@ -481,8 +481,8 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:176 vncviewer/ServerDialog.cxx:216
-msgid "LionRemote configuration (*.tigervnc)"
-msgstr "LionRemote 組態設定 (*.tigervnc)"
+msgid "LionRemote configuration (*.lionremote)"
+msgstr "LionRemote 組態設定 (*.lionremote)"
 
 #: vncviewer/ServerDialog.cxx:177
 msgid "Select a LionRemote configuration file"
@@ -862,12 +862,12 @@ msgid ""
 "LionRemote viewer v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC team and many others (see README.rst)\n"
-"See https://www.tigervnc.org for information on TigerVNC."
+"See https://github.com/cnmoro/lionremote for information on LionRemote."
 msgstr ""
 "LionRemote 檢視器 v%s\n"
 "編譯時間：%s\n"
 "著作權所有 (C) 1999-%d LionRemote 團隊以及其他人 (詳閱 README.rst)\n"
-"前往 https://www.tigervnc.org 取得 TigerVNC 的相關資訊。"
+"前往 https://github.com/cnmoro/lionremote 取得 LionRemote 的相關資訊。"
 
 #: vncviewer/vncviewer.cxx:158
 #, c-format
@@ -963,14 +963,14 @@ msgid ""
 "       %s [parameters] [host][::port]\n"
 "       %s [parameters] [unix socket]\n"
 "       %s [parameters] -listen [port]\n"
-"       %s [parameters] [.tigervnc file]\n"
+"       %s [parameters] [.lionremote file]\n"
 msgstr ""
 "\n"
 "用法：%s [參數] [主機][:顯示器編號]\n"
 "      %s [參數] [主機][::通訊埠]\n"
 "      %s [參數] [unix 通訊端]\n"
 "      %s [參數] -listen [通訊埠]\n"
-"      %s [參數] [.tigervnc 檔案]\n"
+"      %s [參數] [.lionremote 檔案]\n"
 
 #: vncviewer/vncviewer.cxx:465
 #, c-format

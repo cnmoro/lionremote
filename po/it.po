@@ -634,7 +634,7 @@ msgid ""
 "LionRemote Viewer %d-bit v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC Team and many others (see README.txt)\n"
-"See http://www.tigervnc.org for information on TigerVNC."
+"See https://github.com/cnmoro/lionremote for information on LionRemote."
 msgstr ""
 
 #: /home/ossman/devel/tigervnc/vncviewer/Viewport.cxx:1004

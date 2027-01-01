@@ -633,12 +633,12 @@ msgid ""
 "LionRemote Viewer %d-bit v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC Team and many others (see README.txt)\n"
-"See http://www.tigervnc.org for information on TigerVNC."
+"See https://github.com/cnmoro/lionremote for information on LionRemote."
 msgstr ""
 "Przeglądarka LionRemote %d-bit wersja %s (%s)\n"
 "%s\n"
 "Copyright (C) 1999-2011 TigerVNC Team and many others (see README.txt)\n"
-"Zobacz http://www.tigervnc.org, aby dowiedzieć się więcej o TigerVNC."
+"Zobacz https://github.com/cnmoro/lionremote, aby dowiedzieć się więcej o LionRemote."
 
 #: /home/ossman/devel/tigervnc/vncviewer/Viewport.cxx:1004
 #, c-format

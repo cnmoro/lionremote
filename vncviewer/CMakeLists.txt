@@ -51,6 +51,25 @@ elseif(APPLE)
   target_sources(vncviewer PRIVATE Surface_OSX.cxx)
 else()
   target_sources(vncviewer PRIVATE x11.cxx)
+
+  # The icons of the windows are in the program, so that they are there
+  # without installation as well
+  set(ICONS "")
+  set(ICON_LIST "")
+  foreach(res 128 64 48 32 24 22 16)
+    set(ICON ../media/icons/lionremote_${res}.png)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ICON})
+    file(READ ${ICON} ICON_DATA HEX)
+    string(REGEX REPLACE "(..)" "0x\\1," ICON_DATA "${ICON_DATA}")
+    string(APPEND ICONS "static const unsigned char icon_${res}[] = {${ICON_DATA}};\n")
+    string(APPEND ICON_LIST "  {icon_${res}, sizeof(icon_${res})},\n")
+  endforeach()
+  file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/icons.h CONTENT
+"${ICONS}
+static const struct { const unsigned char* data; int size; } window_icons[] = {
+${ICON_LIST}};
+")
+  target_include_directories(vncviewer PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
   target_sources(vncviewer PRIVATE GestureHandler.cxx XInputTouchHandler.cxx)
   target_sources(vncviewer PRIVATE KeyboardX11.cxx xkb_to_qnum.c)
   target_sources(vncviewer PRIVATE Surface_X11.cxx)

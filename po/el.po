@@ -340,8 +340,8 @@ msgid "Connect"
 msgstr "Σύνδεση"
 
 #: vncviewer/ServerDialog.cxx:137 vncviewer/ServerDialog.cxx:171
-msgid "LionRemote configuration (*.tigervnc)"
-msgstr "Ρυθμίσεις LionRemote (*.tigervnc)"
+msgid "LionRemote configuration (*.lionremote)"
+msgstr "Ρυθμίσεις LionRemote (*.lionremote)"
 
 #: vncviewer/ServerDialog.cxx:138
 msgid "Select a LionRemote configuration file"
@@ -657,12 +657,12 @@ msgid ""
 "LionRemote Viewer %d-bit v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC Team and many others (see README.rst)\n"
-"See https://www.tigervnc.org for information on TigerVNC."
+"See https://github.com/cnmoro/lionremote for information on LionRemote."
 msgstr ""
 "Θεατής LionRemote %d-bit v%s\n"
 "Built on: %s\n"
 "Πνευματικά δικαιώματα (C) 1999-%d Ομάδα LionRemote και πολλοί άλλοι (δείτε το README.txt)\n"
-"Δείτε στο http://www.tigervnc.org για πληροφορίες σχετικά με το TigerVNC."
+"Δείτε στο https://github.com/cnmoro/lionremote για πληροφορίες σχετικά με το LionRemote."
 
 #: vncviewer/vncviewer.cxx:127
 msgid "About LionRemote Viewer"

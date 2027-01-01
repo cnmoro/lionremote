@@ -168,7 +168,7 @@ void ServerDialog::handleLoad(Fl_Widget* /*widget*/, void* data)
     dialog->usedDir = core::getuserhomedir();
 
   Fl_File_Chooser* file_chooser = new Fl_File_Chooser(dialog->usedDir.c_str(),
-                                                      _("LionRemote configuration (*.tigervnc)"),
+                                                      _("LionRemote configuration (*.lionremote)"),
                                                       Fl_File_Chooser::SINGLE,
                                                       _("Select a LionRemote configuration file"));
   file_chooser->preview(0);
@@ -209,7 +209,7 @@ void ServerDialog::handleSaveAs(Fl_Widget* /*widget*/, void* data)
     dialog->usedDir = core::getuserhomedir();
   
   Fl_File_Chooser* file_chooser = new Fl_File_Chooser(dialog->usedDir.c_str(),
-                                                      _("LionRemote configuration (*.tigervnc)"),
+                                                      _("LionRemote configuration (*.lionremote)"),
                                                       Fl_File_Chooser::CREATE,
                                                       _("Save the LionRemote configuration to file"));
   

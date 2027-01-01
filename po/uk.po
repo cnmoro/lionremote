@@ -552,8 +552,8 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:175 vncviewer/ServerDialog.cxx:215
-msgid "LionRemote configuration (*.tigervnc)"
-msgstr "налаштування LionRemote (*.tigervnc)"
+msgid "LionRemote configuration (*.lionremote)"
+msgstr "налаштування LionRemote (*.lionremote)"
 
 #: vncviewer/ServerDialog.cxx:176
 msgid "Select a LionRemote configuration file"
@@ -940,12 +940,12 @@ msgid ""
 "LionRemote v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC team and many others (see README.rst)\n"
-"See https://www.tigervnc.org for information on TigerVNC."
+"See https://github.com/cnmoro/lionremote for information on LionRemote."
 msgstr ""
 "LionRemote, v%s\n"
 "Зібрано: %s\n"
 "Авторські права належать команді LionRemote та багатьом іншим (див. файл README.rst), 1999–%d\n"
-"Докладніший опис TigerVNC можна знайти на https://www.tigervnc.org."
+"Докладніший опис LionRemote можна знайти на https://github.com/cnmoro/lionremote."
 
 #: vncviewer/vncviewer.cxx:173
 msgid "About LionRemote"
@@ -1026,14 +1026,14 @@ msgid ""
 "       %s [parameters] [host][::port]\n"
 "       %s [parameters] [unix socket]\n"
 "       %s [parameters] -listen [port]\n"
-"       %s [parameters] [.tigervnc file]\n"
+"       %s [parameters] [.lionremote file]\n"
 msgstr ""
 "\n"
 "Користування: %s [параметри] [вузол][:номерДисплея]\n"
 "       %s [параметри] [вузол][::порт]\n"
 "       %s [параметри] [сокет unix]\n"
 "       %s [параметри] -listen [порт]\n"
-"       %s [параметри] [файл .tigervnc]\n"
+"       %s [параметри] [файл .lionremote]\n"
 
 #: vncviewer/vncviewer.cxx:465
 #, c-format

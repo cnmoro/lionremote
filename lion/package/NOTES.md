@@ -1,3 +1,13 @@
+**New in 1.1.1**
+
+- **New icon**, in every program, the tray, the dialogs and the macOS apps. On Linux
+  the windows have it without installation too.
+- The programs, the Windows service and the manual pages call themselves LionRemote
+  everywhere. Connections are saved as `.lionremote` files; `.tigervnc` files still
+  open. Settings and passwords stay where they were.
+- Windows: run `winvnc4.exe -register` again to rename a service that is installed
+  already.
+
 **New in 1.1.0**
 
 - **Windows server: the desktop gets the size of the viewer's window.** Run
@@ -5,7 +15,7 @@
   this needs. The real monitors are off while a viewer uses it.
 - **Saved passwords.** Tick "Save password" and the next connection doesn't ask.
 - **File transfer** in both directions, in a window of the viewer (Ctrl+Alt+F).
-  Server and viewer both have to be 1.1.0.
+  Server and viewer both have to be 1.1.0 or later.
 - **Buttons** for options, files, full screen and more at the middle of the upper edge
   of the session. Ctrl+Alt+O opens the options.
 - Windows server: updates could wait until something else happened on the desktop.

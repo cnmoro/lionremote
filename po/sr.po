@@ -551,8 +551,8 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:175 vncviewer/ServerDialog.cxx:215
-msgid "LionRemote configuration (*.tigervnc)"
-msgstr "Подешавање ТиграВНЦ (*.tigervnc)"
+msgid "LionRemote configuration (*.lionremote)"
+msgstr "Подешавање ТиграВНЦ (*.lionremote)"
 
 #: vncviewer/ServerDialog.cxx:176
 msgid "Select a LionRemote configuration file"
@@ -939,12 +939,12 @@ msgid ""
 "LionRemote v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC team and many others (see README.rst)\n"
-"See https://www.tigervnc.org for information on TigerVNC."
+"See https://github.com/cnmoro/lionremote for information on LionRemote."
 msgstr ""
 "LionRemote и%s\n"
 "Изграђен: %s\n"
 "Ауторска права © 1999-%d Тим LionRemote-а и многи други (видите „README.rst“)\n"
-"Посетите „https://www.tigervnc.org“ да сазнате више о програму."
+"Посетите „https://github.com/cnmoro/lionremote“ да сазнате више о програму."
 
 #: vncviewer/vncviewer.cxx:173
 msgid "About LionRemote"
@@ -1025,14 +1025,14 @@ msgid ""
 "       %s [parameters] [host][::port]\n"
 "       %s [parameters] [unix socket]\n"
 "       %s [parameters] -listen [port]\n"
-"       %s [parameters] [.tigervnc file]\n"
+"       %s [parameters] [.lionremote file]\n"
 msgstr ""
 "\n"
 "Коришћење: %s [parametri] [domaćin][:displayNum]\n"
 "       %s [parametri] [domaćin][::port]\n"
 "       %s [parametri] [priključnica linuksa]\n"
 "       %s [parametri] -listen [prikqučnik]\n"
-"       %s [parametri] [.tigervnc datteka]\n"
+"       %s [parametri] [.lionremote datteka]\n"
 
 #: vncviewer/vncviewer.cxx:465
 #, c-format

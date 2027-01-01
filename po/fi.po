@@ -483,8 +483,8 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:176 vncviewer/ServerDialog.cxx:216
-msgid "LionRemote configuration (*.tigervnc)"
-msgstr "LionRemote-asetukset (*.tigervnc)"
+msgid "LionRemote configuration (*.lionremote)"
+msgstr "LionRemote-asetukset (*.lionremote)"
 
 #: vncviewer/ServerDialog.cxx:177
 msgid "Select a LionRemote configuration file"
@@ -864,12 +864,12 @@ msgid ""
 "LionRemote viewer v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC team and many others (see README.rst)\n"
-"See https://www.tigervnc.org for information on TigerVNC."
+"See https://github.com/cnmoro/lionremote for information on LionRemote."
 msgstr ""
 "LionRemote-katselin v%s\n"
 "Koontihetki: %s\n"
 "Copyright © 1999-%d TigerVNC-ryhmä ja monet muut (ks. README.rst)\n"
-"Lisätietoja TigerVNC:stä osoitteessa https://www.tigervnc.org."
+"Lisätietoja LionRemote:stä osoitteessa https://github.com/cnmoro/lionremote."
 
 #: vncviewer/vncviewer.cxx:158
 #, c-format
@@ -965,14 +965,14 @@ msgid ""
 "       %s [parameters] [host][::port]\n"
 "       %s [parameters] [unix socket]\n"
 "       %s [parameters] -listen [port]\n"
-"       %s [parameters] [.tigervnc file]\n"
+"       %s [parameters] [.lionremote file]\n"
 msgstr ""
 "\n"
 "Usage: %s [parametrit] [kone][:näytönNro]\n"
 "       %s [parametrit] [kone][::port]\n"
 "       %s [parametrit] [unix-soketti]\n"
 "       %s [parametrit] -listen [portti]\n"
-"       %s [parametrit] [.tigervnc-tiedosto]\n"
+"       %s [parametrit] [.lionremote-tiedosto]\n"
 
 #: vncviewer/vncviewer.cxx:465
 #, c-format

@@ -341,8 +341,8 @@ msgid "Connect"
 msgstr "Kết nối"
 
 #: vncviewer/ServerDialog.cxx:137 vncviewer/ServerDialog.cxx:171
-msgid "LionRemote configuration (*.tigervnc)"
-msgstr "Cấu hình LionRemote (*.tigervnc)"
+msgid "LionRemote configuration (*.lionremote)"
+msgstr "Cấu hình LionRemote (*.lionremote)"
 
 #: vncviewer/ServerDialog.cxx:138
 msgid "Select a LionRemote configuration file"
@@ -626,12 +626,12 @@ msgid ""
 "LionRemote Viewer %d-bit v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC Team and many others (see README.rst)\n"
-"See http://www.tigervnc.org for information on TigerVNC."
+"See https://github.com/cnmoro/lionremote for information on LionRemote."
 msgstr ""
 "LionRemote Viewer %d-bít v%s\n"
 "Biên dịch vào: %s\n"
 "Copyright (C) 1999-%d Nhóm TigerVNC và nhiều người khác (xem README.rst)\n"
-"Truy cập http://www.tigervnc.org để biết thêm thông tin về TigerVNC."
+"Truy cập https://github.com/cnmoro/lionremote để biết thêm thông tin về LionRemote."
 
 #: vncviewer/vncviewer.cxx:127
 msgid "About LionRemote Viewer"

@@ -49,8 +49,8 @@ Section: x11
 Priority: optional
 Homepage: https://github.com/cnmoro/lionremote
 Description: Low-latency remote desktop
- LionRemote is TigerVNC with a video stream: what moves is sent as H.264,
- HEVC or AV1, and what stands still is exact to the pixel. It has a viewer, a
+ LionRemote is VNC with a video stream: what moves is sent as H.264, HEVC
+ or AV1, and what stands still is exact to the pixel. It has a viewer, a
  server with virtual desktops (Xvnc) and servers for existing X11 and Wayland
  sessions.
 EOF

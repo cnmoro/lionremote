@@ -70,6 +70,8 @@
 #ifdef WIN32
 #include "resource.h"
 #include "win32.h"
+#elif !defined(__APPLE__)
+#include "icons.h"
 #endif
 
 static core::LogWriter vlog("main");
@@ -95,7 +97,7 @@ static const char *about_text()
            _("LionRemote v%s\n"
              "Built on: %s\n"
              "Copyright (C) 1999-%d TigerVNC team and many others (see README.rst)\n"
-             "See https://github.com/cnmoro/lionremote, which is based on TigerVNC."),
+             "See https://github.com/cnmoro/lionremote for information on LionRemote."),
            PACKAGE_VERSION, BUILD_TIMESTAMP, 2026);
 
   return buffer;
@@ -279,44 +281,17 @@ static void init_fltk()
 
   Fl_Window::default_icons(lg, sm);
 #elif ! defined(__APPLE__)
-  const int icon_sizes[] = {128, 64, 48, 32, 24, 22, 16};
+  const int count = sizeof(window_icons) / sizeof(window_icons[0]);
+  const Fl_RGB_Image* icons[count];
 
-  Fl_PNG_Image *icons[sizeof(icon_sizes)/sizeof(icon_sizes[0])];
-  int count;
+  for (int i = 0; i < count; i++)
+    icons[i] = new Fl_PNG_Image(nullptr, window_icons[i].data,
+                                window_icons[i].size);
 
-  count = 0;
+  Fl_Window::default_icons(icons, count);
 
-  // FIXME: Follow icon theme specification
-  for (int icon_size : icon_sizes) {
-      char icon_path[PATH_MAX];
-      bool exists;
-
-      sprintf(icon_path, "%s/icons/hicolor/%dx%d/apps/lionremote.png",
-              CMAKE_INSTALL_FULL_DATADIR, icon_size, icon_size);
-
-      struct stat st;
-      if (stat(icon_path, &st) != 0)
-        exists = false;
-      else
-        exists = true;
-
-      if (exists) {
-          icons[count] = new Fl_PNG_Image(icon_path);
-          if (icons[count]->w() == 0 ||
-              icons[count]->h() == 0 ||
-              icons[count]->d() != 4) {
-              delete icons[count];
-              continue;
-          }
-
-          count++;
-      }
-  }
-
-  Fl_Window::default_icons((const Fl_RGB_Image**)icons, count);
-
-  for (int i = 0;i < count;i++)
-      delete icons[i];
+  for (const Fl_RGB_Image* icon : icons)
+    delete icon;
 #endif
 
   // Turn off the annoying behaviour where popups track the mouse.
@@ -399,7 +374,7 @@ static void usage(const char *programName)
           "Usage: %s [parameters] [host][:displayNum]\n"
           "       %s [parameters] [host][::port]\n"
           "       %s [parameters] -listen [port]\n"
-          "       %s [parameters] [.tigervnc file]\n"),
+          "       %s [parameters] [.lionremote file]\n"),
           programName, programName, programName, programName);
 #else
   fprintf(stderr, _(
@@ -408,7 +383,7 @@ static void usage(const char *programName)
           "       %s [parameters] [host][::port]\n"
           "       %s [parameters] [unix socket]\n"
           "       %s [parameters] -listen [port]\n"
-          "       %s [parameters] [.tigervnc file]\n"),
+          "       %s [parameters] [.lionremote file]\n"),
           programName, programName, programName, programName, programName);
 #endif
 

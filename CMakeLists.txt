@@ -20,7 +20,7 @@ include(CheckCSourceRuns)
 include(CMakeMacroLibtoolFile)
 
 project(tigervnc)
-set(VERSION 1.1.0)
+set(VERSION 1.1.1)
 
 # The RC version must always be four comma-separated numbers
 string(REPLACE . , RCVERSION "${VERSION}.0")
@@ -528,7 +528,6 @@ endif()
 
 if(BUILD_VIEWER)
   add_subdirectory(vncviewer)
-  add_subdirectory(media)
 endif()
 
 add_subdirectory(tests)

@@ -418,8 +418,8 @@ msgstr ""
 "%s"
 
 #: vncviewer/ServerDialog.cxx:173 vncviewer/ServerDialog.cxx:212
-msgid "LionRemote configuration (*.tigervnc)"
-msgstr "Configuration LionRemote (*.tigervnc)"
+msgid "LionRemote configuration (*.lionremote)"
+msgstr "Configuration LionRemote (*.lionremote)"
 
 #: vncviewer/ServerDialog.cxx:174
 msgid "Select a LionRemote configuration file"
@@ -855,12 +855,12 @@ msgid ""
 "LionRemote Viewer v%s\n"
 "Built on: %s\n"
 "Copyright (C) 1999-%d TigerVNC Team and many others (see README.rst)\n"
-"See https://www.tigervnc.org for information on TigerVNC."
+"See https://github.com/cnmoro/lionremote for information on LionRemote."
 msgstr ""
 "Visionneuse LionRemote v%s\n"
 "Compilé sur : %s\n"
 "Copyright © 1999-%d L’équipe de TigerVNC et beaucoup d’autres (voir README.rst)\n"
-"Voir https://www.tigervnc.org pour plus d’informations sur TigerVNC."
+"Voir https://github.com/cnmoro/lionremote pour plus d’informations sur LionRemote."
 
 #: vncviewer/vncviewer.cxx:161
 #, c-format
