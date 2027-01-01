@@ -16,6 +16,11 @@ target_link_libraries(encperf PRIVATE test_util core rdr rfb rfbclient rfbserver
 if(HAVE_DEVICES AND UNIX)
   add_executable(devices devices.cxx)
   target_link_libraries(devices PRIVATE core rfb)
+  if(NOT APPLE)
+    add_executable(devices_usbip devices.cxx usbip.cxx
+      ${CMAKE_SOURCE_DIR}/common/rfb/UsbIp.cxx)
+    target_link_libraries(devices_usbip PRIVATE core rdr rfb)
+  endif()
 endif()
 
 if (BUILD_VIEWER)

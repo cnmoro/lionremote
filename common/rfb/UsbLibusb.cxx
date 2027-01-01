@@ -28,6 +28,7 @@
 #include <libusb.h>
 
 #include <core/LogWriter.h>
+#include <core/i18n.h>
 #include <core/string.h>
 
 #include <rfb/Usb.h>
@@ -608,6 +609,32 @@ std::unique_ptr<usb::Source> usb::open(const std::string& id)
     throw std::runtime_error(libusb_error_name(result));
   }
   return std::unique_ptr<Source>(new LibusbSource(context, handle, -1));
+}
+
+#endif
+
+#if defined(__APPLE__) || defined(__ANDROID__)
+
+// A virtual device would need a driver, which neither of them lets in
+
+bool usb::canReceive(std::string* reason)
+{
+#ifdef __ANDROID__
+  *reason = _("Android can't use devices of other computers");
+#else
+  *reason = _("macOS can't use devices of other computers");
+#endif
+  return false;
+}
+
+int usb::plug(uint8_t, const std::vector<uint8_t>&,
+              const std::vector<std::vector<uint8_t>>&, const std::string&)
+{
+  throw std::runtime_error("Not possible on this system");
+}
+
+void usb::unplug(int)
+{
 }
 
 #endif

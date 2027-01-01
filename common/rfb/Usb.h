@@ -123,6 +123,8 @@ namespace rfb {
     int plug(uint8_t speed, const std::vector<uint8_t>& deviceDescriptor,
              const std::vector<std::vector<uint8_t>>& configurations,
              const std::string& name);
+    // Has to be called before the socket is closed
+    void unplug(int fd);
 
 #ifdef __ANDROID__
     // Android only gives out devices that the user has allowed

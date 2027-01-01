@@ -277,6 +277,11 @@ bool usb::canReceive(std::string* reason)
   return true;
 }
 
+// The controller sees the end of the connection
+void usb::unplug(int)
+{
+}
+
 int usb::plug(uint8_t speed, const std::vector<uint8_t>&,
               const std::vector<std::vector<uint8_t>>&, const std::string&)
 {

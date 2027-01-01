@@ -71,6 +71,7 @@ UsbTaker::UsbTaker(DeviceForwarder* forwarder_, uint32_t session_, int fd_,
 
 UsbTaker::~UsbTaker()
 {
+  usb::unplug(fd);
   {
     std::lock_guard<std::mutex> lock(mutex);
     stopping = true;
