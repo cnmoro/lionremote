@@ -296,24 +296,6 @@ TigerVNC is still better at some things:
 To repeat them: `lion/bench/run.sh <build> video|scroll|window|type 8`, with for
 example `NETEM="delay 15ms rate 20mbit loss 1%"`.
 
-### Why not SVT-AV2
-
-[SVT-AV2](https://github.com/AOMediaCodec/SVT-AV2) was tried at v0.1-rc2 with
-120 frames of scrolling text in 1920x1080, on the same computer:
-
-| Encoder | Speed | Size | SSIM |
-| :--- | ---: | ---: | ---: |
-| x264 ultrafast, zerolatency | 103 fps | 1,173 kB | 0.9969 |
-| x264 veryfast | 41 fps | 658 kB | 0.9942 |
-| SVT-AV1 preset 12, low delay | 34 fps | 1,056 kB | 0.9991 |
-| SVT-AV2 preset 5, random access | 5.2 fps | 505 kB | |
-| SVT-AV2 preset 5, low delay | 2.1 fps | 460 kB | |
-
-It makes the smallest files, but one frame takes about 400 ms in low delay mode,
-where 16 ms are available. Its real-time mode is not implemented yet, and no GPU
-encodes AV2. It is worth another look when that changes. The codec is negotiated
-when connecting, so adding one does not break older versions.
-
 ## Settings
 
 The defaults are meant to be right. These can be given to any server, on the
