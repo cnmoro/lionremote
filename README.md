@@ -56,15 +56,13 @@ Measured on a 20 Mbit/s link with 30 ms round trip, 1920x1080
 | Viewer keeps the password in the system's store | yes | no | — |
 | Shares an existing X11 session | yes | yes | no |
 | macOS server | yes | no | yes |
-| Android app | yes | no | no³ |
-| Viewer | native | native | browser and native |
+| Android app | yes | no | yes |
+| Desktop viewer | native | native | browser and native |
 | Works with other VNC viewers and servers | yes | yes | no |
 | Licence | GPL-2.0-or-later | GPL-2.0-or-later | AGPL-3.0 |
 
 ¹ TigerVNC's viewer can decode H.264 from other servers. Its own servers don't send it.
-² It refines the video after motion instead.  
-³ It works in the browser of the phone.  
-The TailRemote column is from its documentation, as of commit `322f71e`.
+² It refines the video after motion instead.  The TailRemote column is from its documentation, as of commit `322f71e`.
 
 | | Viewer | Server | Processors |
 | :--- | :---: | :--- | :--- |
