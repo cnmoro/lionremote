@@ -1,3 +1,13 @@
+**New in 1.6.2**
+
+- **Android fix for the experimental H.264 + LCEVC mode.** On some devices the
+  new GPU YUV path could stop updating the picture as soon as a playing video
+  (for example YouTube) produced partial screen updates. The GPU path is now
+  checked when the display starts, uploads partial updates without relying on
+  row-length pixel store state, and falls back to CPU colour conversion if any
+  OpenGL ES step fails. Update the Android viewer. The server and desktop
+  viewers keep the 1.6.1 speedups.
+
 **New in 1.6.1**
 
 - **The experimental H.264 + LCEVC video mode is much faster,** especially
