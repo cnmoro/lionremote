@@ -132,6 +132,9 @@ namespace rfb {
     {
       return false;
     }
+    // True when presentVideoYuv() is currently able to take pictures, so
+    // decoding video does not need to block the connection for presentation.
+    virtual bool supportsPresentVideoYuv() const { return false; }
 
     ///////////////////////////////////////////////
     // Basic rendering operations

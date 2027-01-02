@@ -16,6 +16,10 @@ set(names
   nv12_to_bgrx
   lcevc_encode_frame
   lcevc_decode_frame
+  lcevc_encode_frame_residuals
+  lcevc_decode_frame_prepare
+  lcevc_enhance_2d_rows
+  lcevc_upscale_u8_residual_s16_pa_rows
 )
 
 set(result "#ifndef LIONCORE_AVX2_H\n#define LIONCORE_AVX2_H\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n")

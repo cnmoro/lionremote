@@ -81,6 +81,11 @@ public:
     damage.assign_union(r);
   }
 
+  bool supportsPresentVideoYuv() const override
+  {
+    return display && display->videoYuvReady();
+  }
+
   bool presentVideoYuv(const uint8_t* y, int yStride,
                        const uint8_t* u, int uStride,
                        const uint8_t* v, int vStride,

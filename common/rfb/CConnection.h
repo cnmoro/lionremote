@@ -409,6 +409,7 @@ namespace rfb {
 
     bool pendingPFChange;
     rfb::PixelFormat pendingPF;
+    int updateVideoRects, updateOtherRects;
 
     int preferredEncoding;
     int compressLevel;

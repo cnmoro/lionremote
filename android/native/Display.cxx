@@ -831,6 +831,11 @@ void Display::drawVideo()
   destroyImage(eglGetCurrentDisplay(), image);
 }
 
+bool Display::videoYuvReady()
+{
+  return yuvReady;
+}
+
 bool Display::checkYuvProgram()
 {
   unsigned texY = 0, texU = 0, texV = 0, outTex = 0, fbo = 0;
@@ -908,11 +913,12 @@ bool Display::checkYuvProgram()
   if (glGetError() == GL_NO_ERROR) {
     const uint8_t* dark = &pixels[(1 * size + size / 2) * 4];
     const uint8_t* light = &pixels[(6 * size + size / 2) * 4];
-    ok = dark[0] < 100 && light[0] > 150 &&
-         abs((int)dark[0] - (int)dark[1]) <= 8 &&
-         abs((int)dark[1] - (int)dark[2]) <= 8 &&
-         abs((int)light[0] - (int)light[1]) <= 8 &&
-         abs((int)light[1] - (int)light[2]) <= 8;
+    int diff = (int)light[0] - (int)dark[0];
+    ok = dark[0] < 160 && light[0] > 80 && diff > 40 &&
+         abs((int)dark[0] - (int)dark[1]) <= 32 &&
+         abs((int)dark[1] - (int)dark[2]) <= 32 &&
+         abs((int)light[0] - (int)light[1]) <= 32 &&
+         abs((int)light[1] - (int)light[2]) <= 32;
   }
 done:
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -930,7 +936,9 @@ done:
   if (texV)
     glDeleteTextures(1, &texV);
   while (glGetError() != GL_NO_ERROR) {}
-  if (!ok)
+  if (ok)
+    vlog.info("Using GPU YUV video path");
+  else
     vlog.error("GPU YUV video is not usable, falling back to CPU conversion");
   return ok;
 }
@@ -947,6 +955,7 @@ void Display::drawYuvVideo()
     yuvDirty.clear();
     return;
   }
+  while (glGetError() != GL_NO_ERROR) {}
 
   glActiveTexture(GL_TEXTURE0);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);

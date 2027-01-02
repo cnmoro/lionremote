@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <atomic>
 #include <thread>
 #include <vector>
 
@@ -30,6 +31,7 @@ extern "C" {
 
 #include <rfb/LcevcCommon.h>
 #include <rfb/LioncoreFast.h>
+#include <rfb/NvencGuard.h>
 #include <rfb/Stripes.h>
 #include <rfb/LcevcVideoEncoder.h>
 
@@ -138,6 +140,8 @@ namespace {
 
   private:
     bool open();
+    bool openHardwareBase();
+    bool openDecoder(bool mvOnly);
     void close();
     bool usesTargetDirectly() const;
     void fillTarget(const VideoPicture& picture);
@@ -155,10 +159,12 @@ namespace {
     Stripes stripes;
 
     AVCodecContext* enc;
+    AVCodecContext* encHw;
     AVCodecContext* dec;
     AVFrame* targetFrame;
     AVFrame* baseIn;
     AVFrame* baseFrame;
+    AVFrame* reconFrame;
     AVPacket* encPkt;
     AVPacket* decPkt;
     int64_t pts;
@@ -166,12 +172,15 @@ namespace {
     std::vector<uint8_t> prevY, prevU, prevV;
     std::vector<uint8_t> curY, curU, curV;
     std::vector<uint8_t> dirtyY, dirtyU, dirtyV;
-    std::vector<uint8_t> predBuf, tmpBuf, bs;
+    std::vector<uint8_t> predBuf, resU, resV, tmpBuf, bs;
     std::vector<uint8_t> mvs;
     std::vector<uint8_t> baseBytes;
+    std::vector<uint8_t> baseUPlane, baseVPlane;
 
     bool havePrev;
     bool prevScreen;
+    bool encRecon;
+    bool hwBase;
   };
 
   LcevcVideoEncoder::LcevcVideoEncoder(int width_, int height_, int fps_)
@@ -180,9 +189,10 @@ namespace {
       baseW(lcevcW / 2), baseH(lcevcH / 2),
       gw((baseW + 7) / 8), gh((baseH + 7) / 8),
       baseThreads(std::max(1, std::min(4, (int)std::thread::hardware_concurrency()))),
-      enc(nullptr), dec(nullptr), targetFrame(nullptr), baseIn(nullptr),
-      baseFrame(nullptr), encPkt(nullptr), decPkt(nullptr), pts(0),
-      havePrev(false), prevScreen(false)
+      enc(nullptr), encHw(nullptr), dec(nullptr), targetFrame(nullptr),
+      baseIn(nullptr), baseFrame(nullptr), reconFrame(nullptr),
+      encPkt(nullptr), decPkt(nullptr), pts(0),
+      havePrev(false), prevScreen(false), encRecon(false), hwBase(false)
   {
     if (lcevcW < 64) lcevcW = 64;
     if (lcevcH < 8) lcevcH = 8;
@@ -197,15 +207,103 @@ namespace {
     close();
   }
 
+  bool LcevcVideoEncoder::openDecoder(bool mvOnly)
+  {
+    const AVCodec* codec;
+    int ret;
+
+    if (dec)
+      avcodec_free_context(&dec);
+    codec = avcodec_find_decoder(AV_CODEC_ID_H264);
+    if (!codec)
+      return false;
+    dec = avcodec_alloc_context3(codec);
+    if (!dec)
+      return false;
+    dec->width = baseW;
+    dec->height = baseH;
+    dec->thread_count = baseThreads;
+    dec->thread_type = baseThreads > 1 ? FF_THREAD_SLICE : 0;
+    dec->flags |= AV_CODEC_FLAG_LOW_DELAY;
+    if (mvOnly)
+      dec->skip_loop_filter = AVDISCARD_ALL;
+    dec->flags2 |= AV_CODEC_FLAG2_FAST | AV_CODEC_FLAG2_EXPORT_MVS;
+    ret = avcodec_open2(dec, codec, nullptr);
+    if (ret < 0) {
+      vlog.error("Cannot open H.264 decoder for LCEVC base reconstruction (%d)",
+                 ret);
+      avcodec_free_context(&dec);
+      return false;
+    }
+    return true;
+  }
+
   void LcevcVideoEncoder::close()
   {
     if (baseIn) av_frame_free(&baseIn);
     if (targetFrame) av_frame_free(&targetFrame);
     if (baseFrame) av_frame_free(&baseFrame);
+    if (reconFrame) av_frame_free(&reconFrame);
     if (encPkt) av_packet_free(&encPkt);
     if (decPkt) av_packet_free(&decPkt);
-    if (enc) avcodec_free_context(&enc);
+    if (encHw)
+      nvencClose(&encHw);
+    if (enc)
+      avcodec_free_context(&enc);
     if (dec) avcodec_free_context(&dec);
+  }
+
+  bool LcevcVideoEncoder::openHardwareBase()
+  {
+    const AVCodec* codec = avcodec_find_encoder_by_name("h264_nvenc");
+    AVCodecContext* ctx;
+    AVDictionary* options = nullptr;
+    int ret;
+
+    if (!codec)
+      return false;
+    ctx = avcodec_alloc_context3(codec);
+    if (!ctx)
+      return false;
+    // Without the patched per-frame quality option the base quality could
+    // not follow the LCEVC encoder's quantizer. Keep libx264 in that case.
+    if (!av_opt_find(ctx->priv_data, "live_quality", nullptr, 0, 0)) {
+      avcodec_free_context(&ctx);
+      return false;
+    }
+    ctx->width = baseW;
+    ctx->height = baseH;
+    ctx->pix_fmt = AV_PIX_FMT_YUV420P;
+    ctx->time_base = AVRational{ 1, fps };
+    ctx->framerate = AVRational{ fps, 1 };
+    ctx->max_b_frames = 0;
+    ctx->gop_size = 1 << 20;
+    ctx->refs = 1;
+    ctx->slices = baseThreads;
+    ctx->flags |= AV_CODEC_FLAG_LOW_DELAY;
+    ctx->color_range = AVCOL_RANGE_MPEG;
+    ctx->colorspace = AVCOL_SPC_BT709;
+    ctx->color_primaries = AVCOL_PRI_BT709;
+    ctx->color_trc = AVCOL_TRC_BT709;
+
+    av_dict_set(&options, "preset", "p3", 0);
+    av_dict_set(&options, "tune", "ull", 0);
+    av_dict_set(&options, "profile", "high", 0);
+    av_dict_set(&options, "rc", "constqp", 0);
+    av_dict_set(&options, "zerolatency", "1", 0);
+    av_dict_set(&options, "delay", "0", 0);
+    av_dict_set(&options, "forced-idr", "1", 0);
+    av_dict_set(&options, "live_quality", "1", 0);
+    ret = nvencOpen(ctx, codec, &options);
+    av_dict_free(&options);
+    if (ret < 0) {
+      avcodec_free_context(&ctx);
+      return false;
+    }
+    encHw = ctx;
+    hwBase = true;
+    vlog.info("Using %s for the LCEVC base layer", codec->name);
+    return true;
   }
 
   bool LcevcVideoEncoder::open()
@@ -213,71 +311,69 @@ namespace {
     const AVCodec* codec;
     int ret;
 
-    codec = avcodec_find_encoder_by_name("libx264");
-    if (!codec) {
-      vlog.error("libx264 is not available for the experimental LCEVC mode");
-      return false;
-    }
-    enc = avcodec_alloc_context3(codec);
-    if (!enc)
-      return false;
-    enc->width = baseW;
-    enc->height = baseH;
-    enc->pix_fmt = AV_PIX_FMT_YUV420P;
-    enc->time_base = AVRational{ 1, fps };
-    enc->framerate = AVRational{ fps, 1 };
-    enc->max_b_frames = 0;
-    enc->gop_size = 1 << 20;
-    enc->thread_count = baseThreads;
-    enc->thread_type = baseThreads > 1 ? FF_THREAD_SLICE : 0;
-    enc->refs = 1;
-    enc->flags |= AV_CODEC_FLAG_LOW_DELAY;
-    enc->color_range = AVCOL_RANGE_MPEG;
-    enc->colorspace = AVCOL_SPC_BT709;
-    enc->color_primaries = AVCOL_PRI_BT709;
-    enc->color_trc = AVCOL_TRC_BT709;
+    hwBase = false;
+    encRecon = false;
+    pts = 0;
 
-    av_opt_set(enc->priv_data, "preset", "veryfast", 0);
-    av_opt_set(enc->priv_data, "tune", "psnr", 0);
-    av_opt_set_double(enc->priv_data, "crf", 22.0, 0);
-    av_opt_set_int(enc->priv_data, "forced-idr", 1, 0);
-    ret = av_opt_set(enc->priv_data, "x264-params",
-      "scenecut=0:repeat-headers=1:bframes=0:rc-lookahead=0:"
-      "sync-lookahead=0:mbtree=0:subme=4:me=dia:merange=8:force-cfr=1"
-      ":sliced-threads=1", 0);
-    if (ret < 0) {
-      vlog.error("Cannot configure libx264 for the LCEVC base layer (%d)",
-                 ret);
-      close();
-      return false;
-    }
-    ret = avcodec_open2(enc, codec, nullptr);
-    if (ret < 0) {
-      vlog.error("Cannot open libx264 for the LCEVC base layer (%d)", ret);
-      close();
-      return false;
-    }
+    openHardwareBase();
 
-    codec = avcodec_find_decoder(AV_CODEC_ID_H264);
-    if (!codec) {
-      close();
-      return false;
+    bool canRecon = false;
+    if (!hwBase) {
+      codec = avcodec_find_encoder_by_name("libx264");
+      if (!codec) {
+        vlog.error("libx264 is not available for the experimental LCEVC mode");
+        return false;
+      }
+      enc = avcodec_alloc_context3(codec);
+      if (!enc)
+        return false;
+      enc->width = baseW;
+      enc->height = baseH;
+      enc->pix_fmt = AV_PIX_FMT_YUV420P;
+      enc->time_base = AVRational{ 1, fps };
+      enc->framerate = AVRational{ fps, 1 };
+      enc->max_b_frames = 0;
+      enc->gop_size = 1 << 20;
+      enc->thread_count = baseThreads;
+      enc->thread_type = baseThreads > 1 ? FF_THREAD_SLICE : 0;
+      enc->refs = 1;
+      enc->flags |= AV_CODEC_FLAG_LOW_DELAY;
+      canRecon = (codec->capabilities & AV_CODEC_CAP_ENCODER_RECON_FRAME) != 0;
+      if (canRecon)
+        enc->flags |= AV_CODEC_FLAG_RECON_FRAME;
+      enc->color_range = AVCOL_RANGE_MPEG;
+      enc->colorspace = AVCOL_SPC_BT709;
+      enc->color_primaries = AVCOL_PRI_BT709;
+      enc->color_trc = AVCOL_TRC_BT709;
+
+      av_opt_set(enc->priv_data, "preset", "veryfast", 0);
+      av_opt_set(enc->priv_data, "tune", "psnr", 0);
+      av_opt_set_double(enc->priv_data, "crf", 22.0, 0);
+      av_opt_set_int(enc->priv_data, "forced-idr", 1, 0);
+      ret = av_opt_set(enc->priv_data, "x264-params",
+        "scenecut=0:repeat-headers=1:bframes=0:rc-lookahead=0:"
+        "sync-lookahead=0:mbtree=0:subme=4:me=dia:merange=8:force-cfr=1"
+        ":sliced-threads=1", 0);
+      if (ret < 0) {
+        vlog.error("Cannot configure libx264 for the LCEVC base layer (%d)",
+                   ret);
+        close();
+        return false;
+      }
+      ret = avcodec_open2(enc, codec, nullptr);
+      if (ret < 0 && canRecon) {
+        canRecon = false;
+        enc->flags &= ~AV_CODEC_FLAG_RECON_FRAME;
+        ret = avcodec_open2(enc, codec, nullptr);
+      }
+      if (ret < 0) {
+        vlog.error("Cannot open libx264 for the LCEVC base layer (%d)", ret);
+        close();
+        return false;
+      }
     }
-    dec = avcodec_alloc_context3(codec);
-    if (!dec) {
-      close();
-      return false;
-    }
-    dec->width = baseW;
-    dec->height = baseH;
-    dec->thread_count = baseThreads;
-    dec->thread_type = baseThreads > 1 ? FF_THREAD_SLICE : 0;
-    dec->flags |= AV_CODEC_FLAG_LOW_DELAY;
-    dec->flags2 |= AV_CODEC_FLAG2_FAST | AV_CODEC_FLAG2_EXPORT_MVS;
-    ret = avcodec_open2(dec, codec, nullptr);
-    if (ret < 0) {
-      vlog.error("Cannot open H.264 decoder for LCEVC base reconstruction (%d)",
-                 ret);
+    encRecon = canRecon && !hwBase;
+    if (!openDecoder(encRecon)) {
       close();
       return false;
     }
@@ -285,9 +381,11 @@ namespace {
     targetFrame = av_frame_alloc();
     baseIn = av_frame_alloc();
     baseFrame = av_frame_alloc();
+    reconFrame = av_frame_alloc();
     encPkt = av_packet_alloc();
     decPkt = av_packet_alloc();
-    if (!targetFrame || !baseIn || !baseFrame || !encPkt || !decPkt) {
+    if (!targetFrame || !baseIn || !baseFrame || !reconFrame ||
+        !encPkt || !decPkt) {
       close();
       return false;
     }
@@ -344,7 +442,11 @@ namespace {
     dirtyY.assign(yBlocks * 4 + 64, 0);
     dirtyU.assign(cAlloc, 0);
     dirtyV.assign(cAlloc, 0);
+    baseUPlane.assign((size_t)(baseW / 2) * (baseH / 2), 0);
+    baseVPlane.assign((size_t)(baseW / 2) * (baseH / 2), 0);
     predBuf.assign((size_t)lcevcW * lcevcH * 2, 0);
+    resU.assign((size_t)lcevcW * lcevcH / 2, 0);
+    resV.assign((size_t)lcevcW * lcevcH / 2, 0);
     tmpBuf.assign((size_t)baseW * baseH * 2, 0);
     bs.assign((size_t)lcevcW * lcevcH * 2 + 65536, 0);
     mvs.assign((size_t)gw * gh * 4, 0);
@@ -453,7 +555,7 @@ namespace {
     int ret;
     int64_t n;
 
-    if (!enc)
+    if (!enc && !encHw)
       return false;
     if (!picture.planar || picture.width > lcevcW || picture.height > lcevcH)
       return false;
@@ -483,13 +585,23 @@ namespace {
       lambda = naturalLambda(baseCrf);
     }
 
-    av_opt_set_double(enc->priv_data, "crf", baseCrf, 0);
+    AVCodecContext* baseEnc = hwBase ? encHw : enc;
+    if (hwBase) {
+      baseEnc->rc_max_rate = (int64_t)settings.bitrate;
+      baseEnc->rc_buffer_size = (int)std::min(settings.buffer, 2e9);
+      int qp = (int)lround(baseCrf) + 4;
+      if (qp < 0) qp = 0;
+      if (qp > 51) qp = 51;
+      av_opt_set_int(baseEnc->priv_data, "qp", qp, 0);
+    } else {
+      av_opt_set_double(baseEnc->priv_data, "crf", baseCrf, 0);
+    }
     baseIn->pts = pts++;
     baseIn->pict_type = forceKey ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
     baseIn->color_range = AVCOL_RANGE_MPEG;
     baseIn->colorspace = AVCOL_SPC_BT709;
 
-    ret = avcodec_send_frame(enc, baseIn);
+    ret = avcodec_send_frame(baseEnc, baseIn);
     if (ret < 0) {
       vlog.error("LCEVC base encode failed (%d)", ret);
       return false;
@@ -497,7 +609,7 @@ namespace {
     baseBytes.clear();
     baseKey = false;
     while (true) {
-      ret = avcodec_receive_packet(enc, encPkt);
+      ret = avcodec_receive_packet(baseEnc, encPkt);
       if (ret == AVERROR(EAGAIN))
         break;
       if (ret < 0) {
@@ -513,6 +625,29 @@ namespace {
     if (baseBytes.empty()) {
       vlog.error("LCEVC base encoder produced no access unit");
       return false;
+    }
+
+    // The encoder can hand back its own reconstructed picture. Then the
+    // decoder only has to provide the exact motion vectors, which is faster
+    // with loop filtering disabled. Fall back to the decoder output if the
+    // FFmpeg build or codec cannot give us the reconstruction.
+    bool haveRecon = false;
+    if (encRecon) {
+      av_frame_unref(reconFrame);
+      ret = avcodec_receive_frame(enc, reconFrame);
+      if (ret >= 0 &&
+          reconFrame->width == baseW && reconFrame->height == baseH &&
+          (reconFrame->format == AV_PIX_FMT_YUV420P ||
+           reconFrame->format == AV_PIX_FMT_YUVJ420P ||
+           reconFrame->format == AV_PIX_FMT_NV12)) {
+        haveRecon = true;
+      } else {
+        encRecon = false;
+        if (!openDecoder(false)) {
+          vlog.error("Cannot reopen H.264 decoder for LCEVC base");
+          return false;
+        }
+      }
     }
 
     av_packet_unref(decPkt);
@@ -537,6 +672,43 @@ namespace {
       return false;
     }
 
+    const uint8_t* baseY;
+    const uint8_t* baseU;
+    const uint8_t* baseV;
+    int baseYStride, baseUStride, baseVStride;
+    if (haveRecon) {
+      baseYStride = reconFrame->linesize[0];
+      baseY = reconFrame->data[0];
+      if (reconFrame->format == AV_PIX_FMT_NV12) {
+        int cw = baseW / 2, ch = baseH / 2;
+        baseUStride = baseVStride = cw;
+        baseU = baseUPlane.data();
+        baseV = baseVPlane.data();
+        for (int y = 0; y < ch; y++) {
+          const uint8_t* uv =
+            reconFrame->data[1] + (size_t)y * reconFrame->linesize[1];
+          uint8_t* du = baseUPlane.data() + (size_t)y * cw;
+          uint8_t* dv = baseVPlane.data() + (size_t)y * cw;
+          for (int x = 0; x < cw; x++) {
+            du[x] = uv[2 * x];
+            dv[x] = uv[2 * x + 1];
+          }
+        }
+      } else {
+        baseUStride = reconFrame->linesize[1];
+        baseVStride = reconFrame->linesize[2];
+        baseU = reconFrame->data[1];
+        baseV = reconFrame->data[2];
+      }
+    } else {
+      baseY = baseFrame->data[0];
+      baseU = baseFrame->data[1];
+      baseV = baseFrame->data[2];
+      baseYStride = baseFrame->linesize[0];
+      baseUStride = baseFrame->linesize[1];
+      baseVStride = baseFrame->linesize[2];
+    }
+
     lcevcExtractMvs(baseFrame, mvs.data(), gw, gh);
 
     // The screen and natural modes store their previous picture in different
@@ -546,30 +718,126 @@ namespace {
     if (havePrev && screen != prevScreen)
       clearState();
     temporal = havePrev && !baseKey && screen == prevScreen;
-    n = fast::lcevc_encode_frame(
-      targetY, (size_t)targetYStride * lcevcH, targetYStride,
-      targetU, (size_t)targetUStride * (lcevcH / 2), targetUStride,
-      targetV, (size_t)targetVStride * (lcevcH / 2), targetVStride,
-      baseFrame->data[0], (size_t)baseFrame->linesize[0] * baseH,
-      baseFrame->linesize[0],
-      baseFrame->data[1], (size_t)baseFrame->linesize[1] * (baseH / 2),
-      baseFrame->linesize[1],
-      baseFrame->data[2], (size_t)baseFrame->linesize[2] * (baseH / 2),
-      baseFrame->linesize[2],
-      prevY.data(), prevY.size(), (uint64_t)lcevcW * 2,
-      prevU.data(), prevU.size(), (uint64_t)lcevcW,
-      prevV.data(), prevV.size(), (uint64_t)lcevcW,
-      curY.data(), curY.size(), (uint64_t)lcevcW * 2,
-      curU.data(), curU.size(), (uint64_t)lcevcW,
-      curV.data(), curV.size(), (uint64_t)lcevcW,
-      dirtyY.data(), dirtyY.size(),
-      dirtyU.data(), dirtyU.size(),
-      dirtyV.data(), dirtyV.size(),
-      predBuf.data(), predBuf.size(), tmpBuf.data(), tmpBuf.size(),
-      bs.data(), bs.size(),
-      (uint64_t)lcevcW, (uint64_t)lcevcH,
-      12u, (int64_t)lambda, (int64_t)16, temporal,
-      mvs.data(), mvs.size());
+    bool residuals = !screen && lcevcH >= 16 && lcevcW % 64 == 0;
+    if (residuals) {
+      // Predict the base upscale for all three planes in parallel. The
+      // enhancement blocks then only have to read the S16 residuals.
+      static const int16_t k0 = -2360, k1 = 15855, k2 = 4165, k3 = -1276;
+      const int bh = baseH;
+      const int bch = baseH / 2;
+      const int total = bh + 2 * bch;
+      const uint64_t yStride = (uint64_t)lcevcW * 2;
+      const uint64_t cStride = (uint64_t)lcevcW;
+      const uint64_t yTargetSize = (size_t)targetYStride * lcevcH;
+      const uint64_t uTargetSize = (size_t)targetUStride * (lcevcH / 2);
+      const uint64_t vTargetSize = (size_t)targetVStride * (lcevcH / 2);
+      const uint64_t baseYSize = (size_t)baseYStride * baseH;
+      const uint64_t baseUSize = (size_t)baseUStride * (baseH / 2);
+      const uint64_t baseVSize = (size_t)baseVStride * (baseH / 2);
+      std::atomic<bool> ok(true);
+
+      stripes.run(total, [&](int first, int last) {
+        int y0 = first, y1 = std::min(last, bh);
+        if (y0 < y1 &&
+            fast::upscale_u8_residual_s16_pa_rows(
+              predBuf.data(), predBuf.size(), yStride,
+              baseY, baseYSize, baseYStride,
+              targetY, yTargetSize, targetYStride,
+              baseW, bh, k0, k1, k2, k3,
+              (uint64_t)y0, (uint64_t)y1) != 0)
+          ok = false;
+
+        int u0 = std::max(first, bh) - bh;
+        int u1 = std::min(last, bh + bch) - bh;
+        if (u0 < u1 &&
+            fast::upscale_u8_residual_s16_pa_rows(
+              resU.data(), resU.size(), cStride,
+              baseU, baseUSize, baseUStride,
+              targetU, uTargetSize, targetUStride,
+              baseW / 2, bch, k0, k1, k2, k3,
+              (uint64_t)u0, (uint64_t)u1) != 0)
+          ok = false;
+
+        int v0 = std::max(first, bh + bch) - (bh + bch);
+        int v1 = last - (bh + bch);
+        if (v0 < v1 &&
+            fast::upscale_u8_residual_s16_pa_rows(
+              resV.data(), resV.size(), cStride,
+              baseV, baseVSize, baseVStride,
+              targetV, vTargetSize, targetVStride,
+              baseW / 2, bch, k0, k1, k2, k3,
+              (uint64_t)v0, (uint64_t)v1) != 0)
+          ok = false;
+      });
+
+      if (ok) {
+        n = fast::lcevc_encode_frame_residuals(
+          predBuf.data(), predBuf.size(),
+          resU.data(), resU.size(), resV.data(), resV.size(),
+          prevY.data(), prevY.size(), (uint64_t)lcevcW * 2,
+          prevU.data(), prevU.size(), (uint64_t)lcevcW,
+          prevV.data(), prevV.size(), (uint64_t)lcevcW,
+          curY.data(), curY.size(), (uint64_t)lcevcW * 2,
+          curU.data(), curU.size(), (uint64_t)lcevcW,
+          curV.data(), curV.size(), (uint64_t)lcevcW,
+          dirtyY.data(), dirtyY.size(),
+          dirtyU.data(), dirtyU.size(),
+          dirtyV.data(), dirtyV.size(),
+          bs.data(), bs.size(),
+          (uint64_t)lcevcW, (uint64_t)lcevcH,
+          12u, (int64_t)lambda, (int64_t)16, temporal,
+          mvs.data(), mvs.size());
+      } else {
+        n = -1;
+      }
+      if (n < 16) {
+        // The split path should never fail for encoder dimensions; keep the
+        // original path as a safety net.
+        n = fast::lcevc_encode_frame(
+          targetY, (size_t)targetYStride * lcevcH, targetYStride,
+          targetU, (size_t)targetUStride * (lcevcH / 2), targetUStride,
+          targetV, (size_t)targetVStride * (lcevcH / 2), targetVStride,
+          baseY, (size_t)baseYStride * baseH, baseYStride,
+          baseU, (size_t)baseUStride * (baseH / 2), baseUStride,
+          baseV, (size_t)baseVStride * (baseH / 2), baseVStride,
+          prevY.data(), prevY.size(), (uint64_t)lcevcW * 2,
+          prevU.data(), prevU.size(), (uint64_t)lcevcW,
+          prevV.data(), prevV.size(), (uint64_t)lcevcW,
+          curY.data(), curY.size(), (uint64_t)lcevcW * 2,
+          curU.data(), curU.size(), (uint64_t)lcevcW,
+          curV.data(), curV.size(), (uint64_t)lcevcW,
+          dirtyY.data(), dirtyY.size(),
+          dirtyU.data(), dirtyU.size(),
+          dirtyV.data(), dirtyV.size(),
+          predBuf.data(), predBuf.size(), tmpBuf.data(), tmpBuf.size(),
+          bs.data(), bs.size(),
+          (uint64_t)lcevcW, (uint64_t)lcevcH,
+          12u, (int64_t)lambda, (int64_t)16, temporal,
+          mvs.data(), mvs.size());
+      }
+    } else {
+      n = fast::lcevc_encode_frame(
+        targetY, (size_t)targetYStride * lcevcH, targetYStride,
+        targetU, (size_t)targetUStride * (lcevcH / 2), targetUStride,
+        targetV, (size_t)targetVStride * (lcevcH / 2), targetVStride,
+        baseY, (size_t)baseYStride * baseH, baseYStride,
+        baseU, (size_t)baseUStride * (baseH / 2), baseUStride,
+        baseV, (size_t)baseVStride * (baseH / 2), baseVStride,
+        prevY.data(), prevY.size(), (uint64_t)lcevcW * 2,
+        prevU.data(), prevU.size(), (uint64_t)lcevcW,
+        prevV.data(), prevV.size(), (uint64_t)lcevcW,
+        curY.data(), curY.size(), (uint64_t)lcevcW * 2,
+        curU.data(), curU.size(), (uint64_t)lcevcW,
+        curV.data(), curV.size(), (uint64_t)lcevcW,
+        dirtyY.data(), dirtyY.size(),
+        dirtyU.data(), dirtyU.size(),
+        dirtyV.data(), dirtyV.size(),
+        predBuf.data(), predBuf.size(), tmpBuf.data(), tmpBuf.size(),
+        bs.data(), bs.size(),
+        (uint64_t)lcevcW, (uint64_t)lcevcH,
+        12u, (int64_t)lambda, (int64_t)16, temporal,
+        mvs.data(), mvs.size());
+    }
     if (n < 16 || (size_t)n > bs.size()) {
       vlog.error("LCEVC enhancement encode failed (%lld)", (long long)n);
       return false;

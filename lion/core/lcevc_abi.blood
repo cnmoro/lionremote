@@ -129,3 +129,84 @@ pub fn c_lcevc_decode_frame(
         mut dst_y, dst_y_stride, mut dst_u, dst_u_stride, mut dst_v, dst_v_stride,
         bs, w, h, mvs)
 }
+@export("lc_lcevc_enhance_2d_rows")
+pub fn c_lcevc_enhance_2d_rows(
+    mut dst: [u8], dst_stride: u64, base: [u8], base_stride: u64,
+    res: [u8], res_stride: u64, w: u64, h: u64,
+    k0: i16, k1: i16, k2: i16, k3: i16, pa: bool,
+    row_start: u64, row_end: u64,
+) -> i32 {
+    let k: [i16; 4] = [k0, k1, k2, k3]
+    lioncore.enhance_plane_2d_rows(mut dst, dst_stride, base, base_stride,
+        res, res_stride, w, h, k, pa, row_start, row_end)
+}
+
+@export("lc_lcevc_upscale_u8_residual_s16_pa")
+pub fn c_lcevc_upscale_u8_residual_s16_pa(
+    mut dst: [u8], dst_stride: u64, base: [u8], base_stride: u64,
+    target: [u8], target_stride: u64, w: u64, h: u64,
+    k0: i16, k1: i16, k2: i16, k3: i16,
+) -> i32 {
+    let k: [i16; 4] = [k0, k1, k2, k3]
+    lioncore.upscale_u8_residual_s16_pa(mut dst, dst_stride, base, base_stride,
+        target, target_stride, w, h, k)
+}
+
+@export("lc_lcevc_upscale_u8_residual_s16_pa_rows")
+pub fn c_lcevc_upscale_u8_residual_s16_pa_rows(
+    mut dst: [u8], dst_stride: u64, base: [u8], base_stride: u64,
+    target: [u8], target_stride: u64, w: u64, h: u64,
+    k0: i16, k1: i16, k2: i16, k3: i16,
+    row_start: u64, row_end: u64,
+) -> i32 {
+    let k: [i16; 4] = [k0, k1, k2, k3]
+    lioncore.upscale_u8_residual_s16_pa_rows(mut dst, dst_stride, base, base_stride,
+        target, target_stride, w, h, k, row_start, row_end)
+}
+
+@export("lc_lcevc_encode_frame_residuals")
+pub fn c_lcevc_encode_frame_residuals(
+    res_y: [u8], res_u: [u8], res_v: [u8],
+    prev_y: [u8], prev_y_stride: u64,
+    prev_u: [u8], prev_u_stride: u64,
+    prev_v: [u8], prev_v_stride: u64,
+    mut cur_y: [u8], cur_y_stride: u64,
+    mut cur_u: [u8], cur_u_stride: u64,
+    mut cur_v: [u8], cur_v_stride: u64,
+    mut dirty_y: [u8], mut dirty_u: [u8], mut dirty_v: [u8],
+    mut bs: [u8], w: u64, h: u64,
+    qshift: u32, lambda: i64, mode_cost2: i64, temporal: bool, mvs: [u8],
+) -> i64 {
+    lioncore.encode_frame_residuals(
+        res_y, res_u, res_v,
+        prev_y, prev_y_stride, prev_u, prev_u_stride, prev_v, prev_v_stride,
+        mut cur_y, cur_y_stride, mut cur_u, cur_u_stride, mut cur_v, cur_v_stride,
+        mut dirty_y, mut dirty_u, mut dirty_v,
+        mut bs, w, h, qshift, lambda, mode_cost2, temporal, mvs)
+}
+
+@export("lc_lcevc_decode_frame_prepare")
+pub fn c_lcevc_decode_frame_prepare(
+    base_y: [u8], base_y_stride: u64,
+    base_u: [u8], base_u_stride: u64,
+    base_v: [u8], base_v_stride: u64,
+    prev_y: [u8], prev_y_stride: u64,
+    prev_u: [u8], prev_u_stride: u64,
+    prev_v: [u8], prev_v_stride: u64,
+    mut cur_y: [u8], cur_y_stride: u64,
+    mut cur_u: [u8], cur_u_stride: u64,
+    mut cur_v: [u8], cur_v_stride: u64,
+    mut dirty_y: [u8], mut dirty_u: [u8], mut dirty_v: [u8],
+    mut dst_y: [u8], dst_y_stride: u64,
+    mut dst_u: [u8], dst_u_stride: u64,
+    mut dst_v: [u8], dst_v_stride: u64,
+    bs: [u8], w: u64, h: u64, mvs: [u8],
+) -> i32 {
+    lioncore.decode_frame_prepare(
+        base_y, base_y_stride, base_u, base_u_stride, base_v, base_v_stride,
+        prev_y, prev_y_stride, prev_u, prev_u_stride, prev_v, prev_v_stride,
+        mut cur_y, cur_y_stride, mut cur_u, cur_u_stride, mut cur_v, cur_v_stride,
+        mut dirty_y, mut dirty_u, mut dirty_v,
+        mut dst_y, dst_y_stride, mut dst_u, dst_u_stride, mut dst_v, dst_v_stride,
+        bs, w, h, mvs)
+}

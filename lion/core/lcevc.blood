@@ -777,7 +777,8 @@ priv fn horiz_loop_1d_s16(
 @overflow(wrap)
 priv fn upscale_2d_u8_with_bufs(
     mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64,
-    w: u64, h: u64, k0: i16, k1: i16, k2: i16, k3: i16,
+    w: u64, h: u64, sy_start: u64, sy_end: u64,
+    k0: i16, k1: i16, k2: i16, k3: i16,
     pa: bool, with_res: bool, res: [u8], res_stride: u64,
     mut p0: [i16], mut p1: [i16],
 ) {
@@ -791,7 +792,7 @@ priv fn upscale_2d_u8_with_bufs(
     let vec_end = 16 * nblocks
     let right_edge = w - 4
     let res_row_bytes = 4 * w
-    for sy in 0..h {
+    for sy in sy_start..sy_end {
         let syi = sy.to_i64()
         let y0 = clamp_index(syi - 2, h) * src_stride
         let y1 = clamp_index(syi - 1, h) * src_stride
@@ -847,12 +848,13 @@ priv fn upscale_2d_u8_with_bufs(
 }
 
 /// 2D upscale of an 8-bit plane, optionally adding S16 residuals (LCEVC LOQ1 enhancement).
-priv fn upscale_2d_u8_run(
+priv fn upscale_2d_u8_run_rows(
     mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64,
     w: u64, h: u64, k: [i16], pa: bool,
     with_res: bool, res: [u8], res_stride: u64,
+    sy_start: u64, sy_end: u64,
 ) -> i32 {
-    if k.len() < 4 || w < 4 || h == 0 { return -1 }
+    if k.len() < 4 || w < 4 || h == 0 || sy_start > sy_end || sy_end > h { return -1 }
     let dst_w = 2 * w
     let dst_h = 2 * h
     if src_stride < w || dst_stride < dst_w { return -1 }
@@ -867,18 +869,27 @@ priv fn upscale_2d_u8_run(
         let p0_arr: [i16; 2052] = [0; 2052]
         let p1_arr: [i16; 2052] = [0; 2052]
         upscale_2d_u8_with_bufs(
-            mut dst, dst_stride, src, src_stride, w, h, k0, k1, k2, k3, pa, with_res, res, res_stride,
+            mut dst, dst_stride, src, src_stride, w, h, sy_start, sy_end, k0, k1, k2, k3, pa, with_res, res, res_stride,
             mut p0_arr[0 .. w + 4], mut p1_arr[0 .. w + 4],
         )
     } else {
         let p0_vec: Vec<i16> = Vec.filled(w + 4, 0)
         let p1_vec: Vec<i16> = Vec.filled(w + 4, 0)
         upscale_2d_u8_with_bufs(
-            mut dst, dst_stride, src, src_stride, w, h, k0, k1, k2, k3, pa, with_res, res, res_stride,
+            mut dst, dst_stride, src, src_stride, w, h, sy_start, sy_end, k0, k1, k2, k3, pa, with_res, res, res_stride,
             mut p0_vec[0 .. w + 4], mut p1_vec[0 .. w + 4],
         )
     }
     0
+}
+
+priv fn upscale_2d_u8_run(
+    mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64,
+    w: u64, h: u64, k: [i16], pa: bool,
+    with_res: bool, res: [u8], res_stride: u64,
+) -> i32 {
+    upscale_2d_u8_run_rows(mut dst, dst_stride, src, src_stride, w, h, k, pa,
+        with_res, res, res_stride, 0, h)
 }
 
 @inline(always)
@@ -1054,11 +1065,13 @@ priv fn horiz_loop_u8_pa_resid_s16(
 
 /// Fused upscale+PA minus target for encoder prediction: base/target U8 -> S16 residual.
 /// Requires pa=true, w multiple of 16, h >= 1, and strides/lengths matching the full 2x plane.
-pub fn upscale_u8_residual_s16_pa(
+pub fn upscale_u8_residual_s16_pa_rows(
     mut dst: [u8], dst_stride: u64, base: [u8], base_stride: u64,
     target: [u8], target_stride: u64, w: u64, h: u64, k: [i16],
+    sy_start: u64, sy_end: u64,
 ) -> i32 {
-    if k.len() < 4 || w < 16 || w % 16 != 0 || h == 0 { return -1 }
+    if k.len() < 4 || w < 16 || w % 16 != 0 || h == 0 ||
+       sy_start > sy_end || sy_end > h { return -1 }
     let out_stride = 4 * w
     let tgt_stride = 2 * w
     if base_stride < w || dst_stride < out_stride || target_stride < tgt_stride { return -1 }
@@ -1078,7 +1091,7 @@ pub fn upscale_u8_residual_s16_pa(
     let p0_arr: [i16; 2052] = [0; 2052]
     let p1_arr: [i16; 2052] = [0; 2052]
     if w > 2048 { return -1 }
-    for sy in 0..h {
+    for sy in sy_start..sy_end {
         let syi = sy.to_i64()
         let y0 = clamp_index(syi - 2, h) * base_stride
         let y1 = clamp_index(syi - 1, h) * base_stride
@@ -1103,6 +1116,14 @@ pub fn upscale_u8_residual_s16_pa(
             p0src, p1src, r2, t0row, t1row, nblocks, p31, p20, p02)
     }
     0
+}
+
+pub fn upscale_u8_residual_s16_pa(
+    mut dst: [u8], dst_stride: u64, base: [u8], base_stride: u64,
+    target: [u8], target_stride: u64, w: u64, h: u64, k: [i16],
+) -> i32 {
+    upscale_u8_residual_s16_pa_rows(mut dst, dst_stride, base, base_stride,
+        target, target_stride, w, h, k, 0, h)
 }
 
 /// 2D upscale of a plane in internal signed S8_7 format (S16 samples in byte buffers).
@@ -1324,6 +1345,16 @@ pub fn enhance_plane_2d(
     res: [u8], res_stride: u64, w: u64, h: u64, k: [i16], pa: bool,
 ) -> i32 {
     upscale_2d_u8_run(mut dst, dst_stride, base, base_stride, w, h, k, pa, true, res, res_stride)
+}
+
+/// Same as enhance_plane_2d, but only for base rows [row_start, row_end).
+pub fn enhance_plane_2d_rows(
+    mut dst: [u8], dst_stride: u64, base: [u8], base_stride: u64,
+    res: [u8], res_stride: u64, w: u64, h: u64, k: [i16], pa: bool,
+    row_start: u64, row_end: u64,
+) -> i32 {
+    upscale_2d_u8_run_rows(mut dst, dst_stride, base, base_stride, w, h, k, pa,
+        true, res, res_stride, row_start, row_end)
 }
 
 /// 2D upscale of a plane in internal S8_7 format.

@@ -3956,7 +3956,68 @@ pub fn encode_frame(
 }
 
 @overflow(wrap)
-pub fn decode_frame(
+pub fn encode_frame_residuals(
+    res_y: [u8], res_u: [u8], res_v: [u8],
+    prev_y: [u8], prev_y_stride: u64,
+    prev_u: [u8], prev_u_stride: u64,
+    prev_v: [u8], prev_v_stride: u64,
+    mut cur_y: [u8], cur_y_stride: u64,
+    mut cur_u: [u8], cur_u_stride: u64,
+    mut cur_v: [u8], cur_v_stride: u64,
+    mut dirty_y: [u8], mut dirty_u: [u8], mut dirty_v: [u8],
+    mut bs: [u8], w: u64, h: u64,
+    qshift: u32, lambda: i64, mode_cost2: i64, temporal: bool, mvs: [u8],
+) -> i64 {
+    if w < 8 || h < 8 || w % 8 != 0 || h % 8 != 0 { return -1 }
+    if qshift < 1 || qshift > 20 { return -1 }
+    if bs.len() < 16 { return -1 }
+    let wc = w / 2
+    let hc = h / 2
+    let bw = w / 2
+    let bh = h / 2
+    let gw = (bw + 7) / 8
+    let gh = (bh + 7) / 8
+    if (wc % 8) != 0 || hc < 8 { return -1 }
+    if res_y.len() < w * h * 2 { return -1 }
+    if res_u.len() < wc * hc * 2 || res_v.len() < wc * hc * 2 { return -1 }
+    let mc = temporal && mvs.len() >= gw * gh * 4
+    bs[0] = 76u8
+    bs[1] = 70u8
+    bs[2] = 69u8
+    bs[3] = 49u8
+    bs[4] = (if temporal { 1u8 } else { 0u8 }) | (if mc { 2u8 } else { 0u8 })
+    bs[5] = qshift.to_u8()
+    bs[6] = 0u8
+    bs[7] = 0u8
+    std.bytes.store_u32_le_slice(mut bs, 8, 0u32)
+    std.bytes.store_u32_le_slice(mut bs, 12, 0u32)
+    let rc: RcEnc = rc_enc_new()
+    rc.pos = 16u64
+    let elam = if !temporal { (lambda * FIRST_NUM) / FIRST_DEN } else { lambda }
+    let cq = if qshift > 2 { qshift - 2 } else { qshift }
+    let mc2 = mode_cost2
+    if encode_plane8(res_y, w * 2, prev_y, prev_y_stride,
+        mut cur_y, cur_y_stride, w, h, qshift, elam, mc2,
+        temporal, mvs, gw, gh, mc, mut dirty_y, mut rc, mut bs) != 0 { return -1 }
+    let clam = (elam * CLAM_NUM) / CLAM_DEN
+    let hc8 = (hc / 8) * 8
+    if encode_plane8(res_u, wc * 2, prev_u, prev_u_stride,
+        mut cur_u, cur_u_stride, wc, hc8, cq, clam, mc2,
+        temporal, mvs, gw, gh, mc, mut dirty_u, mut rc, mut bs) != 0 { return -1 }
+    if hc8 < hc { zero_rows_s16(mut cur_u, cur_u_stride, wc * 2, hc8, hc) }
+    if encode_plane8(res_v, wc * 2, prev_v, prev_v_stride,
+        mut cur_v, cur_v_stride, wc, hc8, cq, clam, mc2,
+        temporal, mvs, gw, gh, mc, mut dirty_v, mut rc, mut bs) != 0 { return -1 }
+    if hc8 < hc { zero_rows_s16(mut cur_v, cur_v_stride, wc * 2, hc8, hc) }
+    let total = rc_enc_finish(mut rc, mut bs)
+    if total > bs.len() || total < 16 || total - 16 > 0xFFFFFFFFu64 { return -1 }
+    let payload = total - 16
+    std.bytes.store_u32_le_slice(mut bs, 8, payload.to_u32())
+    total.to_i64()
+}
+
+@overflow(wrap)
+pub fn decode_frame_prepare(
     base_y: [u8], base_y_stride: u64,
     base_u: [u8], base_u_stride: u64,
     base_v: [u8], base_v_stride: u64,
@@ -4022,6 +4083,41 @@ pub fn decode_frame(
     } else if decode_plane(prev_v, prev_v_stride, mut cur_v, cur_v_stride, wc, hc, 2, cq,
         mvs, gw, gh, mc, temporal, mut dirty_v, mut rc, inp) != 0 { return -1 }
     if use8c && hc8 < hc { zero_rows_s16(mut cur_v, cur_v_stride, wc * 2, hc8, hc) }
+    // Natural mode leaves the upscale/residual add to the caller, which can
+    // split it over rows and planes. Screen mode has already written dst.
+    1
+}
+
+@overflow(wrap)
+pub fn decode_frame(
+    base_y: [u8], base_y_stride: u64,
+    base_u: [u8], base_u_stride: u64,
+    base_v: [u8], base_v_stride: u64,
+    prev_y: [u8], prev_y_stride: u64,
+    prev_u: [u8], prev_u_stride: u64,
+    prev_v: [u8], prev_v_stride: u64,
+    mut cur_y: [u8], cur_y_stride: u64,
+    mut cur_u: [u8], cur_u_stride: u64,
+    mut cur_v: [u8], cur_v_stride: u64,
+    mut dirty_y: [u8], mut dirty_u: [u8], mut dirty_v: [u8],
+    mut dst_y: [u8], dst_y_stride: u64,
+    mut dst_u: [u8], dst_u_stride: u64,
+    mut dst_v: [u8], dst_v_stride: u64,
+    bs: [u8], w: u64, h: u64, mvs: [u8],
+) -> i32 {
+    let r = decode_frame_prepare(
+        base_y, base_y_stride, base_u, base_u_stride, base_v, base_v_stride,
+        prev_y, prev_y_stride, prev_u, prev_u_stride, prev_v, prev_v_stride,
+        mut cur_y, cur_y_stride, mut cur_u, cur_u_stride, mut cur_v, cur_v_stride,
+        mut dirty_y, mut dirty_u, mut dirty_v,
+        mut dst_y, dst_y_stride, mut dst_u, dst_u_stride, mut dst_v, dst_v_stride,
+        bs, w, h, mvs)
+    if r < 0 { return -1 }
+    if r == 0 { return 0 }
+    let bw = w / 2
+    let bh = h / 2
+    let bcw = w / 4
+    let bch = h / 4
     if enhance_plane_2d(mut dst_y, dst_y_stride, base_y, base_y_stride,
         cur_y, cur_y_stride, bw, bh, KERNEL_MODIFIED_CUBIC, true) != 0 { return -1 }
     if enhance_plane_2d(mut dst_u, dst_u_stride, base_u, base_u_stride,

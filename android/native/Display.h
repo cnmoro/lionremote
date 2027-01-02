@@ -18,6 +18,7 @@
 
 #include <stdint.h>
 
+#include <atomic>
 #include <deque>
 #include <functional>
 #include <mutex>
@@ -45,6 +46,7 @@ public:
                   const uint8_t* u, int uStride,
                   const uint8_t* v, int vStride,
                   const core::Rect* rects, int count);
+  bool videoYuvReady();
   void setCursor(int width, int height, int hotX, int hotY,
                  const uint8_t* rgba);
 
@@ -120,7 +122,7 @@ private:
   int yuvWidth, yuvHeight, yuvCWidth, yuvCHeight;
   int yuvTexWidth, yuvTexHeight;
   core::Region yuvDirty, yuvValid;
-  bool yuvReady;
+  std::atomic<bool> yuvReady;
   unsigned yuvProgram, yuvYTexture, yuvUTexture, yuvVTexture;
   int uYuvRect, uYuvPart, uYuvY, uYuvU, uYuvV;
 };

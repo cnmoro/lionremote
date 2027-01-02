@@ -29,6 +29,7 @@ extern "C" {
 
 #include <rfb/VideoEncoder.h>
 #include <rfb/LcevcVideoEncoder.h>
+#include <rfb/NvencGuard.h>
 #ifdef __APPLE__
 #include <rfb/VideoToolboxEncoder.h>
 #endif
@@ -171,6 +172,21 @@ private:
 };
 
 static NvencSessions nvencSessions;
+
+namespace rfb {
+
+  int nvencOpen(AVCodecContext* ctx, const AVCodec* codec,
+                AVDictionary** options)
+  {
+    return nvencSessions.open(ctx, codec, options);
+  }
+
+  void nvencClose(AVCodecContext** ctx)
+  {
+    nvencSessions.close(ctx);
+  }
+
+}
 
 LibavEncoder::LibavEncoder(const Candidate& c, int width_, int height_,
                            int fps_)

@@ -87,7 +87,8 @@ CConnection::CConnection()
     is(nullptr), os(nullptr), reader_(nullptr), writer_(nullptr),
     shared(false),
     state_(RFBSTATE_UNINITIALISED),
-    pendingPFChange(false), preferredEncoding(encodingTight),
+    pendingPFChange(false), updateVideoRects(0), updateOtherRects(0),
+    preferredEncoding(encodingTight),
     compressLevel(-1), qualityLevel(-1),
     formatChange(false), encodingChange(false),
     firstUpdate(true), pendingUpdate(false), continuousUpdates(false),
@@ -603,13 +604,16 @@ void CConnection::framebufferUpdateStart()
 
   // Note: This might not be true if continuous updates are supported
   pendingUpdate = false;
-
+  updateVideoRects = updateOtherRects = 0;
   requestNewUpdate();
 }
 
 void CConnection::framebufferUpdateEnd()
 {
-  decoder.flush();
+  bool asyncVideo = updateVideoRects > 0 && updateOtherRects == 0 &&
+                    framebuffer && framebuffer->supportsPresentVideoYuv();
+  if (!asyncVideo)
+    decoder.flush();
 
   // A format change has been scheduled and we are now past the update
   // with the old format. Time to active the new one.
@@ -687,6 +691,10 @@ void CConnection::audioData(const uint8_t* data, size_t length)
 
 bool CConnection::dataRect(const core::Rect& r, int encoding)
 {
+  if (encoding == encodingLionVideo)
+    updateVideoRects++;
+  else
+    updateOtherRects++;
   if (!decoder.decodeRect(r, encoding, framebuffer))
     return false;
 
@@ -733,9 +741,11 @@ bool CConnection::drawVideo()
   uint32_t number;
   double made;
   bool drawn = false;
+  bool asyncVideo = false;
 
   if (!videoUdp || framebuffer == nullptr)
     return false;
+  asyncVideo = framebuffer->supportsPresentVideoYuv();
 #ifdef __ANDROID__
   if (videoDirect && videoDirect->failed())
     videoDirectFailed();
@@ -828,7 +838,7 @@ bool CConnection::drawVideo()
     drawn = true;
   }
 
-  if (drawn)
+  if (drawn && !asyncVideo)
     decoder.flush();
   return drawn;
 }

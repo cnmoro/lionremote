@@ -12,6 +12,8 @@
 
 #include <string.h>
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <thread>
 
@@ -413,13 +415,13 @@ bool VideoDecoder::decodeLcevc(bool key, const uint8_t* data, size_t len)
 
   lcevcExtractMvs(frame, lcevc->mvs.data(), (cw + 7) / 8, (ch + 7) / 8);
 
-  ret = fast::lcevc_decode_frame(
-    frame->data[0], (size_t)frame->linesize[0] * frame->height,
-    frame->linesize[0],
-    frame->data[1], (size_t)frame->linesize[1] * (frame->height / 2),
-    frame->linesize[1],
-    frame->data[2], (size_t)frame->linesize[2] * (frame->height / 2),
-    frame->linesize[2],
+  const size_t yBaseSize = (size_t)frame->linesize[0] * frame->height;
+  const size_t uBaseSize = (size_t)frame->linesize[1] * (frame->height / 2);
+  const size_t vBaseSize = (size_t)frame->linesize[2] * (frame->height / 2);
+  ret = fast::lcevc_decode_frame_prepare(
+    frame->data[0], yBaseSize, frame->linesize[0],
+    frame->data[1], uBaseSize, frame->linesize[1],
+    frame->data[2], vBaseSize, frame->linesize[2],
     lcevc->prevY.data(), lcevc->prevY.size(), (uint64_t)w * 2,
     lcevc->prevU.data(), lcevc->prevU.size(), (uint64_t)w,
     lcevc->prevV.data(), lcevc->prevV.size(), (uint64_t)w,
@@ -434,9 +436,57 @@ bool VideoDecoder::decodeLcevc(bool key, const uint8_t* data, size_t len)
     lcevc->outV.data(), lcevc->outV.size(), (uint64_t)cw,
     enh, enhLen, (uint64_t)w, (uint64_t)h,
     lcevc->mvs.data(), lcevc->mvs.size());
-  if (ret != 0) {
+  if (ret < 0) {
     vlog.error(_("LCEVC enhancement decode failed (%d)"), ret);
     return false;
+  }
+  if (ret == 1) {
+    // Natural mode: the upscale and residual add are independent per row and
+    // plane, so spread all three planes over the worker threads in one pass.
+    static const int16_t k0 = -2360, k1 = 15855, k2 = 4165, k3 = -1276;
+    const int bw = w / 2;
+    const int bh = h / 2;
+    const int bcw = w / 4;
+    const int bch = h / 4;
+    const int total = bh + 2 * bch;
+    std::atomic<bool> ok(true);
+    stripes.run(total, [&](int first, int last) {
+      int y0 = first, y1 = std::min(last, bh);
+      if (y0 < y1 &&
+          fast::enhance_2d_rows(
+            lcevc->outY.data(), lcevc->outY.size(), (uint64_t)w,
+            frame->data[0], yBaseSize, frame->linesize[0],
+            lcevc->curY.data(), lcevc->curY.size(), (uint64_t)w * 2,
+            bw, bh, k0, k1, k2, k3, true,
+            (uint64_t)y0, (uint64_t)y1) != 0)
+        ok = false;
+
+      int u0 = std::max(first, bh) - bh;
+      int u1 = std::min(last, bh + bch) - bh;
+      if (u0 < u1 &&
+          fast::enhance_2d_rows(
+            lcevc->outU.data(), lcevc->outU.size(), (uint64_t)cw,
+            frame->data[1], uBaseSize, frame->linesize[1],
+            lcevc->curU.data(), lcevc->curU.size(), (uint64_t)w,
+            bcw, bch, k0, k1, k2, k3, true,
+            (uint64_t)u0, (uint64_t)u1) != 0)
+        ok = false;
+
+      int v0 = std::max(first, bh + bch) - (bh + bch);
+      int v1 = last - (bh + bch);
+      if (v0 < v1 &&
+          fast::enhance_2d_rows(
+            lcevc->outV.data(), lcevc->outV.size(), (uint64_t)cw,
+            frame->data[2], vBaseSize, frame->linesize[2],
+            lcevc->curV.data(), lcevc->curV.size(), (uint64_t)w,
+            bcw, bch, k0, k1, k2, k3, true,
+            (uint64_t)v0, (uint64_t)v1) != 0)
+        ok = false;
+    });
+    if (!ok) {
+      vlog.error(_("LCEVC enhancement decode failed"));
+      return false;
+    }
   }
 
   std::swap(lcevc->prevY, lcevc->curY);

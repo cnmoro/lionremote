@@ -112,6 +112,32 @@ namespace {
       uint8_t*, size_t, uint64_t, uint8_t*, size_t, uint64_t,
       uint8_t*, size_t, uint64_t, const uint8_t*, size_t,
       uint64_t, uint64_t, const uint8_t*, size_t);
+    int32_t (*lcevc_decode_frame_prepare)(
+      const uint8_t*, size_t, uint64_t, const uint8_t*, size_t, uint64_t,
+      const uint8_t*, size_t, uint64_t, const uint8_t*, size_t, uint64_t,
+      const uint8_t*, size_t, uint64_t, const uint8_t*, size_t, uint64_t,
+      uint8_t*, size_t, uint64_t, uint8_t*, size_t, uint64_t,
+      uint8_t*, size_t, uint64_t, uint8_t*, size_t,
+      uint8_t*, size_t, uint8_t*, size_t,
+      uint8_t*, size_t, uint64_t, uint8_t*, size_t, uint64_t,
+      uint8_t*, size_t, uint64_t, const uint8_t*, size_t,
+      uint64_t, uint64_t, const uint8_t*, size_t);
+    int64_t (*lcevc_encode_frame_residuals)(
+      const uint8_t*, size_t, const uint8_t*, size_t, const uint8_t*, size_t,
+      const uint8_t*, size_t, uint64_t, const uint8_t*, size_t, uint64_t,
+      const uint8_t*, size_t, uint64_t, uint8_t*, size_t, uint64_t,
+      uint8_t*, size_t, uint64_t, uint8_t*, size_t, uint64_t,
+      uint8_t*, size_t, uint8_t*, size_t, uint8_t*, size_t,
+      uint8_t*, size_t, uint64_t, uint64_t, uint32_t, int64_t, int64_t,
+      bool, const uint8_t*, size_t);
+    int32_t (*enhance_2d_rows)(
+      uint8_t*, size_t, uint64_t, const uint8_t*, size_t, uint64_t,
+      const uint8_t*, size_t, uint64_t, uint64_t, uint64_t,
+      int16_t, int16_t, int16_t, int16_t, bool, uint64_t, uint64_t);
+    int32_t (*upscale_u8_residual_s16_pa_rows)(
+      uint8_t*, size_t, uint64_t, const uint8_t*, size_t, uint64_t,
+      const uint8_t*, size_t, uint64_t, uint64_t, uint64_t,
+      int16_t, int16_t, int16_t, int16_t, uint64_t, uint64_t);
     bool avx2;
   };
 
@@ -124,6 +150,11 @@ namespace {
     k.nv12_to_bgrx = lc_nv12_to_bgrx;
     k.lcevc_encode_frame = lc_lcevc_encode_frame;
     k.lcevc_decode_frame = lc_lcevc_decode_frame;
+    k.lcevc_decode_frame_prepare = lc_lcevc_decode_frame_prepare;
+    k.lcevc_encode_frame_residuals = lc_lcevc_encode_frame_residuals;
+    k.enhance_2d_rows = lc_lcevc_enhance_2d_rows;
+    k.upscale_u8_residual_s16_pa_rows =
+      lc_lcevc_upscale_u8_residual_s16_pa_rows;
     k.avx2 = false;
     return k;
   }
@@ -159,9 +190,22 @@ namespace {
       module, "lc_avx2_lcevc_encode_frame");
     v.lcevc_decode_frame = loadSymbol<decltype(v.lcevc_decode_frame)>(
       module, "lc_avx2_lcevc_decode_frame");
+    v.lcevc_decode_frame_prepare =
+      loadSymbol<decltype(v.lcevc_decode_frame_prepare)>(
+        module, "lc_avx2_lcevc_decode_frame_prepare");
+    v.lcevc_encode_frame_residuals =
+      loadSymbol<decltype(v.lcevc_encode_frame_residuals)>(
+        module, "lc_avx2_lcevc_encode_frame_residuals");
+    v.enhance_2d_rows = loadSymbol<decltype(v.enhance_2d_rows)>(
+      module, "lc_avx2_lcevc_enhance_2d_rows");
+    v.upscale_u8_residual_s16_pa_rows =
+      loadSymbol<decltype(v.upscale_u8_residual_s16_pa_rows)>(
+        module, "lc_avx2_lcevc_upscale_u8_residual_s16_pa_rows");
     if (!v.bgrx_to_i420 || !v.bgrx_to_nv12 || !v.i420_to_bgrx ||
         !v.nv12_to_bgrx || !v.lcevc_encode_frame ||
-        !v.lcevc_decode_frame) {
+        !v.lcevc_decode_frame || !v.lcevc_decode_frame_prepare ||
+        !v.lcevc_encode_frame_residuals || !v.enhance_2d_rows ||
+        !v.upscale_u8_residual_s16_pa_rows) {
       FreeLibrary(module);
       return k;
     }
@@ -180,6 +224,11 @@ namespace {
     k.nv12_to_bgrx = lc_avx2_nv12_to_bgrx;
     k.lcevc_encode_frame = lc_avx2_lcevc_encode_frame;
     k.lcevc_decode_frame = lc_avx2_lcevc_decode_frame;
+    k.lcevc_decode_frame_prepare = lc_avx2_lcevc_decode_frame_prepare;
+    k.lcevc_encode_frame_residuals = lc_avx2_lcevc_encode_frame_residuals;
+    k.enhance_2d_rows = lc_avx2_lcevc_enhance_2d_rows;
+    k.upscale_u8_residual_s16_pa_rows =
+      lc_avx2_lcevc_upscale_u8_residual_s16_pa_rows;
     k.avx2 = true;
     return k;
   }
@@ -314,4 +363,90 @@ int32_t rfb::fast::lcevc_decode_frame(
     dirtyY, dirtyYLen, dirtyU, dirtyULen, dirtyV, dirtyVLen,
     dstY, dstYLen, dstYStride, dstU, dstULen, dstUStride,
     dstV, dstVLen, dstVStride, bs, bsLen, w, h, mvs, mvsLen);
+}
+
+int32_t rfb::fast::lcevc_decode_frame_prepare(
+  const uint8_t* baseY, size_t baseYLen, uint64_t baseYStride,
+  const uint8_t* baseU, size_t baseULen, uint64_t baseUStride,
+  const uint8_t* baseV, size_t baseVLen, uint64_t baseVStride,
+  const uint8_t* prevY, size_t prevYLen, uint64_t prevYStride,
+  const uint8_t* prevU, size_t prevULen, uint64_t prevUStride,
+  const uint8_t* prevV, size_t prevVLen, uint64_t prevVStride,
+  uint8_t* curY, size_t curYLen, uint64_t curYStride,
+  uint8_t* curU, size_t curULen, uint64_t curUStride,
+  uint8_t* curV, size_t curVLen, uint64_t curVStride,
+  uint8_t* dirtyY, size_t dirtyYLen,
+  uint8_t* dirtyU, size_t dirtyULen,
+  uint8_t* dirtyV, size_t dirtyVLen,
+  uint8_t* dstY, size_t dstYLen, uint64_t dstYStride,
+  uint8_t* dstU, size_t dstULen, uint64_t dstUStride,
+  uint8_t* dstV, size_t dstVLen, uint64_t dstVStride,
+  const uint8_t* bs, size_t bsLen, uint64_t w, uint64_t h,
+  const uint8_t* mvs, size_t mvsLen)
+{
+  return kernels().lcevc_decode_frame_prepare(
+    baseY, baseYLen, baseYStride, baseU, baseULen, baseUStride,
+    baseV, baseVLen, baseVStride,
+    prevY, prevYLen, prevYStride, prevU, prevULen, prevUStride,
+    prevV, prevVLen, prevVStride,
+    curY, curYLen, curYStride, curU, curULen, curUStride,
+    curV, curVLen, curVStride,
+    dirtyY, dirtyYLen, dirtyU, dirtyULen, dirtyV, dirtyVLen,
+    dstY, dstYLen, dstYStride, dstU, dstULen, dstUStride,
+    dstV, dstVLen, dstVStride, bs, bsLen, w, h, mvs, mvsLen);
+}
+
+int64_t rfb::fast::lcevc_encode_frame_residuals(
+  const uint8_t* resY, size_t resYLen,
+  const uint8_t* resU, size_t resULen,
+  const uint8_t* resV, size_t resVLen,
+  const uint8_t* prevY, size_t prevYLen, uint64_t prevYStride,
+  const uint8_t* prevU, size_t prevULen, uint64_t prevUStride,
+  const uint8_t* prevV, size_t prevVLen, uint64_t prevVStride,
+  uint8_t* curY, size_t curYLen, uint64_t curYStride,
+  uint8_t* curU, size_t curULen, uint64_t curUStride,
+  uint8_t* curV, size_t curVLen, uint64_t curVStride,
+  uint8_t* dirtyY, size_t dirtyYLen,
+  uint8_t* dirtyU, size_t dirtyULen,
+  uint8_t* dirtyV, size_t dirtyVLen,
+  uint8_t* bs, size_t bsLen, uint64_t w, uint64_t h,
+  uint32_t qshift, int64_t lambda, int64_t modeCost2, bool temporal,
+  const uint8_t* mvs, size_t mvsLen)
+{
+  return kernels().lcevc_encode_frame_residuals(
+    resY, resYLen, resU, resULen, resV, resVLen,
+    prevY, prevYLen, prevYStride, prevU, prevULen, prevUStride,
+    prevV, prevVLen, prevVStride,
+    curY, curYLen, curYStride, curU, curULen, curUStride,
+    curV, curVLen, curVStride,
+    dirtyY, dirtyYLen, dirtyU, dirtyULen, dirtyV, dirtyVLen,
+    bs, bsLen, w, h, qshift, lambda, modeCost2, temporal, mvs, mvsLen);
+}
+
+int32_t rfb::fast::enhance_2d_rows(
+  uint8_t* dst, size_t dstLen, uint64_t dstStride,
+  const uint8_t* base, size_t baseLen, uint64_t baseStride,
+  const uint8_t* res, size_t resLen, uint64_t resStride,
+  uint64_t w, uint64_t h,
+  int16_t k0, int16_t k1, int16_t k2, int16_t k3, bool pa,
+  uint64_t rowStart, uint64_t rowEnd)
+{
+  return kernels().enhance_2d_rows(
+    dst, dstLen, dstStride, base, baseLen, baseStride,
+    res, resLen, resStride, w, h, k0, k1, k2, k3, pa,
+    rowStart, rowEnd);
+}
+
+int32_t rfb::fast::upscale_u8_residual_s16_pa_rows(
+  uint8_t* dst, size_t dstLen, uint64_t dstStride,
+  const uint8_t* base, size_t baseLen, uint64_t baseStride,
+  const uint8_t* target, size_t targetLen, uint64_t targetStride,
+  uint64_t w, uint64_t h,
+  int16_t k0, int16_t k1, int16_t k2, int16_t k3,
+  uint64_t rowStart, uint64_t rowEnd)
+{
+  return kernels().upscale_u8_residual_s16_pa_rows(
+    dst, dstLen, dstStride, base, baseLen, baseStride,
+    target, targetLen, targetStride, w, h, k0, k1, k2, k3,
+    rowStart, rowEnd);
 }

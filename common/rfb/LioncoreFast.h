@@ -86,6 +86,58 @@ namespace rfb {
       const uint8_t* bs, size_t bsLen, uint64_t w, uint64_t h,
       const uint8_t* mvs, size_t mvsLen);
 
+    int32_t lcevc_decode_frame_prepare(
+      const uint8_t* baseY, size_t baseYLen, uint64_t baseYStride,
+      const uint8_t* baseU, size_t baseULen, uint64_t baseUStride,
+      const uint8_t* baseV, size_t baseVLen, uint64_t baseVStride,
+      const uint8_t* prevY, size_t prevYLen, uint64_t prevYStride,
+      const uint8_t* prevU, size_t prevULen, uint64_t prevUStride,
+      const uint8_t* prevV, size_t prevVLen, uint64_t prevVStride,
+      uint8_t* curY, size_t curYLen, uint64_t curYStride,
+      uint8_t* curU, size_t curULen, uint64_t curUStride,
+      uint8_t* curV, size_t curVLen, uint64_t curVStride,
+      uint8_t* dirtyY, size_t dirtyYLen,
+      uint8_t* dirtyU, size_t dirtyULen,
+      uint8_t* dirtyV, size_t dirtyVLen,
+      uint8_t* dstY, size_t dstYLen, uint64_t dstYStride,
+      uint8_t* dstU, size_t dstULen, uint64_t dstUStride,
+      uint8_t* dstV, size_t dstVLen, uint64_t dstVStride,
+      const uint8_t* bs, size_t bsLen, uint64_t w, uint64_t h,
+      const uint8_t* mvs, size_t mvsLen);
+
+    int64_t lcevc_encode_frame_residuals(
+      const uint8_t* resY, size_t resYLen,
+      const uint8_t* resU, size_t resULen,
+      const uint8_t* resV, size_t resVLen,
+      const uint8_t* prevY, size_t prevYLen, uint64_t prevYStride,
+      const uint8_t* prevU, size_t prevULen, uint64_t prevUStride,
+      const uint8_t* prevV, size_t prevVLen, uint64_t prevVStride,
+      uint8_t* curY, size_t curYLen, uint64_t curYStride,
+      uint8_t* curU, size_t curULen, uint64_t curUStride,
+      uint8_t* curV, size_t curVLen, uint64_t curVStride,
+      uint8_t* dirtyY, size_t dirtyYLen,
+      uint8_t* dirtyU, size_t dirtyULen,
+      uint8_t* dirtyV, size_t dirtyVLen,
+      uint8_t* bs, size_t bsLen, uint64_t w, uint64_t h,
+      uint32_t qshift, int64_t lambda, int64_t modeCost2, bool temporal,
+      const uint8_t* mvs, size_t mvsLen);
+
+    int32_t enhance_2d_rows(
+      uint8_t* dst, size_t dstLen, uint64_t dstStride,
+      const uint8_t* base, size_t baseLen, uint64_t baseStride,
+      const uint8_t* res, size_t resLen, uint64_t resStride,
+      uint64_t w, uint64_t h,
+      int16_t k0, int16_t k1, int16_t k2, int16_t k3, bool pa,
+      uint64_t rowStart, uint64_t rowEnd);
+
+    int32_t upscale_u8_residual_s16_pa_rows(
+      uint8_t* dst, size_t dstLen, uint64_t dstStride,
+      const uint8_t* base, size_t baseLen, uint64_t baseStride,
+      const uint8_t* target, size_t targetLen, uint64_t targetStride,
+      uint64_t w, uint64_t h,
+      int16_t k0, int16_t k1, int16_t k2, int16_t k3,
+      uint64_t rowStart, uint64_t rowEnd);
+
   }
 }
 
