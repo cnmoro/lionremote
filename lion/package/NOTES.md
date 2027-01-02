@@ -1,3 +1,17 @@
+**New in 1.6.1**
+
+- **The experimental H.264 + LCEVC video mode is much faster,** especially
+  from a Windows server to an Android viewer. Update both the server and the
+  viewer to get these changes.
+  - On x86-64 servers and viewers with AVX2, the Blood pixel kernels run an
+    AVX2-tuned copy automatically; CPUs without AVX2 keep the portable one.
+  - The half-resolution H.264 base layer encodes and decodes with up to four
+    parallel slices, and frame preparation runs in parallel as well.
+  - On Android, decoded LCEVC pictures go to the screen through OpenGL ES:
+    YUV to RGB conversion and the screen upload happen on the GPU, without a
+    CPU colour conversion or framebuffer copy.
+  - Standard H.264 remains the default.
+
 **New in 1.6.0**
 
 - **Experimental H.264 + LCEVC video mode.** A new codec choice, *H.264 + LCEVC
