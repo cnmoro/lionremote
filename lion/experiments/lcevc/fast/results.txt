@@ -1,7 +1,79 @@
-base=veryfast crf23.00 zd2.0 | base_enc=7.07ms base_dec=2.20ms enh_enc=5.38ms enh_dec=2.32ms | total_enc=14.65ms total_dec=4.52ms | base=4.476M enh=1.101M tot=5.577M Y=32.704 YUV=33.811
-base=veryfast crf22.00 zd2.0 | base_enc=7.30ms base_dec=2.31ms enh_enc=5.56ms enh_dec=2.37ms | total_enc=15.17ms total_dec=4.69ms | base=5.144M enh=1.308M tot=6.452M Y=33.105 YUV=34.196
-base=veryfast crf21.00 zd2.0 | base_enc=7.56ms base_dec=2.47ms enh_enc=5.64ms enh_dec=2.39ms | total_enc=15.67ms total_dec=4.86ms | base=5.788M enh=1.242M tot=7.030M Y=33.331 YUV=34.422
-base=veryfast crf20.00 zd2.0 | base_enc=8.41ms base_dec=2.72ms enh_enc=5.83ms enh_dec=2.49ms | total_enc=16.97ms total_dec=5.21ms | base=6.569M enh=1.796M tot=8.365M Y=33.776 YUV=34.838
-base=veryfast crf19.00 zd2.0 | base_enc=8.08ms base_dec=2.71ms enh_enc=6.16ms enh_dec=2.61ms | total_enc=16.95ms total_dec=5.33ms | base=7.556M enh=2.456M tot=10.012M Y=34.237 YUV=35.273
-base=veryfast crf19.00 zd2.0 | base_enc=8.06ms base_dec=2.77ms enh_enc=7.15ms enh_dec=2.93ms | total_enc=17.99ms total_dec=5.70ms | base=7.556M enh=3.478M tot=11.034M Y=34.480 YUV=35.486
-base=veryfast crf23.00 zd2.0 | base_enc=7.53ms base_dec=1.84ms enh_enc=5.10ms enh_dec=1.90ms | total_enc=14.47ms total_dec=3.74ms | base=3.499M enh=1.093M tot=4.591M Y=32.816 YUV=33.915
+Fast Blood LCEVC-style enhancement codec - final measurements
+
+Environment: 10-frame 1920x1080p50 Cactus clip; single-threaded CPU time
+(CLOCK_THREAD_CPUTIME_ID), median of 5 runs alternating the two codecs pinned
+to CPU 4. Host was shared (load average ~2-3); absolute ms are slightly noisy,
+ratios are from alternating runs.
+
+LCEVC base: 960x540 libx264 preset veryfast, tune=psnr, zero-latency
+(bframes=0, rc-lookahead=0, sync-lookahead=0, mbtree=0), plus subme=4,
+me=dia, merange=8 and a frame-0 zone CRF delta. Base encode/reconstruction
+uses libavcodec for the fair in-process comparison; direct x264 pic_out was
+verified separately (below).
+H.264-only baseline: 1920x1080 libx264 preset superfast, tune=zerolatency,
+forced-idr, ref=1, slices=4, bframes=0, no lookahead/mbtree, CRF plus
+frame-0 zone delta 2, tuned to the same total bitrate.
+Fast enhancement: qshift=12, mode_cost2=16, luma 8x8 WHT, sparse 8x8 chroma
+WHT on rows 0..535 (bottom 4 chroma rows base-only), temporal MC from base MVs.
+
+Matched-bitrate comparison, Cactus 1080p10:
+target_Mbps, L_tot_Mbps, L_base_Mbps, L_enh_Mbps, L_Y, L_U, L_V, L_YUV, L_base_enc_ms, L_base_dec_ms, L_enh_enc_ms, L_enh_dec_ms, L_server_enc_direct_ms, L_total_enc_ms, L_total_dec_ms, H_tot_Mbps, H_Y, H_U, H_V, H_YUV, H_enc_ms, H_dec_ms
+3.0, 3.001, 2.882, 0.120, 30.849, 36.192, 36.974, 32.064, 5.86, 1.71, 2.49, 1.31, 8.35, 10.06, 3.02, 3.000, 29.586, 36.559, 37.481, 30.969, 9.702, 4.175
+5.5, 5.498, 4.674, 0.824, 32.609, 36.989, 38.192, 33.724, 6.53, 2.11, 3.18, 1.71, 9.71, 11.82, 3.82, 5.489, 32.285, 37.328, 38.799, 33.499, 10.985, 4.937
+8.0, 7.999, 6.594, 1.405, 33.653, 37.438, 38.925, 34.700, 7.20, 2.51, 3.55, 1.87, 10.75, 13.26, 4.38, 8.000, 33.581, 37.721, 39.474, 34.694, 11.947, 5.605
+10.0, 10.002, 7.379, 2.623, 34.325, 37.619, 39.242, 35.302, 7.36, 2.65, 4.39, 2.23, 11.75, 14.40, 4.88, 9.991, 34.237, 37.903, 39.855, 35.294, 12.558, 6.022
+12.0, 11.999, 8.946, 3.052, 34.806, 37.888, 39.760, 35.765, 7.78, 2.95, 4.60, 2.33, 12.38, 15.33, 5.28, 12.002, 34.708, 38.038, 40.129, 35.721, 13.032, 6.406
+
+Delta YUV vs H.264-only: +1.095, +0.225, +0.006, +0.008, +0.044 dB
+(all five matched Cactus points positive; luma Y is ahead at 8-12 Mbps;
+remaining high-rate YUV margin is small because chroma is still behind).
+Server encode speed ratio (H/L): 1.16x, 1.13x, 1.11x, 1.07x, 1.05x.
+Total decode speed ratio (H/L): 1.38x, 1.29x, 1.28x, 1.23x, 1.21x.
+L_server_enc_direct = base_enc + enh_enc (assumes base reconstruction from
+direct x264 pic_out; benchmark still decodes base separately for MVs and for
+L_total_enc / L_total_dec).
+
+Per-point config (base_crf, zone_delta, lambda):
+3.0:  crf=28.0, zd=6, lambda=21700000
+5.5:  crf=25.0, zd=4, lambda=5150000
+8.0:  crf=21.5, zd=5, lambda=3185935
+10.0: crf=20.75, zd=5, lambda=1863636
+12.0: crf=19.5, zd=4, lambda=1512952
+
+Mix30 (30% UI/70% Cactus) matched point:
+LCEVC crf=22, zd=4, lambda=2851768: tot=7.126M Y=34.789 U=40.098 V=40.925
+  YUV=36.002, base_enc=6.76 base_dec=2.36 enh_enc=3.43 enh_dec=1.79
+H264-only crf=30, zd=2: tot=7.125M Y=34.639 U=40.338 V=41.266 YUV=35.901
+  enc=11.245 dec=5.250
+Quality: +0.101 dB YUV. Server encode 10.19 vs 11.25 ms (1.10x faster);
+decode 4.15 vs 5.25 ms (1.27x faster).
+
+Pure UI/text (synthetic sharp 1080p desktop; 10 frames) matched point:
+LCEVC fast non-screen crf=30, zd=2, qshift=12, lambda=3194065:
+  tot=2.651M Y=37.274 U=40.805 V=43.190 YUV=38.335
+  base_enc=3.32 base_dec=1.15 enh_enc=3.12 enh_dec=1.80
+H264-only crf=24, zd=2:
+  tot=2.655M Y=48.008 U=47.817 V=49.130 YUV=48.142
+  enc=7.521 dec=3.505
+LCEVC screen/output-domain experimental mode (mode_cost2=-16), crf=28, qshift=12,
+lambda=2531898:
+  tot=2.650M Y=38.428 U=41.085 V=43.840 YUV=39.370
+  base_enc=3.40 base_dec=1.19 enh_enc=8.15 enh_dec=6.18
+PURE UI TARGET NOT MET: LCEVC is faster on non-screen path
+(server encode 6.44 vs 7.52 ms, decode 2.95 vs 3.51 ms) but trails H.264-only
+by 9.8 dB YUV at 2.65 Mbps (8.8 dB with slower experimental screen mode).
+The 540p base loses crisp 1-pixel glyphs; the enhancement transform/entropy
+coder cannot match H.264 full-resolution intra prediction/CABAC on this content.
+
+Direct libx264 pic_out verification:
+x264_direct_check: preset veryfast tune=psnr crf22 zero-latency subme4/me=dia/
+merange8 b_full_recon=1, 10 frames 960x540:
+  frames=10 bytes=212053 ms/f=7.629 Y=38.448 YUV=39.247
+  pic_out i_plane=2 csp=0x4 (NV12 interleaved UV), stride0=1056 stride1=1056
+Reconstruction is delayed by one call and flushed; UV plane must be
+deinterleaved to planar I420. Separate base decode measured 2.535 ms/frame.
+
+Tests:
+- blood test lcevc_fast_tests.blood: passed
+- blood test -k lcevc .: 9/9 passed (bit-exact public lcevc kernels)
+- Bitstream roundtrip with non-zero base MV grid and 8x8 chroma path: bit-exact.

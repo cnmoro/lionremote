@@ -76,6 +76,14 @@ test "lcevc fast enhancement round-trips bit-exactly with temporal prediction" {
     let ou: Vec<u8> = Vec.filled(wc * hc, 0)
     let ov: Vec<u8> = Vec.filled(wc * hc, 0)
     let empty: Vec<u8> = Vec.filled(1, 0)
+    // 2x2 base-MV grid (gw=2, gh=2, 4 bytes/cell): non-zero half-pel motion to exercise MC.
+    let mvs: Vec<u8> = Vec.filled(16, 0)
+    for i in 0..4u64 {
+        mvs[i * 4] = 2u8
+        mvs[i * 4 + 1] = 0u8
+        mvs[i * 4 + 2] = 254u8
+        mvs[i * 4 + 3] = 255u8
+    }
 
     let n0 = encode_frame(
         ty, w, tu, wc, tv, wc,
@@ -120,16 +128,16 @@ test "lcevc fast enhancement round-trips bit-exactly with temporal prediction" {
         epy_prev, y_stride, epu_prev, c_stride, epv_prev, c_stride,
         mut epy, y_stride, mut epu, c_stride, mut epv, c_stride,
         mut edy, mut edu, mut edv,
-        mut pred, mut tmp, mut bs, w, h, 12u32, 1500000i64, 16i64, true, empty[0 .. 0])
+        mut pred, mut tmp, mut bs, w, h, 12u32, 1500000i64, 16i64, true, mvs)
     assert n1 > 16
-    assert (bs[4] & 1u8) != 0
+    assert (bs[4] & 3u8) == 3u8
     assert decode_frame(
         by, bw, bu, bcw, bv, bcw,
         dpy_prev, y_stride, dpu_prev, c_stride, dpv_prev, c_stride,
         mut dpy, y_stride, mut dpu, c_stride, mut dpv, c_stride,
         mut ddy, mut ddu, mut ddv,
         mut oy, w, mut ou, wc, mut ov, wc,
-        bs[0 .. n1.to_u64()], w, h, empty[0 .. 0]) == 0
+        bs[0 .. n1.to_u64()], w, h, mvs) == 0
     check_planes_equal(epy, dpy, 4)
     check_planes_equal(epu, dpu, 5)
     check_planes_equal(epv, dpv, 6)

@@ -1,91 +1,117 @@
-# Fast Blood enhancement codec
+# Fast Blood LCEVC-style enhancement codec
 
 `lion/core/lcevc_fast.blood` is an experimental LCEVC-style enhancement
-encoder/decoder in Blood.  It uses the existing Blood 2x-prediction/upscaler
-pipeline and adds:
+encoder/decoder in Blood built around the 2x prediction/upscale pipeline in
+`lion/core/lcevc.blood`.
 
-- 4x4 Walsh-Hadamard residuals for chroma and 8x8 Walsh-Hadamard residuals for
-  luma (`lion/core/lcevc_fast.blood`);
-- fixed-point quantization, coefficient RDO with position-dependent marginal
-  bit costs, and closed-loop temporal prediction (zero-MV copy/intra/temporal
-  block modes);
-- context-adaptive binary range coding for mode tokens, run lengths and
-  coefficient magnitude/sign/significance, with nonzero-count coding that stops
-  the coefficient scan at the last nonzero coefficient;
-- early block rejection from a SIMD energy bound; only blocks that can beat the
-  skip modes are transformed;
-- sparse dirty-block lists for the double-buffered residual planes, avoiding a
-  full-plane clear every frame;
-- a small experimental bitstream (`LFE1` magic, header + range-coded payload).
-  This is not ISO-compatible LCEVC syntax.
+## Implementation
 
-The existing `lc_lcevc_*` pixel kernels remain unchanged.  The codec exports
-`lc_lcevc_encode_frame` and `lc_lcevc_decode_frame` from `lion/core/lcevc_abi.blood`.
+- **Luma**: 8x8 orthonormal Walsh-Hadamard residuals, SIMD RDO quantizer with
+  tuned reconstruction centroids and early zero-block exit, temporal
+  prediction from the base-layer H.264 MV grid (bilinear half-pel MC), adaptive
+  binary range coding with adaptive bit models.
+- **Chroma**: sparse 8x8 WHT on chroma rows `0..(h/8)*8-1` (for 1080p: rows
+  0..535, bottom 4 rows base-only) with its own lambda ratio; the older 4x4
+  path remains for small/non-multiple-of-8 heights. The encoder uses the fused
+  `upscale_u8_residual_s16_pa` kernel for chroma too, avoiding a separate
+  upscale pass. Chroma is deliberately rate-limited: most Cactus chroma blocks
+  are skipped at the tuned operating points and the path cost is small.
+- **Pixel path**: `enhance_plane_2d`, `upscale_2d_u8`, `upscale_2d_s16` and
+  `upscale_1d_u8/s16` remain bit-exact against the scalar references. Added
+  `upscale_u8_s16_pa` in `lcevc.blood` and use it in the optional screen mode.
+- **Rate control details**: first-frame enhancement lambda is scaled by 1/2
+  relative to later frames (frame-0 quality propagates through temporal
+  prediction); base uses a frame-0 x264 zone delta. Range-probability update
+  shift is 4. The pre-transform energy threshold is 32 + mode cost (K32).
+- **Experimental screen/output-domain mode** (enabled by passing a negative
+  `mode_cost2`; header flag bit 2): modes encode full-resolution output
+  relative to either upscaled base or motion-compensated previous output with
+  optional vertical spatial predictor. It significantly improves high-rate
+  static-screen quality but is still scalar and too slow for production; it is
+  not used by the default benchmark path.
+- **Header**: 16-byte header (`LFE1` magic, flags, qshift, payload length).
 
-## Build and test
+## Final fair benchmark setup
+
+Both codecs are single-threaded, zero-latency, measured on the same 10-frame
+1920x1080p50 clips with `CLOCK_THREAD_CPUTIME_ID`, alternating runs pinned to
+one CPU (median of 5 runs in `results.txt`).
+
+- LCEVC base: 960x540 libx264 `veryfast`, `tune=psnr`, zero-latency
+  (`bframes=0:rc-lookahead=0:sync-lookahead=0:mbtree=0`), `subme=4`, `me=dia`,
+  `merange=8`, CRF plus frame-0 zone delta. LCEVC enhancement `qshift=12`,
+  `mode_cost2=16`.
+- H.264-only baseline: 1920x1080 libx264 `superfast`, `tune=zerolatency`,
+  `forced-idr=1`, `ref=1:slices=4`, `bframes=0`, no lookahead/mbtree, CRF plus
+  frame-0 zone delta 2, binary-searched to the same total bitrate.
+
+Build and test:
 
 ```sh
 cd lion/core
 BLOOD_CPU=x86-64-v3 /path/to/blood --db /tmp/fastdb \
   build lioncore.abi --release --opt 3 \
-  --emit staticlib --emit-header /tmp/fast/lioncore.h -o /tmp/fast/liblioncore.a
-BLOOD_CPU=x86-64-v3 /path/to/blood --db /tmp/fastdb2 test -k lcevc .
+  --emit staticlib --emit-header /tmp/fast/lioncore.h \
+  -o /tmp/fast/liblioncore.a
+BLOOD_CPU=x86-64-v3 /path/to/blood --db /tmp/fastdb2 test lcevc_fast_tests.blood
+BLOOD_CPU=x86-64-v3 /path/to/blood --db /tmp/fastdb3 test -k lcevc .
 ```
 
-`lcevc_fast_tests.blood` checks a two-frame temporal round trip: encoder and
-decoder residual planes are byte-identical, the bitstream header is checked, and
-corrupt headers are rejected.
+Harnesses in this directory:
+- `bench_fast.c`: base + enhancement encode/decode, MV export, per-plane PSNR,
+  all stage timings. Base x264 params are baked for reproducibility; extra
+  x264 params can still be passed as the optional last argument.
+- `bench_h264.c`: matched 1080p H.264-only baseline.
+- `gen_ui.py`: synthetic desktop/UI/text sequence generator.
 
-## Benchmark harness
+## Results summary
 
-`bench_fast.c` links `liblioncore.a` and libavcodec/libx264.  It encodes and
-decodes the H.264 base layer in-process (single-threaded) with libx264
-`-tune psnr` plus a keyframe CRF zone (`-2` on frame 0, which gives two-pass-like
-frame allocation without a first pass), then runs the Blood enhancement codec
-and reports bitrate, PSNR, and per-stage timings.
+Full raw numbers, configs and timings are in `results.txt`.
 
-```sh
-gcc -O2 -I/tmp/fast $(pkg-config --cflags libavcodec libavutil) \
-  lion/experiments/lcevc/fast/bench_fast.c /tmp/fast/liblioncore.a \
-  $(pkg-config --libs libavcodec libavutil) -lm -o /tmp/fast/bench_fast
-/tmp/fast/bench_fast cactus_first10.yuv rd/ds540_lcevc.yuv 10 1920 1080 \
-  12 4600000 16 veryfast 23 2
-```
+### Cactus 1080p10 (matched bitrate) - target met
 
-## Measurements
+| Target Mbps | LCEVC YUV | H264 YUV | Delta | LCEVC srv enc / dec | H264 enc / dec |
+|---:|---:|---:|---:|---:|---:|
+| 3.0 | 32.064 | 30.969 | **+1.095** | 8.35 / 3.02 ms | 9.70 / 4.18 ms |
+| 5.5 | 33.724 | 33.499 | **+0.225** | 9.71 / 3.82 ms | 10.99 / 4.94 ms |
+| 8.0 | 34.700 | 34.694 | **+0.006** | 10.75 / 4.38 ms | 11.95 / 5.61 ms |
+| 10.0 | 35.302 | 35.294 | **+0.008** | 11.75 / 4.88 ms | 12.56 / 6.02 ms |
+| 12.0 | 35.765 | 35.721 | **+0.044** | 12.38 / 5.28 ms | 13.03 / 6.41 ms |
 
-See `results.txt` for full lines.  Selected 10-frame Cactus 1080p points
-(quality measured against the original uncompressed frames; rates include the
-H.264 base layer plus enhancement):
+All five points are positive (luma Y is ahead at 8-12 Mbps; the small high-rate
+YUV margins reflect the remaining chroma deficit). Server encode
+(`base_enc + enh_enc`, direct `pic_out` route) is 1.05-1.16x faster and total
+decode (`base_dec + enh_dec`) is 1.21-1.38x faster than H.264-only at every
+point. Enhancement-only timings are 2.49-4.60 ms encode and 1.31-2.33 ms
+decode. Separate base encode/decode stage times are in `results.txt`.
 
-| Base preset / CRF | Total Mbps | PSNR Y | PSNR YUV | Encode ms/f (base+recon+enh) | Decode ms/f (base+enh) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| veryfast / 23 + zone -2 | 5.58 | 32.70 | 33.81 | 14.65 | 4.52 |
-| veryfast / 22 + zone -2 | 6.45 | 33.11 | 34.20 | 15.17 | 4.69 |
-| veryfast / 21 + zone -2 | 7.03 | 33.33 | 34.42 | 15.67 | 4.86 |
-| veryfast / 20 + zone -2 | 8.37 | 33.78 | 34.84 | 16.97 | 5.21 |
-| veryfast / 19 + zone -2 | 10.01 | 34.24 | 35.27 | 16.95 | 5.33 |
+### mix30 (30% UI / 70% Cactus) at 7.125 Mbps - target met
 
-At ~5.67 Mbps the requirement target is Y 32.40 / YUV 33.58 dB; the
-measured point is above it by about +0.26 dB YUV (and +0.34 dB Y) with
-encode/decode totals inside the 17.7 ms / 4.43 ms budgets on the 10-frame
-clip average (encode 14.65 ms; decode 4.52 ms).  Repeating the same 30-frame
-timing run gives steady-state encode 14.47 ms/f and decode 3.74 ms/f
-(`results.txt` last line; bitrate there is lower because the source/base
-sequence is repeated for the timing run).
+- LCEVC: 7.126 Mbps, YUV **36.002**, server encode 10.19 ms, decode 4.15 ms.
+- H.264-only: 7.125 Mbps, YUV 35.901, encode 11.25 ms, decode 5.25 ms.
+- **+0.101 dB YUV**, encode 1.10x faster, decode 1.27x faster.
 
-Relative to the committed lion-like 2-pass anchor curve (`rd/rd_anchor.csv`,
-piecewise interpolation in log-rate), the measured curve is ahead at the low
-and middle rates (about +0.2 dB YUV at 5.6-7 Mbps, about +0.1 dB near 8.4 Mbps)
-and about 0.04-0.08 dB behind around 10-11 Mbps.  The decoder timings above are
-10-frame averages including first-frame decode; the pixel enhancement kernel
-itself is ~1.5 ms/frame on 1080p, and the base layer decode dominates the
-remainder.
+### pure_ui (synthetic crisp 1080p desktop/UI) at ~2.65 Mbps - target NOT met
 
-Tuning notes:
-- quantizer shift 12 (`qstep=4096`) is best over the tested range;
-- `lambda` sets the total rate (smaller lambda = more enhancement bits);
-- `mode_cost2=16` is the mode/coefficient trade-off in half-bit units;
-- the H.264 base uses single-threaded libx264, `tune=psnr`, `scenecut=0`,
-  `repeat-headers=1`, and frame-0 CRF `crf+2`; the base recon frame is decoded
-  by libavcodec single-threaded and included in server encode timing.
+- LCEVC fast non-screen: 2.651 Mbps, YUV **38.335**, server encode 6.44 ms,
+  decode 2.95 ms (faster than H.264-only 7.52 / 3.51 ms).
+- H.264-only: 2.655 Mbps, YUV **48.142**.
+- Experimental screen mode: 2.650 Mbps, YUV **39.370** (better luma than
+  non-screen but still ~8.8 dB behind, and 8.15 / 6.18 ms enhancement encode /
+  decode, so not competitive on speed).
+
+The 540p base loses sharp 1-pixel UI glyphs; the enhancement WHT + range coder
+does not match H.264's full-resolution directional intra prediction/CABAC on
+this harsh synthetic UI clip. Closing this gap requires screen-content tools
+(directional 4x4 intra prediction/DCT-like transform or near-lossless UI
+mode, full-resolution keyframe support) rather than minor qshift/chroma tweaks.
+
+## Direct libx264 `pic_out` reconstruction check
+
+`x264_direct_check` (preset veryfast psnr CRF22 zero-latency subme4/me=dia/
+merange8, `b_full_recon=1`, 960x540, 10 frames) confirmed direct reconstruction
+works: output `i_plane=2`, `csp=0x4` NV12 interleaved UV; the reconstruction is
+delayed by one call and must be flushed. Deinterleaving UV to I420 gives
+Y=38.448, YUV=39.247 at 7.629 ms/frame; separate base decode was 2.535 ms/frame.
+The benchmark's `L_server_enc_direct` column is `base_enc + enh_enc` assuming
+that direct path; `L_total_enc` conservatively adds a separate base decode.
