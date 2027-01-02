@@ -1,0 +1,77 @@
+/// C ABI for the experimental LCEVC enhancement kernels. Each export only forwards.
+namespace lioncore.abi
+
+@export("lc_lcevc_upscale_2d_u8")
+pub fn c_lcevc_upscale_2d_u8(
+    mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64, w: u64, h: u64,
+    k0: i16, k1: i16, k2: i16, k3: i16, pa: bool,
+) -> i32 {
+    let k: [i16; 4] = [k0, k1, k2, k3]
+    lioncore.upscale_2d_u8(mut dst, dst_stride, src, src_stride, w, h, k, pa)
+}
+
+@export("lc_lcevc_upscale_2d_s16")
+pub fn c_lcevc_upscale_2d_s16(
+    mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64, w: u64, h: u64,
+    k0: i16, k1: i16, k2: i16, k3: i16, pa: bool,
+) -> i32 {
+    let k: [i16; 4] = [k0, k1, k2, k3]
+    lioncore.upscale_2d_s16(mut dst, dst_stride, src, src_stride, w, h, k, pa)
+}
+
+@export("lc_lcevc_upscale_1d_u8")
+pub fn c_lcevc_upscale_1d_u8(
+    mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64, w: u64, h: u64,
+    k0: i16, k1: i16, k2: i16, k3: i16, pa: bool,
+) -> i32 {
+    let k: [i16; 4] = [k0, k1, k2, k3]
+    lioncore.upscale_1d_u8(mut dst, dst_stride, src, src_stride, w, h, k, pa)
+}
+
+@export("lc_lcevc_upscale_1d_s16")
+pub fn c_lcevc_upscale_1d_s16(
+    mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64, w: u64, h: u64,
+    k0: i16, k1: i16, k2: i16, k3: i16, pa: bool,
+) -> i32 {
+    let k: [i16; 4] = [k0, k1, k2, k3]
+    lioncore.upscale_1d_s16(mut dst, dst_stride, src, src_stride, w, h, k, pa)
+}
+
+@export("lc_lcevc_enhance_2d")
+pub fn c_lcevc_enhance_2d(
+    mut dst: [u8], dst_stride: u64, base: [u8], base_stride: u64,
+    res: [u8], res_stride: u64, w: u64, h: u64,
+    k0: i16, k1: i16, k2: i16, k3: i16, pa: bool,
+) -> i32 {
+    let k: [i16; 4] = [k0, k1, k2, k3]
+    lioncore.enhance_plane_2d(mut dst, dst_stride, base, base_stride, res, res_stride, w, h, k, pa)
+}
+
+@export("lc_lcevc_u8_to_s16")
+pub fn c_lcevc_u8_to_s16(
+    mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64, w: u64, h: u64,
+) -> i32 {
+    lioncore.u8_to_s16_plane(mut dst, dst_stride, src, src_stride, w, h)
+}
+
+@export("lc_lcevc_s16_to_u8")
+pub fn c_lcevc_s16_to_u8(
+    mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64, w: u64, h: u64,
+) -> i32 {
+    lioncore.s16_to_u8_plane(mut dst, dst_stride, src, src_stride, w, h)
+}
+
+@export("lc_lcevc_add_s16")
+pub fn c_lcevc_add_s16(
+    mut plane: [u8], plane_stride: u64, res: [u8], res_stride: u64, w: u64, h: u64,
+) -> i32 {
+    lioncore.add_s16_inplace(mut plane, plane_stride, res, res_stride, w, h)
+}
+
+@export("lc_lcevc_add_s16_to_u8")
+pub fn c_lcevc_add_s16_to_u8(
+    mut dst: [u8], dst_stride: u64, base: [u8], base_stride: u64,
+    res: [u8], res_stride: u64, w: u64, h: u64,
+) -> i32 {
+    lioncore.add_s16_to_u8(mut dst, dst_stride, base, base_stride, res, res_stride, w, h)
+}

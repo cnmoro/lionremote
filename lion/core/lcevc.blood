@@ -1,0 +1,823 @@
+/// MPEG-5 Part 2 LCEVC enhancement reconstruction on top of an H.264 (or other) base layer.
+///
+/// LCEVC sends a low-resolution base picture plus an enhancement layer of residuals. To decode
+/// the enhanced picture the base planes are upscaled 2x with a 4-tap, Q14 fixed-point filter
+/// (optionally adjusted by predicted average, PA), residuals in signed S8_7 format are added,
+/// and the result is converted back to 8 bits. This module implements that pixel pipeline for
+/// 8-bit 4:2:0 planes as the reference decoder does: 2D and 1D (horizontal-only) upscaling for
+/// U8 and internal S8_7 planes, predicted average, fixed-point conversions, and saturating
+/// residual addition.
+///
+/// Slices are byte buffers with byte strides, as in `lioncore.color`, so callers keep ownership
+/// of picture memory and threads can slice rows independently. Kernels are signed coefficients
+/// `[k0, k1, k2, k3]`; the stream stores magnitudes and negates the first and third.
+namespace lioncore
+
+/// Standard LCEVC upsampling kernels (signed, Q14: coefficients sum to 16384).
+pub const KERNEL_NEAREST: [i16; 4] = [0, 16384, 0, 0]
+pub const KERNEL_LINEAR: [i16; 4] = [0, 12288, 4096, 0]
+pub const KERNEL_CUBIC: [i16; 4] = [-1382, 14285, 3942, -461]
+pub const KERNEL_MODIFIED_CUBIC: [i16; 4] = [-2360, 15855, 4165, -1276]
+
+/// Swizzle patterns, each a 16-byte lane pattern repeated for the second lane.
+priv const P_ODD01: [u8; 32] = [
+    2, 3, 4, 5, 4, 5, 6, 7, 6, 7, 8, 9, 8, 9, 10, 11,
+    2, 3, 4, 5, 4, 5, 6, 7, 6, 7, 8, 9, 8, 9, 10, 11,
+]
+priv const P_ODD23: [u8; 32] = [
+    6, 7, 8, 9, 8, 9, 10, 11, 10, 11, 12, 13, 12, 13, 14, 15,
+    6, 7, 8, 9, 8, 9, 10, 11, 10, 11, 12, 13, 12, 13, 14, 15,
+]
+priv const P_EVEN01: [u8; 32] = [
+    6, 7, 4, 5, 8, 9, 6, 7, 10, 11, 8, 9, 12, 13, 10, 11,
+    6, 7, 4, 5, 8, 9, 6, 7, 10, 11, 8, 9, 12, 13, 10, 11,
+]
+priv const P_EVEN23: [u8; 32] = [
+    2, 3, 0, 1, 4, 5, 2, 3, 6, 7, 4, 5, 8, 9, 6, 7,
+    2, 3, 0, 1, 4, 5, 2, 3, 6, 7, 4, 5, 8, 9, 6, 7,
+]
+/// Reorders packed `[lo_i, hi_i]` i32 lanes into contiguous i16 lanes.
+priv const P_DEZIP16: [u8; 32] = [
+    0, 1, 4, 5, 8, 9, 12, 13, 2, 3, 6, 7, 10, 11, 14, 15,
+    0, 1, 4, 5, 8, 9, 12, 13, 2, 3, 6, 7, 10, 11, 14, 15,
+]
+/// Packs the low byte of 16 i16 lanes into 16 contiguous bytes.
+priv const P_PACK_U8: [u8; 32] = [
+    0, 2, 4, 6, 8, 10, 12, 14, 16, 16, 16, 16, 16, 16, 16, 16,
+    0, 2, 4, 6, 8, 10, 12, 14, 16, 16, 16, 16, 16, 16, 16, 16,
+]
+/// Duplicates each i32 lane's low i16 value into two adjacent i16 lanes.
+priv const P_DUP_PAIR: [u8; 32] = [
+    0, 1, 0, 1, 4, 5, 4, 5, 8, 9, 8, 9, 12, 13, 12, 13,
+    0, 1, 0, 1, 4, 5, 4, 5, 8, 9, 8, 9, 12, 13, 12, 13,
+]
+
+@inline
+@overflow(wrap)
+priv fn round_shift_q14(v: i64) -> i16 {
+    let t = (v + 8192) >> 14
+    if t < -16384 { -16384i16 } else if t > 16383 { 16383i16 } else { t.to_i16() }
+}
+
+@inline
+@overflow(wrap)
+priv fn u8_to_s16_scalar(x: u8) -> i16 { ((x.to_i32() << 7) - 16384).to_i16() }
+
+@inline
+@overflow(wrap)
+priv fn s16_to_u8_scalar(v: i16) -> u8 {
+    let t = ((v.to_i32() + 64) >> 7) + 128
+    if t < 0 { 0u8 } else if t > 255 { 255u8 } else { t.to_u8() }
+}
+
+@inline
+@overflow(wrap)
+priv fn sat16(v: i32) -> i16 {
+    if v < -32768 { -32768i16 } else if v > 32767 { 32767i16 } else { v.to_i16() }
+}
+
+@inline
+@overflow(wrap)
+priv fn clamp_index(i: i64, n: u64) -> u64 {
+    if i < 0 { 0 } else if i >= n.to_i64() { n - 1 } else { i.to_u64() }
+}
+
+@inline
+@overflow(wrap)
+priv fn pair16(a: i16, b: i16) -> simd<i16, 16> {
+    std.simd.i16x16.from_array([a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b])
+}
+
+@inline
+@overflow(wrap)
+priv fn concat_i16x8(lo: simd<i16, 8>, hi: simd<i16, 8>) -> simd<i16, 16> {
+    let a = lo.to_array()
+    let b = hi.to_array()
+    std.simd.i16x16.from_array([
+        a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+    ])
+}
+
+@inline
+@overflow(wrap)
+priv fn zip16_lo(a: simd<i16, 16>, b: simd<i16, 16>) -> simd<i16, 16> {
+    let x = a.to_array()
+    let y = b.to_array()
+    std.simd.i16x16.from_array([
+        x[0], y[0], x[1], y[1], x[2], y[2], x[3], y[3],
+        x[8], y[8], x[9], y[9], x[10], y[10], x[11], y[11],
+    ])
+}
+
+@inline
+@overflow(wrap)
+priv fn zip16_hi(a: simd<i16, 16>, b: simd<i16, 16>) -> simd<i16, 16> {
+    let x = a.to_array()
+    let y = b.to_array()
+    std.simd.i16x16.from_array([
+        x[4], y[4], x[5], y[5], x[6], y[6], x[7], y[7],
+        x[12], y[12], x[13], y[13], x[14], y[14], x[15], y[15],
+    ])
+}
+
+@inline
+@overflow(wrap)
+priv fn u8x16_to_s16(v: simd<u8, 16>) -> simd<i16, 16> {
+    (std.simd.i16x16.widen_u8(v) << std.simd.i16x16.splat(7)) - std.simd.i16x16.splat(16384)
+}
+
+@inline
+@overflow(wrap)
+priv fn s16_to_u8_vec(v: simd<i16, 16>) -> simd<u8, 16> {
+    let t = (std.simd.i16x16.sat_add(v, std.simd.i16x16.splat(64)) >> std.simd.i16x16.splat(7))
+        + std.simd.i16x16.splat(128)
+    let c = t.min(std.simd.i16x16.splat(255)).max(std.simd.i16x16.splat(0))
+    let sw = std.simd.u8x32.swizzle(c.to_u8_bits(), std.simd.u8x32.from_array(P_PACK_U8))
+    let q = std.simd.u64x4.from_u8_bits(sw).to_array()
+    std.simd.u64x2.from_array([q[0], q[2]]).to_u8_bits()
+}
+
+/// Rounds two interleaved 16-column halves to clamped S16 and restores column order.
+@inline
+@overflow(wrap)
+priv fn finalize_pair(lo: simd<i32, 8>, hi: simd<i32, 8>) -> simd<i16, 16> {
+    let r = std.simd.i32x8.splat(8192)
+    let sh = std.simd.i32x8.splat(14)
+    let lo_c = std.simd.i32x8.clamp((lo + r) >> sh, -16384, 16383)
+    let hi_c = std.simd.i32x8.clamp((hi + r) >> sh, -16384, 16383)
+    let packed = (lo_c & std.simd.i32x8.splat(0xffff)) | (hi_c << std.simd.i32x8.splat(16))
+    let sw = std.simd.u8x32.swizzle(packed.to_u8_bits(), std.simd.u8x32.from_array(P_DEZIP16))
+    std.simd.i16x16.from_u8_bits(sw)
+}
+
+/// Vertical 4-tap filter over 16 columns, producing the even and odd output rows.
+@inline
+@overflow(wrap)
+priv fn vertical16(s0: simd<i16, 16>, s1: simd<i16, 16>, s2: simd<i16, 16>,
+    s3: simd<i16, 16>, s4: simd<i16, 16>, k0: i16, k1: i16, k2: i16, k3: i16) -> (simd<i16, 16>, simd<i16, 16>) {
+    let p32 = pair16(k3, k2)
+    let p10 = pair16(k1, k0)
+    let p01 = pair16(k0, k1)
+    let p23 = pair16(k2, k3)
+    let a_lo = std.simd.i16x16.madd(zip16_lo(s0, s1), p32)
+        + std.simd.i16x16.madd(zip16_lo(s2, s3), p10)
+    let a_hi = std.simd.i16x16.madd(zip16_hi(s0, s1), p32)
+        + std.simd.i16x16.madd(zip16_hi(s2, s3), p10)
+    let b_lo = std.simd.i16x16.madd(zip16_lo(s1, s2), p01)
+        + std.simd.i16x16.madd(zip16_lo(s3, s4), p23)
+    let b_hi = std.simd.i16x16.madd(zip16_hi(s1, s2), p01)
+        + std.simd.i16x16.madd(zip16_hi(s3, s4), p23)
+    (finalize_pair(a_lo, a_hi), finalize_pair(b_lo, b_hi))
+}
+
+/// Horizontal 4-tap filter over two adjacent 4-source blocks, one in each 128-bit lane.
+@inline
+@overflow(wrap)
+priv fn horizontal_filter16(h: simd<i16, 16>, k0: i16, k1: i16, k2: i16, k3: i16) -> simd<i16, 16> {
+    let k01 = pair16(k0, k1)
+    let k23 = pair16(k2, k3)
+    let hb = h.to_u8_bits()
+    let odd01 = std.simd.i16x16.from_u8_bits(std.simd.u8x32.swizzle(hb, std.simd.u8x32.from_array(P_ODD01)))
+    let odd23 = std.simd.i16x16.from_u8_bits(std.simd.u8x32.swizzle(hb, std.simd.u8x32.from_array(P_ODD23)))
+    let even01 = std.simd.i16x16.from_u8_bits(std.simd.u8x32.swizzle(hb, std.simd.u8x32.from_array(P_EVEN01)))
+    let even23 = std.simd.i16x16.from_u8_bits(std.simd.u8x32.swizzle(hb, std.simd.u8x32.from_array(P_EVEN23)))
+    let odd_acc = std.simd.i16x16.madd(odd01, k01) + std.simd.i16x16.madd(odd23, k23)
+    let even_acc = std.simd.i16x16.madd(even01, k01) + std.simd.i16x16.madd(even23, k23)
+    let r = std.simd.i32x8.splat(8192)
+    let sh = std.simd.i32x8.splat(14)
+    let odd = std.simd.i32x8.clamp((odd_acc + r) >> sh, -16384, 16383)
+    let even = std.simd.i32x8.clamp((even_acc + r) >> sh, -16384, 16383)
+    let packed = (even & std.simd.i32x8.splat(0xffff)) | (odd << std.simd.i32x8.splat(16))
+    std.simd.i16x16.from_u8_bits(packed.to_u8_bits())
+}
+
+@inline
+@overflow(wrap)
+priv fn dup_pair_i16(v: simd<i32, 8>) -> simd<i16, 16> {
+    let sw = std.simd.u8x32.swizzle(v.to_u8_bits(), std.simd.u8x32.from_array(P_DUP_PAIR))
+    std.simd.i16x16.from_u8_bits(sw)
+}
+
+/// Predicted average for two output rows sharing the same eight base pixels.
+@inline
+@overflow(wrap)
+priv fn apply_pa_2d(out0: simd<i16, 16>, out1: simd<i16, 16>, base: simd<i32, 8>) -> (simd<i16, 16>, simd<i16, 16>) {
+    let ones = std.simd.i16x16.splat(1)
+    let s0 = std.simd.i16x16.madd(out0, ones)
+    let s1 = std.simd.i16x16.madd(out1, ones)
+    let mean = (s0 + s1 + std.simd.i32x8.splat(2)) >> std.simd.i32x8.splat(2)
+    let adjust = dup_pair_i16(base - mean)
+    (std.simd.i16x16.sat_add(out0, adjust), std.simd.i16x16.sat_add(out1, adjust))
+}
+
+/// Predicted average for one 1D-filtered output row.
+@inline
+@overflow(wrap)
+priv fn apply_pa_1d(out: simd<i16, 16>, base: simd<i32, 8>) -> simd<i16, 16> {
+    let sum = std.simd.i16x16.madd(out, std.simd.i16x16.splat(1))
+    let mean = (sum + std.simd.i32x8.splat(1)) >> std.simd.i32x8.splat(1)
+    std.simd.i16x16.sat_add(out, dup_pair_i16(base - mean))
+}
+
+@inline
+@overflow(wrap)
+priv fn vertical_scalar(a: i16, b: i16, c: i16, d: i16, e: i16,
+    k0: i16, k1: i16, k2: i16, k3: i16) -> (i16, i16) {
+    let a64 = a.to_i64()
+    let b64 = b.to_i64()
+    let c64 = c.to_i64()
+    let d64 = d.to_i64()
+    let e64 = e.to_i64()
+    let acc0 = a64 * k3.to_i64() + b64 * k2.to_i64() + c64 * k1.to_i64() + d64 * k0.to_i64()
+    let acc1 = b64 * k0.to_i64() + c64 * k1.to_i64() + d64 * k2.to_i64() + e64 * k3.to_i64()
+    (round_shift_q14(acc0), round_shift_q14(acc1))
+}
+
+/// The eight outputs of one 4-source horizontal block from a padded row.
+@inline
+@overflow(wrap)
+priv fn horizontal_block_scalar(p: [i16], bx: u64, k0: i16, k1: i16, k2: i16, k3: i16) -> [i16; 8] {
+    let w: [i16; 8] = [
+        p[bx], p[bx + 1], p[bx + 2], p[bx + 3],
+        p[bx + 4], p[bx + 5], p[bx + 6], p[bx + 7],
+    ]
+    let out: [i16; 8] = [0; 8]
+    for i in 0..4u64 {
+        let even = w[i].to_i64() * k3.to_i64() + w[i + 1].to_i64() * k2.to_i64()
+            + w[i + 2].to_i64() * k1.to_i64() + w[i + 3].to_i64() * k0.to_i64()
+        let odd = w[i + 1].to_i64() * k0.to_i64() + w[i + 2].to_i64() * k1.to_i64()
+            + w[i + 3].to_i64() * k2.to_i64() + w[i + 4].to_i64() * k3.to_i64()
+        out[2 * i] = round_shift_q14(even)
+        out[2 * i + 1] = round_shift_q14(odd)
+    }
+    out
+}
+
+/// Builds a padded horizontal row (`w + 4` samples) from an interior row of `w` S16 samples.
+priv fn build_padded_u8(src_row: [u8], mut padded: [i16], w: u64) {
+    let x: u64 = 0
+    while x + 16 <= w {
+        std.simd.i16x16.store_slice(u8x16_to_s16(std.simd.u8x16.load(src_row, x)), mut padded, 2 + x)
+        x += 16
+    }
+    while x < w {
+        padded[2 + x] = u8_to_s16_scalar(src_row[x])
+        x += 1
+    }
+    padded[0] = padded[2]
+    padded[1] = padded[2]
+    padded[w + 2] = padded[w + 1]
+    padded[w + 3] = padded[w + 1]
+}
+
+priv fn build_padded_s16(src_row: [u8], mut padded: [i16], w: u64) {
+    let x: u64 = 0
+    while x + 16 <= w {
+        std.simd.i16x16.store_slice(std.simd.i16x16.load(src_row, 2 * x), mut padded, 2 + x)
+        x += 16
+    }
+    while x < w {
+        padded[2 + x] = std.bytes.load_i16_le(src_row, 2 * x)
+        x += 1
+    }
+    padded[0] = padded[2]
+    padded[1] = padded[2]
+    padded[w + 2] = padded[w + 1]
+    padded[w + 3] = padded[w + 1]
+}
+
+/// Converts a row of U8 samples into S8_7 into `base` (used by predicted average).
+priv fn convert_base_row_u8(src_row: [u8], mut base: [i16], w: u64) {
+    let x: u64 = 0
+    while x + 16 <= w {
+        std.simd.i16x16.store_slice(u8x16_to_s16(std.simd.u8x16.load(src_row, x)), mut base, x)
+        x += 16
+    }
+    while x < w {
+        base[x] = u8_to_s16_scalar(src_row[x])
+        x += 1
+    }
+}
+
+@inline
+@overflow(wrap)
+priv fn write_u8_scalar(v: i16, mut row: [u8], at: u64) {
+    row[at] = s16_to_u8_scalar(v)
+}
+
+@inline
+@overflow(wrap)
+priv fn write_s16_scalar(v: i16, mut row: [u8], at: u64) {
+    std.bytes.store_u16_le_slice(mut row, at, v.to_u16())
+}
+
+/// One scalar-filtered 2D block (both rows), with optional PA and residual add, U8 output.
+@inline
+@overflow(wrap)
+priv fn scalar_block_2d_u8(
+    p0: [i16], p1: [i16], bx: u64,
+    k0: i16, k1: i16, k2: i16, k3: i16,
+    pa: bool, base: [i16], w: u64,
+    with_res: bool, res0: [u8], res1: [u8],
+    mut dst: [u8], d0o: u64, d1o: u64, dst_w: u64,
+) {
+    let a0 = horizontal_block_scalar(p0, bx, k0, k1, k2, k3)
+    let a1 = horizontal_block_scalar(p1, bx, k0, k1, k2, k3)
+    if pa {
+        for i in 0..4u64 {
+            let b = base[clamp_index((bx + i).to_i64(), w)].to_i32()
+            let m = (a0[2 * i].to_i32() + a0[2 * i + 1].to_i32()
+                + a1[2 * i].to_i32() + a1[2 * i + 1].to_i32() + 2) >> 2
+            let adj = b - m
+            let j = 2 * i
+            a0[j] = sat16(a0[j].to_i32() + adj)
+            a0[j + 1] = sat16(a0[j + 1].to_i32() + adj)
+            a1[j] = sat16(a1[j].to_i32() + adj)
+            a1[j + 1] = sat16(a1[j + 1].to_i32() + adj)
+        }
+    }
+    for j in 0..8u64 {
+        let v0 = a0[j]
+        let v1 = a1[j]
+        if with_res {
+            v0 = sat16(v0.to_i32() + std.bytes.load_i16_le(res0, 4 * bx + 2 * j).to_i32())
+            v1 = sat16(v1.to_i32() + std.bytes.load_i16_le(res1, 4 * bx + 2 * j).to_i32())
+        }
+        write_u8_scalar(v0, mut dst[d0o .. d0o + dst_w], 2 * bx + j)
+        write_u8_scalar(v1, mut dst[d1o .. d1o + dst_w], 2 * bx + j)
+    }
+}
+
+/// One scalar-filtered 2D block (both rows), optional PA, S16 output.
+@inline
+@overflow(wrap)
+priv fn scalar_block_2d_s16(
+    p0: [i16], p1: [i16], bx: u64,
+    k0: i16, k1: i16, k2: i16, k3: i16,
+    pa: bool, base_row: [u8], w: u64,
+    mut dst: [u8], d0o: u64, d1o: u64, dst_w: u64,
+) {
+    let a0 = horizontal_block_scalar(p0, bx, k0, k1, k2, k3)
+    let a1 = horizontal_block_scalar(p1, bx, k0, k1, k2, k3)
+    if pa {
+        for i in 0..4u64 {
+            let col = clamp_index((bx + i).to_i64(), w)
+            let b = std.bytes.load_i16_le(base_row, 2 * col).to_i32()
+            let m = (a0[2 * i].to_i32() + a0[2 * i + 1].to_i32()
+                + a1[2 * i].to_i32() + a1[2 * i + 1].to_i32() + 2) >> 2
+            let adj = b - m
+            let j = 2 * i
+            a0[j] = sat16(a0[j].to_i32() + adj)
+            a0[j + 1] = sat16(a0[j + 1].to_i32() + adj)
+            a1[j] = sat16(a1[j].to_i32() + adj)
+            a1[j + 1] = sat16(a1[j + 1].to_i32() + adj)
+        }
+    }
+    for j in 0..8u64 {
+        write_s16_scalar(a0[j], mut dst[d0o .. d0o + dst_w], 4 * bx + 2 * j)
+        write_s16_scalar(a1[j], mut dst[d1o .. d1o + dst_w], 4 * bx + 2 * j)
+    }
+}
+
+/// 2D upscale of an 8-bit plane, optionally adding S16 residuals (LCEVC LOQ1 enhancement).
+priv fn upscale_2d_u8_run(
+    mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64,
+    w: u64, h: u64, k: [i16], pa: bool,
+    with_res: bool, res: [u8], res_stride: u64,
+) -> i32 {
+    if k.len() < 4 || w < 4 || h == 0 { return -1 }
+    let dst_w = 2 * w
+    let dst_h = 2 * h
+    if src_stride < w || dst_stride < dst_w { return -1 }
+    if src.len() < (h - 1) * src_stride + w { return -1 }
+    if dst.len() < (dst_h - 1) * dst_stride + dst_w { return -1 }
+    if with_res && (res_stride < 4 * w || res.len() < (dst_h - 1) * res_stride + 4 * w) { return -1 }
+    let k0 = k[0]
+    let k1 = k[1]
+    let k2 = k[2]
+    let k3 = k[3]
+    let p0: Vec<i16> = Vec.filled(w + 4, 0)
+    let p1: Vec<i16> = Vec.filled(w + 4, 0)
+    let base: Vec<i16> = Vec.filled(if pa { w } else { 0 }, 0)
+    let right_edge = w - 4
+    for sy in 0..h {
+        let y0 = clamp_index(sy.to_i64() - 2, h) * src_stride
+        let y1 = clamp_index(sy.to_i64() - 1, h) * src_stride
+        let y2 = clamp_index(sy.to_i64(), h) * src_stride
+        let y3 = clamp_index(sy.to_i64() + 1, h) * src_stride
+        let y4 = clamp_index(sy.to_i64() + 2, h) * src_stride
+        let r0 = src[y0 .. y0 + w]
+        let r1 = src[y1 .. y1 + w]
+        let r2 = src[y2 .. y2 + w]
+        let r3 = src[y3 .. y3 + w]
+        let r4 = src[y4 .. y4 + w]
+        let x: u64 = 0
+        while x + 16 <= w {
+            let s0 = u8x16_to_s16(std.simd.u8x16.load(r0, x))
+            let s1 = u8x16_to_s16(std.simd.u8x16.load(r1, x))
+            let s2 = u8x16_to_s16(std.simd.u8x16.load(r2, x))
+            let s3 = u8x16_to_s16(std.simd.u8x16.load(r3, x))
+            let s4 = u8x16_to_s16(std.simd.u8x16.load(r4, x))
+            let (v0, v1) = vertical16(s0, s1, s2, s3, s4, k0, k1, k2, k3)
+            std.simd.i16x16.store_slice(v0, mut p0, 2 + x)
+            std.simd.i16x16.store_slice(v1, mut p1, 2 + x)
+            x += 16
+        }
+        while x < w {
+            let (v0, v1) = vertical_scalar(
+                u8_to_s16_scalar(r0[x]), u8_to_s16_scalar(r1[x]), u8_to_s16_scalar(r2[x]),
+                u8_to_s16_scalar(r3[x]), u8_to_s16_scalar(r4[x]), k0, k1, k2, k3,
+            )
+            p0[2 + x] = v0
+            p1[2 + x] = v1
+            x += 1
+        }
+        p0[0] = p0[2]
+        p0[1] = p0[2]
+        p0[w + 2] = p0[w + 1]
+        p0[w + 3] = p0[w + 1]
+        p1[0] = p1[2]
+        p1[1] = p1[2]
+        p1[w + 2] = p1[w + 1]
+        p1[w + 3] = p1[w + 1]
+        if pa { convert_base_row_u8(r2, mut base, w) }
+        let d0o = (2 * sy) * dst_stride
+        let d1o = (2 * sy + 1) * dst_stride
+        let res0o = (2 * sy) * res_stride
+        let res1o = (2 * sy + 1) * res_stride
+        let res0 = if with_res { res[res0o .. res0o + 4 * w] } else { res[0 .. 0] }
+        let res1 = if with_res { res[res1o .. res1o + 4 * w] } else { res[0 .. 0] }
+        let bx: u64 = 0
+        while bx + 4 < right_edge {
+            let h0 = concat_i16x8(std.simd.i16x8.load_slice(p0, bx), std.simd.i16x8.load_slice(p0, bx + 4))
+            let h1 = concat_i16x8(std.simd.i16x8.load_slice(p1, bx), std.simd.i16x8.load_slice(p1, bx + 4))
+            let o0 = horizontal_filter16(h0, k0, k1, k2, k3)
+            let o1 = horizontal_filter16(h1, k0, k1, k2, k3)
+            if pa {
+                let b = std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(base, bx))
+                let (a0, a1) = apply_pa_2d(o0, o1, b)
+                o0 = a0
+                o1 = a1
+            }
+            if with_res {
+                o0 = std.simd.i16x16.sat_add(o0, std.simd.i16x16.load(res0, 4 * bx))
+                o1 = std.simd.i16x16.sat_add(o1, std.simd.i16x16.load(res1, 4 * bx))
+            }
+            let ob0 = 2 * bx
+            std.simd.u8x16.store(s16_to_u8_vec(o0), mut dst[d0o .. d0o + dst_w], ob0)
+            std.simd.u8x16.store(s16_to_u8_vec(o1), mut dst[d1o .. d1o + dst_w], ob0)
+            bx += 8
+        }
+        while bx < right_edge {
+            scalar_block_2d_u8(p0, p1, bx, k0, k1, k2, k3, pa, base, w,
+                with_res, res0, res1, mut dst, d0o, d1o, dst_w)
+            bx += 4
+        }
+        scalar_block_2d_u8(p0, p1, right_edge, k0, k1, k2, k3, pa, base, w,
+            with_res, res0, res1, mut dst, d0o, d1o, dst_w)
+    }
+    0
+}
+
+/// 2D upscale of a plane in internal signed S8_7 format (S16 samples in byte buffers).
+priv fn upscale_2d_s16_run(
+    mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64,
+    w: u64, h: u64, k: [i16], pa: bool,
+) -> i32 {
+    if k.len() < 4 || w < 4 || h == 0 { return -1 }
+    let dst_w_bytes = 4 * w
+    let dst_h = 2 * h
+    if src_stride < 2 * w || dst_stride < dst_w_bytes { return -1 }
+    if src.len() < (h - 1) * src_stride + 2 * w { return -1 }
+    if dst.len() < (dst_h - 1) * dst_stride + dst_w_bytes { return -1 }
+    let k0 = k[0]
+    let k1 = k[1]
+    let k2 = k[2]
+    let k3 = k[3]
+    let p0: Vec<i16> = Vec.filled(w + 4, 0)
+    let p1: Vec<i16> = Vec.filled(w + 4, 0)
+    let right_edge = w - 4
+    for sy in 0..h {
+        let y0 = clamp_index(sy.to_i64() - 2, h) * src_stride
+        let y1 = clamp_index(sy.to_i64() - 1, h) * src_stride
+        let y2 = clamp_index(sy.to_i64(), h) * src_stride
+        let y3 = clamp_index(sy.to_i64() + 1, h) * src_stride
+        let y4 = clamp_index(sy.to_i64() + 2, h) * src_stride
+        let r0 = src[y0 .. y0 + 2 * w]
+        let r1 = src[y1 .. y1 + 2 * w]
+        let r2 = src[y2 .. y2 + 2 * w]
+        let r3 = src[y3 .. y3 + 2 * w]
+        let r4 = src[y4 .. y4 + 2 * w]
+        let x: u64 = 0
+        while x + 16 <= w {
+            let s0 = std.simd.i16x16.load(r0, 2 * x)
+            let s1 = std.simd.i16x16.load(r1, 2 * x)
+            let s2 = std.simd.i16x16.load(r2, 2 * x)
+            let s3 = std.simd.i16x16.load(r3, 2 * x)
+            let s4 = std.simd.i16x16.load(r4, 2 * x)
+            let (v0, v1) = vertical16(s0, s1, s2, s3, s4, k0, k1, k2, k3)
+            std.simd.i16x16.store_slice(v0, mut p0, 2 + x)
+            std.simd.i16x16.store_slice(v1, mut p1, 2 + x)
+            x += 16
+        }
+        while x < w {
+            let (v0, v1) = vertical_scalar(
+                std.bytes.load_i16_le(r0, 2 * x), std.bytes.load_i16_le(r1, 2 * x),
+                std.bytes.load_i16_le(r2, 2 * x), std.bytes.load_i16_le(r3, 2 * x),
+                std.bytes.load_i16_le(r4, 2 * x), k0, k1, k2, k3,
+            )
+            p0[2 + x] = v0
+            p1[2 + x] = v1
+            x += 1
+        }
+        p0[0] = p0[2]
+        p0[1] = p0[2]
+        p0[w + 2] = p0[w + 1]
+        p0[w + 3] = p0[w + 1]
+        p1[0] = p1[2]
+        p1[1] = p1[2]
+        p1[w + 2] = p1[w + 1]
+        p1[w + 3] = p1[w + 1]
+        let d0o = (2 * sy) * dst_stride
+        let d1o = (2 * sy + 1) * dst_stride
+        let bx: u64 = 0
+        while bx + 4 < right_edge {
+            let h0 = concat_i16x8(std.simd.i16x8.load_slice(p0, bx), std.simd.i16x8.load_slice(p0, bx + 4))
+            let h1 = concat_i16x8(std.simd.i16x8.load_slice(p1, bx), std.simd.i16x8.load_slice(p1, bx + 4))
+            let o0 = horizontal_filter16(h0, k0, k1, k2, k3)
+            let o1 = horizontal_filter16(h1, k0, k1, k2, k3)
+            if pa {
+                let b = std.simd.i32x8.widen_i16(std.simd.i16x8.load(r2, 2 * bx))
+                let (a0, a1) = apply_pa_2d(o0, o1, b)
+                o0 = a0
+                o1 = a1
+            }
+            std.simd.i16x16.store(o0, mut dst[d0o .. d0o + dst_w_bytes], 4 * bx)
+            std.simd.i16x16.store(o1, mut dst[d1o .. d1o + dst_w_bytes], 4 * bx)
+            bx += 8
+        }
+        while bx < right_edge {
+            scalar_block_2d_s16(p0, p1, bx, k0, k1, k2, k3, pa, r2, w,
+                mut dst, d0o, d1o, dst_w_bytes)
+            bx += 4
+        }
+        scalar_block_2d_s16(p0, p1, right_edge, k0, k1, k2, k3, pa, r2, w,
+            mut dst, d0o, d1o, dst_w_bytes)
+    }
+    0
+}
+
+/// One scalar-filtered 1D block, optional PA, U8 output.
+@inline
+@overflow(wrap)
+priv fn scalar_block_1d_u8(
+    p: [i16], bx: u64, k0: i16, k1: i16, k2: i16, k3: i16,
+    pa: bool, base: [i16], w: u64, mut d: [u8],
+) {
+    let a = horizontal_block_scalar(p, bx, k0, k1, k2, k3)
+    if pa {
+        for i in 0..4u64 {
+            let b = base[clamp_index((bx + i).to_i64(), w)].to_i32()
+            let m = (a[2 * i].to_i32() + a[2 * i + 1].to_i32() + 1) >> 1
+            let adj = b - m
+            a[2 * i] = sat16(a[2 * i].to_i32() + adj)
+            a[2 * i + 1] = sat16(a[2 * i + 1].to_i32() + adj)
+        }
+    }
+    for j in 0..8u64 { write_u8_scalar(a[j], mut d, 2 * bx + j) }
+}
+
+/// One scalar-filtered 1D block, optional PA, S16 output.
+@inline
+@overflow(wrap)
+priv fn scalar_block_1d_s16(
+    p: [i16], bx: u64, k0: i16, k1: i16, k2: i16, k3: i16,
+    pa: bool, base_row: [u8], w: u64, mut d: [u8],
+) {
+    let a = horizontal_block_scalar(p, bx, k0, k1, k2, k3)
+    if pa {
+        for i in 0..4u64 {
+            let col = clamp_index((bx + i).to_i64(), w)
+            let b = std.bytes.load_i16_le(base_row, 2 * col).to_i32()
+            let m = (a[2 * i].to_i32() + a[2 * i + 1].to_i32() + 1) >> 1
+            let adj = b - m
+            a[2 * i] = sat16(a[2 * i].to_i32() + adj)
+            a[2 * i + 1] = sat16(a[2 * i + 1].to_i32() + adj)
+        }
+    }
+    for j in 0..8u64 { write_s16_scalar(a[j], mut d, 4 * bx + 2 * j) }
+}
+
+/// 1D vertical-independently upscale of an 8-bit plane (horizontal 2x only).
+pub fn upscale_1d_u8(
+    mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64,
+    w: u64, h: u64, k: [i16], pa: bool,
+) -> i32 {
+    if k.len() < 4 || w < 4 || h == 0 { return -1 }
+    let dst_w = 2 * w
+    if src_stride < w || dst_stride < dst_w { return -1 }
+    if src.len() < (h - 1) * src_stride + w { return -1 }
+    if dst.len() < (h - 1) * dst_stride + dst_w { return -1 }
+    let k0 = k[0]
+    let k1 = k[1]
+    let k2 = k[2]
+    let k3 = k[3]
+    let p: Vec<i16> = Vec.filled(w + 4, 0)
+    let base: Vec<i16> = Vec.filled(if pa { w } else { 0 }, 0)
+    let right_edge = w - 4
+    for y in 0..h {
+        let off = y * src_stride
+        let row = src[off .. off + w]
+        build_padded_u8(row, mut p, w)
+        if pa { convert_base_row_u8(row, mut base, w) }
+        let d_off = y * dst_stride
+        let bx: u64 = 0
+        while bx + 4 < right_edge {
+            let h0 = concat_i16x8(std.simd.i16x8.load_slice(p, bx), std.simd.i16x8.load_slice(p, bx + 4))
+            let o = horizontal_filter16(h0, k0, k1, k2, k3)
+            if pa {
+                let b = std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(base, bx))
+                o = apply_pa_1d(o, b)
+            }
+            std.simd.u8x16.store(s16_to_u8_vec(o), mut dst[d_off .. d_off + dst_w], 2 * bx)
+            bx += 8
+        }
+        while bx < right_edge {
+            scalar_block_1d_u8(p, bx, k0, k1, k2, k3, pa, base, w, mut dst[d_off .. d_off + dst_w])
+            bx += 4
+        }
+        scalar_block_1d_u8(p, right_edge, k0, k1, k2, k3, pa, base, w, mut dst[d_off .. d_off + dst_w])
+    }
+    0
+}
+
+/// 1D upscale of a plane in internal S8_7 format.
+pub fn upscale_1d_s16(
+    mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64,
+    w: u64, h: u64, k: [i16], pa: bool,
+) -> i32 {
+    if k.len() < 4 || w < 4 || h == 0 { return -1 }
+    let dst_w_bytes = 4 * w
+    if src_stride < 2 * w || dst_stride < dst_w_bytes { return -1 }
+    if src.len() < (h - 1) * src_stride + 2 * w { return -1 }
+    if dst.len() < (h - 1) * dst_stride + dst_w_bytes { return -1 }
+    let k0 = k[0]
+    let k1 = k[1]
+    let k2 = k[2]
+    let k3 = k[3]
+    let p: Vec<i16> = Vec.filled(w + 4, 0)
+    let right_edge = w - 4
+    for y in 0..h {
+        let off = y * src_stride
+        let row = src[off .. off + 2 * w]
+        build_padded_s16(row, mut p, w)
+        let d_off = y * dst_stride
+        let bx: u64 = 0
+        while bx + 4 < right_edge {
+            let h0 = concat_i16x8(std.simd.i16x8.load_slice(p, bx), std.simd.i16x8.load_slice(p, bx + 4))
+            let o = horizontal_filter16(h0, k0, k1, k2, k3)
+            if pa {
+                let b = std.simd.i32x8.widen_i16(std.simd.i16x8.load(row, 2 * bx))
+                o = apply_pa_1d(o, b)
+            }
+            std.simd.i16x16.store(o, mut dst[d_off .. d_off + dst_w_bytes], 4 * bx)
+            bx += 8
+        }
+        while bx < right_edge {
+            scalar_block_1d_s16(p, bx, k0, k1, k2, k3, pa, row, w, mut dst[d_off .. d_off + dst_w_bytes])
+            bx += 4
+        }
+        scalar_block_1d_s16(p, right_edge, k0, k1, k2, k3, pa, row, w, mut dst[d_off .. d_off + dst_w_bytes])
+    }
+    0
+}
+
+/// 2D upscale of an 8-bit plane to an 8-bit plane (unenhanced direct path).
+pub fn upscale_2d_u8(
+    mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64,
+    w: u64, h: u64, k: [i16], pa: bool,
+) -> i32 {
+    upscale_2d_u8_run(mut dst, dst_stride, src, src_stride, w, h, k, pa, false, src[0 .. 0], 0)
+}
+
+/// LCEVC LOQ enhancement: upscale base U8 2D, add S16 residuals, output U8.
+pub fn enhance_plane_2d(
+    mut dst: [u8], dst_stride: u64, base: [u8], base_stride: u64,
+    res: [u8], res_stride: u64, w: u64, h: u64, k: [i16], pa: bool,
+) -> i32 {
+    upscale_2d_u8_run(mut dst, dst_stride, base, base_stride, w, h, k, pa, true, res, res_stride)
+}
+
+/// 2D upscale of a plane in internal S8_7 format.
+pub fn upscale_2d_s16(
+    mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64,
+    w: u64, h: u64, k: [i16], pa: bool,
+) -> i32 {
+    upscale_2d_s16_run(mut dst, dst_stride, src, src_stride, w, h, k, pa)
+}
+
+/// Converts a U8 plane to signed internal S8_7 format: `(x << 7) - 16384`.
+pub fn u8_to_s16_plane(
+    mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64, w: u64, h: u64,
+) -> i32 {
+    if w == 0 || h == 0 || src_stride < w || dst_stride < 2 * w { return -1 }
+    if src.len() < (h - 1) * src_stride + w || dst.len() < (h - 1) * dst_stride + 2 * w { return -1 }
+    for y in 0..h {
+        let so = y * src_stride
+        let dof = y * dst_stride
+        let row = src[so .. so + w]
+        let x: u64 = 0
+        while x + 16 <= w {
+            let v = u8x16_to_s16(std.simd.u8x16.load(row, x))
+            std.simd.i16x16.store(v, mut dst[dof .. dof + 2 * w], 2 * x)
+            x += 16
+        }
+        while x < w {
+            write_s16_scalar(u8_to_s16_scalar(row[x]), mut dst[dof .. dof + 2 * w], 2 * x)
+            x += 1
+        }
+    }
+    0
+}
+
+/// Converts a signed S8_7 plane to 8 bits: `((v + 64) >> 7) + 128`, clamped.
+pub fn s16_to_u8_plane(
+    mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64, w: u64, h: u64,
+) -> i32 {
+    if w == 0 || h == 0 || src_stride < 2 * w || dst_stride < w { return -1 }
+    if src.len() < (h - 1) * src_stride + 2 * w || dst.len() < (h - 1) * dst_stride + w { return -1 }
+    for y in 0..h {
+        let so = y * src_stride
+        let dof = y * dst_stride
+        let row = src[so .. so + 2 * w]
+        let x: u64 = 0
+        while x + 16 <= w {
+            let v = std.simd.i16x16.load(row, 2 * x)
+            std.simd.u8x16.store(s16_to_u8_vec(v), mut dst[dof .. dof + w], x)
+            x += 16
+        }
+        while x < w {
+            write_u8_scalar(std.bytes.load_i16_le(row, 2 * x), mut dst[dof .. dof + w], x)
+            x += 1
+        }
+    }
+    0
+}
+
+/// Adds a signed residual plane into an internal S8_7 plane in place, saturating to i16.
+pub fn add_s16_inplace(
+    mut plane: [u8], plane_stride: u64, res: [u8], res_stride: u64, w: u64, h: u64,
+) -> i32 {
+    if w == 0 || h == 0 || plane_stride < 2 * w || res_stride < 2 * w { return -1 }
+    if plane.len() < (h - 1) * plane_stride + 2 * w || res.len() < (h - 1) * res_stride + 2 * w { return -1 }
+    for y in 0..h {
+        let po = y * plane_stride
+        let ro = y * res_stride
+        let rrow = res[ro .. ro + 2 * w]
+        let x: u64 = 0
+        while x + 16 <= w {
+            let a = std.simd.i16x16.load(plane[po .. po + 2 * w], 2 * x)
+            let b = std.simd.i16x16.load(rrow, 2 * x)
+            std.simd.i16x16.store(std.simd.i16x16.sat_add(a, b), mut plane[po .. po + 2 * w], 2 * x)
+            x += 16
+        }
+        while x < w {
+            let a = std.bytes.load_i16_le(plane[po .. po + 2 * w], 2 * x)
+            let b = std.bytes.load_i16_le(rrow, 2 * x)
+            write_s16_scalar(sat16(a.to_i32() + b.to_i32()), mut plane[po .. po + 2 * w], 2 * x)
+            x += 1
+        }
+    }
+    0
+}
+
+/// Adds a signed residual plane to an internal S8_7 plane and converts the sum to U8.
+pub fn add_s16_to_u8(
+    mut dst: [u8], dst_stride: u64, base: [u8], base_stride: u64,
+    res: [u8], res_stride: u64, w: u64, h: u64,
+) -> i32 {
+    if w == 0 || h == 0 || base_stride < 2 * w || res_stride < 2 * w || dst_stride < w { return -1 }
+    if base.len() < (h - 1) * base_stride + 2 * w || res.len() < (h - 1) * res_stride + 2 * w { return -1 }
+    if dst.len() < (h - 1) * dst_stride + w { return -1 }
+    for y in 0..h {
+        let bo = y * base_stride
+        let ro = y * res_stride
+        let dof = y * dst_stride
+        let brow = base[bo .. bo + 2 * w]
+        let rrow = res[ro .. ro + 2 * w]
+        let x: u64 = 0
+        while x + 16 <= w {
+            let a = std.simd.i16x16.load(brow, 2 * x)
+            let b = std.simd.i16x16.load(rrow, 2 * x)
+            std.simd.u8x16.store(s16_to_u8_vec(std.simd.i16x16.sat_add(a, b)), mut dst[dof .. dof + w], x)
+            x += 16
+        }
+        while x < w {
+            let sum = std.bytes.load_i16_le(brow, 2 * x).to_i32() + std.bytes.load_i16_le(rrow, 2 * x).to_i32()
+            write_u8_scalar(sat16(sum), mut dst[dof .. dof + w], x)
+            x += 1
+        }
+    }
+    0
+}

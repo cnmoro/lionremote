@@ -1,0 +1,395 @@
+namespace lioncore
+
+@overflow(wrap)
+priv fn u8_at(x: u64, y: u64) -> u8 {
+    let v = x * 73 + y * 151 + x * y * 7 + 19
+    (v & 255).to_u8()
+}
+
+@overflow(wrap)
+priv fn s16_at(x: u64, y: u64) -> i16 {
+    let base = (u8_at(x, y).to_i32() << 7) - 16384
+    let off = ((x * 29 + y * 47) % 65).to_i32() - 32
+    (base + off).to_i16()
+}
+
+@overflow(wrap)
+priv fn fnv(h: u64, b: [u8]) -> u64 {
+    let acc = h
+    for i in 0..b.len() {
+        acc = (acc ^ b[i].to_u64()) * 1099511628211
+    }
+    acc
+}
+
+priv fn kernel_of(i: u64) -> [i16; 4] {
+    match i {
+        0 => KERNEL_NEAREST,
+        1 => KERNEL_LINEAR,
+        2 => KERNEL_CUBIC,
+        _ => KERNEL_MODIFIED_CUBIC,
+    }
+}
+
+priv fn make_u8_src(w: u64, h: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.filled(w * h, 0)
+    for y in 0..h { for x in 0..w { v[y * w + x] = u8_at(x, y) } }
+    v
+}
+
+priv fn make_s16_src(w: u64, h: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.filled(w * h * 2, 0)
+    for y in 0..h {
+        for x in 0..w {
+            std.bytes.store_u16_le_slice(mut v, (y * w + x) * 2, s16_at(x, y).to_u16())
+        }
+    }
+    v
+}
+
+priv fn hash_plane_rows(buf: [u8], stride: u64, row_bytes: u64, h: u64) -> u64 {
+    let acc: u64 = 1469598103934665603
+    for y in 0..h {
+        let off = y * stride
+        acc = fnv(acc, buf[off .. off + row_bytes])
+    }
+    acc
+}
+
+priv fn check_2d_u8(w: u64, h: u64, ki: u64, pa: bool, want: u64) {
+    let src = make_u8_src(w, h)
+    let dw = 2 * w
+    let dh = 2 * h
+    let dst: Vec<u8> = Vec.filled(dw * dh, 0)
+    assert upscale_2d_u8(mut dst, dw, src, w, w, h, kernel_of(ki), pa) == 0
+    assert hash_plane_rows(dst, dw, dw, dh) == want
+}
+
+priv fn check_2d_s16(w: u64, h: u64, ki: u64, pa: bool, want: u64) {
+    let src = make_s16_src(w, h)
+    let dw_bytes = 4 * w
+    let dh = 2 * h
+    let dst: Vec<u8> = Vec.filled(dw_bytes * dh, 0)
+    assert upscale_2d_s16(mut dst, dw_bytes, src, 2 * w, w, h, kernel_of(ki), pa) == 0
+    assert hash_plane_rows(dst, dw_bytes, dw_bytes, dh) == want
+}
+
+priv fn check_1d_u8(w: u64, h: u64, ki: u64, pa: bool, want: u64) {
+    let src = make_u8_src(w, h)
+    let dw = 2 * w
+    let dst: Vec<u8> = Vec.filled(dw * h, 0)
+    assert upscale_1d_u8(mut dst, dw, src, w, w, h, kernel_of(ki), pa) == 0
+    assert hash_plane_rows(dst, dw, dw, h) == want
+}
+
+priv fn check_1d_s16(w: u64, h: u64, ki: u64, pa: bool, want: u64) {
+    let src = make_s16_src(w, h)
+    let dw_bytes = 4 * w
+    let dst: Vec<u8> = Vec.filled(dw_bytes * h, 0)
+    assert upscale_1d_s16(mut dst, dw_bytes, src, 2 * w, w, h, kernel_of(ki), pa) == 0
+    assert hash_plane_rows(dst, dw_bytes, dw_bytes, h) == want
+}
+
+test "lcevc 2D upscale matches the reference kernel checksums" {
+    check_2d_u8(8, 4, 2, false, 0xfc29bbb836d7c213)
+    check_2d_u8(8, 4, 2, true, 0xd5f539b3ea611652)
+    check_2d_u8(4, 2, 0, false, 0xd1728ca9d078eb13)
+    check_2d_u8(5, 3, 0, true, 0x21c0dbfb0e4497ab)
+    check_2d_u8(10, 5, 1, false, 0x9d0bdf59c1518597)
+    check_2d_u8(16, 8, 3, true, 0x65eea367f8be7ae9)
+    check_2d_u8(24, 7, 1, false, 0xbfb033f54e44903f)
+    check_2d_u8(33, 5, 2, true, 0x4a9902c3118780f5)
+    check_2d_u8(64, 16, 2, false, 0x8a03d17009a0a706)
+    check_2d_u8(64, 16, 2, true, 0xc8df5c5b0c242636)
+    check_2d_u8(128, 9, 3, false, 0x27e9c1f54ff7ea44)
+    check_2d_u8(128, 9, 3, true, 0x90f6ae4a1b58d635)
+}
+
+test "lcevc 2D S16 upscale matches the reference kernel checksums" {
+    check_2d_s16(8, 4, 2, false, 0xe1b6fd42c1c38408)
+    check_2d_s16(16, 8, 2, true, 0x3eb0ecaf3b0166ba)
+    check_2d_s16(24, 7, 3, false, 0x32f27adfa6b2add4)
+    check_2d_s16(33, 5, 1, true, 0xe40add9ba5efbafc)
+    check_2d_s16(4, 2, 0, false, 0xeaaee00b9d3eb8eb)
+    check_2d_s16(5, 3, 0, true, 0x2cb45513e2545213)
+    check_2d_s16(64, 16, 2, false, 0x086c7f8fdcd40f51)
+    check_2d_s16(64, 16, 2, true, 0xdbdde4a009af2a6c)
+    check_2d_s16(128, 9, 3, false, 0x8e9d6df165b2ae09)
+    check_2d_s16(128, 9, 3, true, 0x508df455baabb670)
+}
+
+test "lcevc 1D upscale matches the reference kernel checksums" {
+    check_1d_u8(8, 4, 1, false, 0x9313e25185d6951e)
+    check_1d_u8(32, 9, 2, true, 0xedf0862818593699)
+    check_1d_u8(4, 2, 0, false, 0x129cb87c52b1751b)
+    check_1d_u8(6, 2, 0, true, 0xabb0da7ffd87fc51)
+    check_1d_u8(24, 7, 3, false, 0x9f1114eb94ccb480)
+    check_1d_u8(64, 16, 2, false, 0x67e3db8221eb98ff)
+    check_1d_u8(128, 9, 2, true, 0xd1e164f35d684cde)
+    check_1d_s16(16, 8, 2, false, 0xccb095c88a31738f)
+    check_1d_s16(24, 7, 3, true, 0xd714efcd7f961024)
+    check_1d_s16(33, 5, 1, false, 0xad1ee33ad7a91c93)
+    check_1d_s16(64, 16, 2, false, 0x30e2ecde01a9fcb7)
+    check_1d_s16(128, 9, 2, true, 0xf3ace93662000404)
+}
+
+test "lcevc conversions and residual add match reference checksums" {
+    let w = 33
+    let h = 5
+    let src = make_u8_src(w, h)
+    let s16: Vec<u8> = Vec.filled(w * 2 * h, 0)
+    assert u8_to_s16_plane(mut s16, 2 * w, src, w, w, h) == 0
+    assert hash_plane_rows(s16, 2 * w, 2 * w, h) == 0x94d86495aec2fed2
+    let back: Vec<u8> = Vec.filled(w * h, 0)
+    assert s16_to_u8_plane(mut back, w, s16, 2 * w, w, h) == 0
+    assert hash_plane_rows(back, w, w, h) == 0x1276151cbd298af0
+    let res: Vec<u8> = Vec.filled(w * 2 * h, 0)
+    for y in 0..h {
+        for x in 0..w {
+            std.bytes.store_u16_le_slice(mut res, (y * w + x) * 2, s16_at(x + 3, y + 1).to_u16())
+        }
+    }
+    let added: Vec<u8> = Vec.filled(w * h, 0)
+    assert add_s16_to_u8(mut added, w, s16, 2 * w, res, 2 * w, w, h) == 0
+    assert hash_plane_rows(added, w, w, h) == 0xf0511846f7df1fed
+}
+
+// --- Independent scalar oracle for randomized checks ------------------------------------
+
+priv fn o_clamp(x: i64, n: u64) -> u64 {
+    if x < 0 { 0 } else if x >= n.to_i64() { n - 1 } else { x.to_u64() }
+}
+
+@overflow(wrap)
+priv fn o_rshift(acc: i64) -> i16 {
+    let t = (acc + 8192) >> 14
+    if t < -16384 { -16384i16 } else if t > 16383 { 16383i16 } else { t.to_i16() }
+}
+
+@overflow(wrap)
+priv fn o_sat16(v: i32) -> i16 {
+    if v < -32768 { -32768i16 } else if v > 32767 { 32767i16 } else { v.to_i16() }
+}
+
+@overflow(wrap)
+priv fn o_to_u8(v: i16) -> u8 {
+    let t = ((v.to_i32() + 64) >> 7) + 128
+    if t < 0 { 0u8 } else if t > 255 { 255u8 } else { t.to_u8() }
+}
+
+priv fn oracle_2d_u8(src: [u8], w: u64, h: u64, ks: [i16], pa: bool) -> Vec<u8> {
+    let k0 = ks[0]
+    let k1 = ks[1]
+    let k2 = ks[2]
+    let k3 = ks[3]
+    let dst: Vec<u8> = Vec.filled(2 * w * 2 * h, 0)
+    let right = if w >= 4 { w - 4 } else { 0 }
+    for sy in 0..h {
+        let rows: [u64; 5] = [
+            o_clamp(sy.to_i64() - 2, h), o_clamp(sy.to_i64() - 1, h), o_clamp(sy.to_i64(), h),
+            o_clamp(sy.to_i64() + 1, h), o_clamp(sy.to_i64() + 2, h),
+        ]
+        let src_x: u64 = 0
+        while src_x <= w {
+            let bx = if src_x >= right { right } else { src_x }
+            let v0: [i16; 8] = [0; 8]
+            let v1: [i16; 8] = [0; 8]
+            for i in 0..8u64 {
+                let c = o_clamp((bx.to_i64() - 2) + i.to_i64(), w)
+                let s: [i32; 5] = [
+                    ((src[rows[0] * w + c].to_i32() << 7) - 16384),
+                    ((src[rows[1] * w + c].to_i32() << 7) - 16384),
+                    ((src[rows[2] * w + c].to_i32() << 7) - 16384),
+                    ((src[rows[3] * w + c].to_i32() << 7) - 16384),
+                    ((src[rows[4] * w + c].to_i32() << 7) - 16384),
+                ]
+                let a0 = s[0].to_i64() * k3.to_i64() + s[1].to_i64() * k2.to_i64()
+                    + s[2].to_i64() * k1.to_i64() + s[3].to_i64() * k0.to_i64()
+                let a1 = s[1].to_i64() * k0.to_i64() + s[2].to_i64() * k1.to_i64()
+                    + s[3].to_i64() * k2.to_i64() + s[4].to_i64() * k3.to_i64()
+                v0[i] = o_rshift(a0)
+                v1[i] = o_rshift(a1)
+            }
+            let r0: [i16; 8] = [0; 8]
+            let r1: [i16; 8] = [0; 8]
+            for i in 0..4u64 {
+                let e0 = v0[i].to_i64() * k3.to_i64() + v0[i + 1].to_i64() * k2.to_i64()
+                    + v0[i + 2].to_i64() * k1.to_i64() + v0[i + 3].to_i64() * k0.to_i64()
+                let o0 = v0[i + 1].to_i64() * k0.to_i64() + v0[i + 2].to_i64() * k1.to_i64()
+                    + v0[i + 3].to_i64() * k2.to_i64() + v0[i + 4].to_i64() * k3.to_i64()
+                let e1 = v1[i].to_i64() * k3.to_i64() + v1[i + 1].to_i64() * k2.to_i64()
+                    + v1[i + 2].to_i64() * k1.to_i64() + v1[i + 3].to_i64() * k0.to_i64()
+                let o1 = v1[i + 1].to_i64() * k0.to_i64() + v1[i + 2].to_i64() * k1.to_i64()
+                    + v1[i + 3].to_i64() * k2.to_i64() + v1[i + 4].to_i64() * k3.to_i64()
+                r0[2 * i] = o_rshift(e0)
+                r0[2 * i + 1] = o_rshift(o0)
+                r1[2 * i] = o_rshift(e1)
+                r1[2 * i + 1] = o_rshift(o1)
+            }
+            if pa {
+                for i in 0..4u64 {
+                    let col = o_clamp((bx + i).to_i64(), w)
+                    let b = (src[rows[2] * w + col].to_i32() << 7) - 16384
+                    let mean = (r0[2 * i].to_i32() + r0[2 * i + 1].to_i32()
+                        + r1[2 * i].to_i32() + r1[2 * i + 1].to_i32() + 2) >> 2
+                    let adj = b - mean
+                    r0[2 * i] = o_sat16(r0[2 * i].to_i32() + adj)
+                    r0[2 * i + 1] = o_sat16(r0[2 * i + 1].to_i32() + adj)
+                    r1[2 * i] = o_sat16(r1[2 * i].to_i32() + adj)
+                    r1[2 * i + 1] = o_sat16(r1[2 * i + 1].to_i32() + adj)
+                }
+            }
+            let dx = 2 * bx
+            for j in 0..8u64 {
+                dst[(2 * sy) * 2 * w + dx + j] = o_to_u8(r0[j])
+                dst[(2 * sy + 1) * 2 * w + dx + j] = o_to_u8(r1[j])
+            }
+            src_x += 4
+        }
+    }
+    dst
+}
+
+priv fn oracle_2d_s16(src: [u8], w: u64, h: u64, ks: [i16], pa: bool) -> Vec<u8> {
+    let k0 = ks[0]
+    let k1 = ks[1]
+    let k2 = ks[2]
+    let k3 = ks[3]
+    let dw = 2 * w
+    let dst: Vec<u8> = Vec.filled(4 * w * 2 * h, 0)
+    let right = if w >= 4 { w - 4 } else { 0 }
+    for sy in 0..h {
+        let rows: [u64; 5] = [
+            o_clamp(sy.to_i64() - 2, h), o_clamp(sy.to_i64() - 1, h), o_clamp(sy.to_i64(), h),
+            o_clamp(sy.to_i64() + 1, h), o_clamp(sy.to_i64() + 2, h),
+        ]
+        let src_x: u64 = 0
+        while src_x <= w {
+            let bx = if src_x >= right { right } else { src_x }
+            let v0: [i16; 8] = [0; 8]
+            let v1: [i16; 8] = [0; 8]
+            for i in 0..8u64 {
+                let c = o_clamp((bx.to_i64() - 2) + i.to_i64(), w)
+                let s: [i32; 5] = [
+                    std.bytes.load_i16_le(src, (rows[0] * 2 * w + 2 * c)).to_i32(),
+                    std.bytes.load_i16_le(src, (rows[1] * 2 * w + 2 * c)).to_i32(),
+                    std.bytes.load_i16_le(src, (rows[2] * 2 * w + 2 * c)).to_i32(),
+                    std.bytes.load_i16_le(src, (rows[3] * 2 * w + 2 * c)).to_i32(),
+                    std.bytes.load_i16_le(src, (rows[4] * 2 * w + 2 * c)).to_i32(),
+                ]
+                let a0 = s[0].to_i64() * k3.to_i64() + s[1].to_i64() * k2.to_i64()
+                    + s[2].to_i64() * k1.to_i64() + s[3].to_i64() * k0.to_i64()
+                let a1 = s[1].to_i64() * k0.to_i64() + s[2].to_i64() * k1.to_i64()
+                    + s[3].to_i64() * k2.to_i64() + s[4].to_i64() * k3.to_i64()
+                v0[i] = o_rshift(a0)
+                v1[i] = o_rshift(a1)
+            }
+            let r0: [i16; 8] = [0; 8]
+            let r1: [i16; 8] = [0; 8]
+            for i in 0..4u64 {
+                let e0 = v0[i].to_i64() * k3.to_i64() + v0[i + 1].to_i64() * k2.to_i64()
+                    + v0[i + 2].to_i64() * k1.to_i64() + v0[i + 3].to_i64() * k0.to_i64()
+                let o0 = v0[i + 1].to_i64() * k0.to_i64() + v0[i + 2].to_i64() * k1.to_i64()
+                    + v0[i + 3].to_i64() * k2.to_i64() + v0[i + 4].to_i64() * k3.to_i64()
+                let e1 = v1[i].to_i64() * k3.to_i64() + v1[i + 1].to_i64() * k2.to_i64()
+                    + v1[i + 2].to_i64() * k1.to_i64() + v1[i + 3].to_i64() * k0.to_i64()
+                let o1 = v1[i + 1].to_i64() * k0.to_i64() + v1[i + 2].to_i64() * k1.to_i64()
+                    + v1[i + 3].to_i64() * k2.to_i64() + v1[i + 4].to_i64() * k3.to_i64()
+                r0[2 * i] = o_rshift(e0)
+                r0[2 * i + 1] = o_rshift(o0)
+                r1[2 * i] = o_rshift(e1)
+                r1[2 * i + 1] = o_rshift(o1)
+            }
+            if pa {
+                for i in 0..4u64 {
+                    let col = o_clamp((bx + i).to_i64(), w)
+                    let b = std.bytes.load_i16_le(src, rows[2] * 2 * w + 2 * col).to_i32()
+                    let mean = (r0[2 * i].to_i32() + r0[2 * i + 1].to_i32()
+                        + r1[2 * i].to_i32() + r1[2 * i + 1].to_i32() + 2) >> 2
+                    let adj = b - mean
+                    r0[2 * i] = o_sat16(r0[2 * i].to_i32() + adj)
+                    r0[2 * i + 1] = o_sat16(r0[2 * i + 1].to_i32() + adj)
+                    r1[2 * i] = o_sat16(r1[2 * i].to_i32() + adj)
+                    r1[2 * i + 1] = o_sat16(r1[2 * i + 1].to_i32() + adj)
+                }
+            }
+            let dx = 2 * bx
+            for j in 0..8u64 {
+                std.bytes.store_u16_le_slice(mut dst, (((2 * sy) * dw + dx + j) * 2), r0[j].to_u16())
+                std.bytes.store_u16_le_slice(mut dst, (((2 * sy + 1) * dw + dx + j) * 2), r1[j].to_u16())
+            }
+            src_x += 4
+        }
+    }
+    dst
+}
+
+test "lcevc upscale agrees with the scalar oracle on random planes" (seed: u64, mut t: std.Tape) {
+    for _case in 0..8u64 {
+        let w = 4 + t.pick(29)
+        let h = 1 + t.pick(6)
+        let ki = t.pick(4)
+        let pa = (t.pick(2)) == 1
+        let ks = kernel_of(ki)
+        let src_u8 = make_u8_src(w, h)
+        let want_u8 = oracle_2d_u8(src_u8, w, h, ks, pa)
+        let got_u8: Vec<u8> = Vec.filled(2 * w * 2 * h, 0)
+        assert upscale_2d_u8(mut got_u8, 2 * w, src_u8, w, w, h, ks, pa) == 0
+        assert got_u8.len() == want_u8.len()
+        for i in 0..got_u8.len() { assert got_u8[i] == want_u8[i] }
+        let src_s16 = make_s16_src(w, h)
+        let want_s16 = oracle_2d_s16(src_s16, w, h, ks, pa)
+        let got_s16: Vec<u8> = Vec.filled(4 * w * 2 * h, 0)
+        assert upscale_2d_s16(mut got_s16, 4 * w, src_s16, 2 * w, w, h, ks, pa) == 0
+        for i in 0..got_s16.len() { assert got_s16[i] == want_s16[i] }
+    }
+}
+
+test "lcevc fused enhance equals the separate stages" (seed: u64, mut t: std.Tape) {
+    for _case in 0..6u64 {
+        let w = 4 + t.pick(20)
+        let h = 1 + t.pick(5)
+        let pa = (t.pick(2)) == 1
+        let ks = kernel_of(t.pick(4))
+        let base = make_u8_src(w, h)
+        let res = make_s16_src(2 * w, 2 * h)
+        let fused: Vec<u8> = Vec.filled(4 * w * 2 * h, 0)
+        assert enhance_plane_2d(mut fused, 2 * w, base, w, res, 4 * w, w, h, ks, pa) == 0
+        let mid: Vec<u8> = Vec.filled(4 * w * 2 * h, 0)
+        assert u8_to_s16_plane(mut mid, 4 * w, base, w, w, h) == 0
+        let up: Vec<u8> = Vec.filled(4 * w * 2 * h, 0)
+        assert upscale_2d_s16(mut up, 4 * w, mid, 4 * w, w, h, ks, pa) == 0
+        let out: Vec<u8> = Vec.filled(4 * w * 2 * h, 0)
+        assert add_s16_to_u8(mut out, 2 * w, up, 4 * w, res, 4 * w, 2 * w, 2 * h) == 0
+        for i in 0..fused.len() { assert fused[i] == out[i] }
+    }
+}
+
+test "lcevc residual add saturates and conversions round-trip" {
+    let plane: Vec<u8> = Vec.filled(4, 0)
+    let res: Vec<u8> = Vec.filled(4, 0)
+    std.bytes.store_u16_le_slice(mut plane, 0, (-20000i16).to_u16())
+    std.bytes.store_u16_le_slice(mut plane, 2, 20000u16)
+    std.bytes.store_u16_le_slice(mut res, 0, (-20000i16).to_u16())
+    std.bytes.store_u16_le_slice(mut res, 2, 20000u16)
+    assert add_s16_inplace(mut plane, 4, res, 4, 2, 1) == 0
+    assert std.bytes.load_i16_le(plane, 0) == -32768
+    assert std.bytes.load_i16_le(plane, 2) == 32767
+    let px: Vec<u8> = [0u8, 1, 127, 128, 200, 255]
+    let wide: Vec<u8> = Vec.filled(12, 0)
+    let back: Vec<u8> = Vec.filled(6, 0)
+    assert u8_to_s16_plane(mut wide, 12, px, 6, 6, 1) == 0
+    assert s16_to_u8_plane(mut back, 6, wide, 12, 6, 1) == 0
+    for i in 0..6u64 { assert back[i] == px[i] }
+}
+
+test "lcevc rejects invalid geometry" {
+    let dst: Vec<u8> = Vec.filled(64, 0)
+    let src: Vec<u8> = Vec.filled(64, 0)
+    assert upscale_2d_u8(mut dst, 8, src, 4, 3, 2, KERNEL_CUBIC, false) == -1
+    assert upscale_2d_u8(mut dst, 7, src, 4, 4, 2, KERNEL_CUBIC, false) == -1
+    assert upscale_2d_s16(mut dst, 16, src, 6, 4, 2, KERNEL_CUBIC, false) == -1
+    let k: [i16; 3] = [0, 1, 2]
+    assert upscale_2d_u8(mut dst, 16, src, 4, 4, 2, k, false) == -1
+    assert add_s16_inplace(mut dst, 4, src, 4, 2, 0) == -1
+}
