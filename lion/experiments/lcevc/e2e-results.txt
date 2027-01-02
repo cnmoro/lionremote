@@ -57,16 +57,21 @@ H.264-only 1080p decode (5.65 ms/frame), still far inside a 16.7 ms/frame 60 fps
 faster than slow-preset 1080p decode (7.78 ms/frame).
 
 Server encode CPU (libx264, LionRemote-like: superfast, zerolatency, bframes=0, ref=1,
-slices=4, CRF 23, 10-frame clip, multithreaded CPU time from ffmpeg -benchmark)
+slices=4, CRF 23, 30-frame repeat, single-thread x264 threads=1, /usr/bin/time CPU)
 --------------------------------------------------------------------------------
-H.264 1080p encode: ~0.237 s CPU per 10 frames -> ~24 ms CPU/frame
-H.264 960x540 base encode: ~0.044 s CPU per 10 frames -> ~4.4 ms CPU/frame
-=> base encode is ~5x cheaper. LCEVC enhancement encoding cost could not be measured:
-   there is no open-source LCEVC encoder (the V-Nova lcevc_h264 FFmpeg plugin used to make
-   the test assets is proprietary and not in the decoder repos). Total server cost therefore
-   depends on the LCEVC encoder, which is still short of the V-Nova-claimed low complexity.
+H.264 1080p encode: ~0.53 s CPU / 30 frames -> ~17.7 ms CPU/frame
+H.264 960x540 base encode: ~0.15 s CPU / 30 frames -> ~5.0 ms CPU/frame
+=> base encode is ~3.5x cheaper single-threaded (the earlier 10-frame ffmpeg-benchmark
+   run reported 24 vs 4.4 ms including thread/startup overhead).
 
-Summary
+LCEVC enhancement encode CPU is now measured with the open LTM reference encoder
+(commit 452a9869, base supplied, temporal disabled, priority map off, 10-frame clip):
+  ~1.69 s wall / ~1.67 s CPU per 10 frames -> ~167 ms CPU/frame single-threaded.
+  Total LCEVC+LTM encode ~172 ms/frame, ~9.7x the 1080p H.264-only cost.
+  This is the reference LTM test model, not V-Nova's proprietary production encoder.
+See ../rd/README.md for the fair source-based RD, encode and decode measurements.
+
+Summary (conformance-asset measurements above)
 -------
 - Viewer CPU: roughly a wash; slightly better with reference LCEVCdec (5.44 vs 5.65 ms/frame),
   slightly worse with the experimental Blood pixel kernels (~6.2 ms/frame estimated).
@@ -75,3 +80,25 @@ Summary
   model; H.264-only at the same bitrate is ~40.6-42.5 dB from that model. This is indicative
   but biased (model is LCEVC's own LTM output); a fair RD claim needs the original source or
   an LCEVC encoder to make matching streams.
+
+Update: fair source-based measurements with real LTM-encoded streams
+--------------------------------------------------------------------
+See ../rd/README.md and ../rd/*.csv. Summary on the first 10 frames of official Cactus
+1920x1080@50 (LTM pads to 1920x1088; PSNR on active 1080p):
+- LCEVC+LTM (base x264 medium, 63-point SW2/base sweep) vs H.264 lion-like superfast:
+  matched-quality total bitrate is 1.41 vs 2.49 Mbps at YUV 30 dB, 3.04 vs 3.86 at 32 dB,
+  6.97 vs 6.56 at 34 dB, 11.25 vs 8.96 at 35 dB.
+  BD-rate LCEVC relative to lion-like: -16.2% Y / -17.0% YUV over the overlap
+  (29.16..35.83 YUV); vs x264 medium: +9.1% YUV overall (-17.2% below 32 dB, +33.9% above 32 dB).
+- Matched ~5.7 Mbps decode/quality point:
+  LCEVC stream 5.733 Mbps -> Y 31.82 / YUV 32.97, 5.02 ms/frame decode (best 4.69);
+  H.264-only lion-like 5.67 Mbps -> Y 32.40 / YUV 33.58, 4.43 ms/frame (best 4.29);
+  H.264-only medium 5.95 Mbps -> Y 33.50 / YUV 34.65, 6.10 ms/frame (best 5.83).
+- Server encode CPU: LTM enhancement ~167 ms/frame (single-thread) + base ~5 ms/frame,
+  ~9.7x the 17.7 ms/frame 1080p lion-like H.264 encode.
+- Caveats: LTM reference encoder is not V-Nova's production encoder; temporal prediction was
+  disabled because LCEVCdec 3.3.9 rejected some temporal-on LTM streams (invalid temporal_run);
+  LTM default priority map destroys luma quality and was disabled (mode_0_0).
+- Blood kernel optimizations cut the full 1080p enhancement frame from 2.254 to ~1.56 ms
+  (v3) and 2.985 to ~2.40 ms (v2); 2D U8 upscale is 0.63 vs 0.56 ms reference AVX2,
+  2D S16 0.48 vs 0.39 ms, all upscaling kernels beat reference SSE4.1.

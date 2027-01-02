@@ -82,13 +82,13 @@ priv fn clamp_index(i: i64, n: u64) -> u64 {
     if i < 0 { 0 } else if i >= n.to_i64() { n - 1 } else { i.to_u64() }
 }
 
-@inline
+@inline(always)
 @overflow(wrap)
 priv fn pair16(a: i16, b: i16) -> simd<i16, 16> {
     std.simd.i16x16.from_array([a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b])
 }
 
-@inline
+@inline(always)
 @overflow(wrap)
 priv fn concat_i16x8(lo: simd<i16, 8>, hi: simd<i16, 8>) -> simd<i16, 16> {
     let a = lo.to_array()
@@ -99,7 +99,7 @@ priv fn concat_i16x8(lo: simd<i16, 8>, hi: simd<i16, 8>) -> simd<i16, 16> {
     ])
 }
 
-@inline
+@inline(always)
 @overflow(wrap)
 priv fn zip16_lo(a: simd<i16, 16>, b: simd<i16, 16>) -> simd<i16, 16> {
     let x = a.to_array()
@@ -110,7 +110,7 @@ priv fn zip16_lo(a: simd<i16, 16>, b: simd<i16, 16>) -> simd<i16, 16> {
     ])
 }
 
-@inline
+@inline(always)
 @overflow(wrap)
 priv fn zip16_hi(a: simd<i16, 16>, b: simd<i16, 16>) -> simd<i16, 16> {
     let x = a.to_array()
@@ -121,13 +121,13 @@ priv fn zip16_hi(a: simd<i16, 16>, b: simd<i16, 16>) -> simd<i16, 16> {
     ])
 }
 
-@inline
+@inline(always)
 @overflow(wrap)
 priv fn u8x16_to_s16(v: simd<u8, 16>) -> simd<i16, 16> {
     (std.simd.i16x16.widen_u8(v) << std.simd.i16x16.splat(7)) - std.simd.i16x16.splat(16384)
 }
 
-@inline
+@inline(always)
 @overflow(wrap)
 priv fn s16_to_u8_vec(v: simd<i16, 16>) -> simd<u8, 16> {
     let t = (std.simd.i16x16.sat_add(v, std.simd.i16x16.splat(64)) >> std.simd.i16x16.splat(7))
@@ -139,7 +139,7 @@ priv fn s16_to_u8_vec(v: simd<i16, 16>) -> simd<u8, 16> {
 }
 
 /// Rounds two interleaved 16-column halves to clamped S16 and restores column order.
-@inline
+@inline(always)
 @overflow(wrap)
 priv fn finalize_pair(lo: simd<i32, 8>, hi: simd<i32, 8>) -> simd<i16, 16> {
     let r = std.simd.i32x8.splat(8192)
@@ -152,31 +152,29 @@ priv fn finalize_pair(lo: simd<i32, 8>, hi: simd<i32, 8>) -> simd<i16, 16> {
 }
 
 /// Vertical 4-tap filter over 16 columns, producing the even and odd output rows.
-@inline
+/// `p32 = (k3,k2)` and `p10 = (k1,k0)` are prebuilt outside the row loop.
+@inline(always)
 @overflow(wrap)
 priv fn vertical16(s0: simd<i16, 16>, s1: simd<i16, 16>, s2: simd<i16, 16>,
-    s3: simd<i16, 16>, s4: simd<i16, 16>, k0: i16, k1: i16, k2: i16, k3: i16) -> (simd<i16, 16>, simd<i16, 16>) {
-    let p32 = pair16(k3, k2)
-    let p10 = pair16(k1, k0)
-    let p01 = pair16(k0, k1)
-    let p23 = pair16(k2, k3)
+    s3: simd<i16, 16>, s4: simd<i16, 16>,
+    p32: simd<i16, 16>, p10: simd<i16, 16>) -> (simd<i16, 16>, simd<i16, 16>) {
     let a_lo = std.simd.i16x16.madd(zip16_lo(s0, s1), p32)
         + std.simd.i16x16.madd(zip16_lo(s2, s3), p10)
     let a_hi = std.simd.i16x16.madd(zip16_hi(s0, s1), p32)
         + std.simd.i16x16.madd(zip16_hi(s2, s3), p10)
-    let b_lo = std.simd.i16x16.madd(zip16_lo(s1, s2), p01)
-        + std.simd.i16x16.madd(zip16_lo(s3, s4), p23)
-    let b_hi = std.simd.i16x16.madd(zip16_hi(s1, s2), p01)
-        + std.simd.i16x16.madd(zip16_hi(s3, s4), p23)
+    let b_lo = std.simd.i16x16.madd(zip16_lo(s2, s1), p10)
+        + std.simd.i16x16.madd(zip16_lo(s4, s3), p32)
+    let b_hi = std.simd.i16x16.madd(zip16_hi(s2, s1), p10)
+        + std.simd.i16x16.madd(zip16_hi(s4, s3), p32)
     (finalize_pair(a_lo, a_hi), finalize_pair(b_lo, b_hi))
 }
 
 /// Horizontal 4-tap filter over two adjacent 4-source blocks, one in each 128-bit lane.
-@inline
+/// `k01 = (k0,k1)` and `k23 = (k2,k3)` are prebuilt outside the row loop.
+@inline(always)
 @overflow(wrap)
-priv fn horizontal_filter16(h: simd<i16, 16>, k0: i16, k1: i16, k2: i16, k3: i16) -> simd<i16, 16> {
-    let k01 = pair16(k0, k1)
-    let k23 = pair16(k2, k3)
+priv fn horizontal_filter16(h: simd<i16, 16>,
+    k01: simd<i16, 16>, k23: simd<i16, 16>) -> simd<i16, 16> {
     let hb = h.to_u8_bits()
     let odd01 = std.simd.i16x16.from_u8_bits(std.simd.u8x32.swizzle(hb, std.simd.u8x32.from_array(P_ODD01)))
     let odd23 = std.simd.i16x16.from_u8_bits(std.simd.u8x32.swizzle(hb, std.simd.u8x32.from_array(P_ODD23)))
@@ -192,7 +190,7 @@ priv fn horizontal_filter16(h: simd<i16, 16>, k0: i16, k1: i16, k2: i16, k3: i16
     std.simd.i16x16.from_u8_bits(packed.to_u8_bits())
 }
 
-@inline
+@inline(always)
 @overflow(wrap)
 priv fn dup_pair_i16(v: simd<i32, 8>) -> simd<i16, 16> {
     let sw = std.simd.u8x32.swizzle(v.to_u8_bits(), std.simd.u8x32.from_array(P_DUP_PAIR))
@@ -200,7 +198,7 @@ priv fn dup_pair_i16(v: simd<i32, 8>) -> simd<i16, 16> {
 }
 
 /// Predicted average for two output rows sharing the same eight base pixels.
-@inline
+@inline(always)
 @overflow(wrap)
 priv fn apply_pa_2d(out0: simd<i16, 16>, out1: simd<i16, 16>, base: simd<i32, 8>) -> (simd<i16, 16>, simd<i16, 16>) {
     let ones = std.simd.i16x16.splat(1)
@@ -212,7 +210,7 @@ priv fn apply_pa_2d(out0: simd<i16, 16>, out1: simd<i16, 16>, base: simd<i32, 8>
 }
 
 /// Predicted average for one 1D-filtered output row.
-@inline
+@inline(always)
 @overflow(wrap)
 priv fn apply_pa_1d(out: simd<i16, 16>, base: simd<i32, 8>) -> simd<i16, 16> {
     let sum = std.simd.i16x16.madd(out, std.simd.i16x16.splat(1))
@@ -255,12 +253,15 @@ priv fn horizontal_block_scalar(p: [i16], bx: u64, k0: i16, k1: i16, k2: i16, k3
 }
 
 /// Builds a padded horizontal row (`w + 4` samples) from an interior row of `w` S16 samples.
+@inline(always)
+@overflow(wrap)
 priv fn build_padded_u8(src_row: [u8], mut padded: [i16], w: u64) {
-    let x: u64 = 0
-    while x + 16 <= w {
+    let blocks = w / 16
+    for i in 0..blocks {
+        let x = 16 * i
         std.simd.i16x16.store_slice(u8x16_to_s16(std.simd.u8x16.load(src_row, x)), mut padded, 2 + x)
-        x += 16
     }
+    let x = 16 * blocks
     while x < w {
         padded[2 + x] = u8_to_s16_scalar(src_row[x])
         x += 1
@@ -288,12 +289,15 @@ priv fn build_padded_s16(src_row: [u8], mut padded: [i16], w: u64) {
 }
 
 /// Converts a row of U8 samples into S8_7 into `base` (used by predicted average).
+@inline(always)
+@overflow(wrap)
 priv fn convert_base_row_u8(src_row: [u8], mut base: [i16], w: u64) {
-    let x: u64 = 0
-    while x + 16 <= w {
+    let blocks = w / 16
+    for i in 0..blocks {
+        let x = 16 * i
         std.simd.i16x16.store_slice(u8x16_to_s16(std.simd.u8x16.load(src_row, x)), mut base, x)
-        x += 16
     }
+    let x = 16 * blocks
     while x < w {
         base[x] = u8_to_s16_scalar(src_row[x])
         x += 1
@@ -380,6 +384,108 @@ priv fn scalar_block_2d_s16(
     }
 }
 
+/// Horizontal vector loop for one row pair of the 2D U8 path.
+@inline(always)
+@overflow(wrap)
+priv fn horiz_loop_u8(
+    mut dst: [u8], dst1_off: u64,
+    p0v: [i16], p1v: [i16], basev: [i16],
+    res0v: [u8], res1v: [u8],
+    w: u64, pa: bool, with_res: bool,
+    k01: simd<i16, 16>, k23: simd<i16, 16>,
+) {
+    let nblocks = if w >= 16 { w / 8 - 1 } else { 0 }
+    for bi in 0..nblocks {
+        let bx = 8 * bi
+        let h0 = concat_i16x8(std.simd.i16x8.load_slice(p0v, bx), std.simd.i16x8.load_slice(p0v, bx + 4))
+        let h1 = concat_i16x8(std.simd.i16x8.load_slice(p1v, bx), std.simd.i16x8.load_slice(p1v, bx + 4))
+        let o0 = horizontal_filter16(h0, k01, k23)
+        let o1 = horizontal_filter16(h1, k01, k23)
+        if pa {
+            let b = std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(basev, bx))
+            let (a0, a1) = apply_pa_2d(o0, o1, b)
+            o0 = a0
+            o1 = a1
+        }
+        if with_res {
+            o0 = std.simd.i16x16.sat_add(o0, std.simd.i16x16.load(res0v, 4 * bx))
+            o1 = std.simd.i16x16.sat_add(o1, std.simd.i16x16.load(res1v, 4 * bx))
+        }
+        let ob0 = 2 * bx
+        std.simd.u8x16.store(s16_to_u8_vec(o0), mut dst, ob0)
+        std.simd.u8x16.store(s16_to_u8_vec(o1), mut dst, dst1_off + ob0)
+    }
+}
+
+/// Horizontal vector loop for one row pair of the 2D S16 path.
+@inline(always)
+@overflow(wrap)
+priv fn horiz_loop_s16(
+    mut dst: [u8], dst1_off: u64,
+    p0v: [i16], p1v: [i16], base_row: [u8],
+    w: u64, pa: bool,
+    k01: simd<i16, 16>, k23: simd<i16, 16>,
+) {
+    let nblocks = if w >= 16 { w / 8 - 1 } else { 0 }
+    for bi in 0..nblocks {
+        let bx = 8 * bi
+        let h0 = concat_i16x8(std.simd.i16x8.load_slice(p0v, bx), std.simd.i16x8.load_slice(p0v, bx + 4))
+        let h1 = concat_i16x8(std.simd.i16x8.load_slice(p1v, bx), std.simd.i16x8.load_slice(p1v, bx + 4))
+        let o0 = horizontal_filter16(h0, k01, k23)
+        let o1 = horizontal_filter16(h1, k01, k23)
+        if pa {
+            let b = std.simd.i32x8.widen_i16(std.simd.i16x8.load(base_row, 2 * bx))
+            let (a0, a1) = apply_pa_2d(o0, o1, b)
+            o0 = a0
+            o1 = a1
+        }
+        std.simd.i16x16.store(o0, mut dst, 4 * bx)
+        std.simd.i16x16.store(o1, mut dst, dst1_off + 4 * bx)
+    }
+}
+
+/// Horizontal vector loop for the 1D U8 path.
+@inline(always)
+@overflow(wrap)
+priv fn horiz_loop_1d_u8(
+    mut dst: [u8], pv: [i16], basev: [i16],
+    w: u64, pa: bool,
+    k01: simd<i16, 16>, k23: simd<i16, 16>,
+) {
+    let nblocks = if w >= 16 { w / 8 - 1 } else { 0 }
+    for bi in 0..nblocks {
+        let bx = 8 * bi
+        let h0 = concat_i16x8(std.simd.i16x8.load_slice(pv, bx), std.simd.i16x8.load_slice(pv, bx + 4))
+        let o = horizontal_filter16(h0, k01, k23)
+        if pa {
+            let b = std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(basev, bx))
+            o = apply_pa_1d(o, b)
+        }
+        std.simd.u8x16.store(s16_to_u8_vec(o), mut dst, 2 * bx)
+    }
+}
+
+/// Horizontal vector loop for the 1D S16 path.
+@inline(always)
+@overflow(wrap)
+priv fn horiz_loop_1d_s16(
+    mut dst: [u8], pv: [i16], base_row: [u8],
+    w: u64, pa: bool,
+    k01: simd<i16, 16>, k23: simd<i16, 16>,
+) {
+    let nblocks = if w >= 16 { w / 8 - 1 } else { 0 }
+    for bi in 0..nblocks {
+        let bx = 8 * bi
+        let h0 = concat_i16x8(std.simd.i16x8.load_slice(pv, bx), std.simd.i16x8.load_slice(pv, bx + 4))
+        let o = horizontal_filter16(h0, k01, k23)
+        if pa {
+            let b = std.simd.i32x8.widen_i16(std.simd.i16x8.load(base_row, 2 * bx))
+            o = apply_pa_1d(o, b)
+        }
+        std.simd.i16x16.store(o, mut dst, 4 * bx)
+    }
+}
+
 /// 2D upscale of an 8-bit plane, optionally adding S16 residuals (LCEVC LOQ1 enhancement).
 priv fn upscale_2d_u8_run(
     mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64,
@@ -397,9 +503,13 @@ priv fn upscale_2d_u8_run(
     let k1 = k[1]
     let k2 = k[2]
     let k3 = k[3]
+    let p32 = pair16(k3, k2)
+    let p10 = pair16(k1, k0)
+    let k01 = pair16(k0, k1)
+    let k23 = pair16(k2, k3)
     let p0: Vec<i16> = Vec.filled(w + 4, 0)
     let p1: Vec<i16> = Vec.filled(w + 4, 0)
-    let base: Vec<i16> = Vec.filled(if pa { w } else { 0 }, 0)
+    let base: Vec<i16> = Vec.filled(w, 0)
     let right_edge = w - 4
     for sy in 0..h {
         let y0 = clamp_index(sy.to_i64() - 2, h) * src_stride
@@ -412,26 +522,27 @@ priv fn upscale_2d_u8_run(
         let r2 = src[y2 .. y2 + w]
         let r3 = src[y3 .. y3 + w]
         let r4 = src[y4 .. y4 + w]
-        let x: u64 = 0
-        while x + 16 <= w {
+        let xvec = w / 16
+        for xi in 0..xvec {
+            let x = 16 * xi
             let s0 = u8x16_to_s16(std.simd.u8x16.load(r0, x))
             let s1 = u8x16_to_s16(std.simd.u8x16.load(r1, x))
             let s2 = u8x16_to_s16(std.simd.u8x16.load(r2, x))
             let s3 = u8x16_to_s16(std.simd.u8x16.load(r3, x))
             let s4 = u8x16_to_s16(std.simd.u8x16.load(r4, x))
-            let (v0, v1) = vertical16(s0, s1, s2, s3, s4, k0, k1, k2, k3)
-            std.simd.i16x16.store_slice(v0, mut p0, 2 + x)
-            std.simd.i16x16.store_slice(v1, mut p1, 2 + x)
-            x += 16
+            let (v0, v1) = vertical16(s0, s1, s2, s3, s4, p32, p10)
+            std.simd.i16x16.store_slice(v0, mut p0[0 .. w + 4], 2 + x)
+            std.simd.i16x16.store_slice(v1, mut p1[0 .. w + 4], 2 + x)
         }
-        while x < w {
+        let xt = 16 * xvec
+        while xt < w {
             let (v0, v1) = vertical_scalar(
-                u8_to_s16_scalar(r0[x]), u8_to_s16_scalar(r1[x]), u8_to_s16_scalar(r2[x]),
-                u8_to_s16_scalar(r3[x]), u8_to_s16_scalar(r4[x]), k0, k1, k2, k3,
+                u8_to_s16_scalar(r0[xt]), u8_to_s16_scalar(r1[xt]), u8_to_s16_scalar(r2[xt]),
+                u8_to_s16_scalar(r3[xt]), u8_to_s16_scalar(r4[xt]), k0, k1, k2, k3,
             )
-            p0[2 + x] = v0
-            p1[2 + x] = v1
-            x += 1
+            p0[2 + xt] = v0
+            p1[2 + xt] = v1
+            xt += 1
         }
         p0[0] = p0[2]
         p0[1] = p0[2]
@@ -441,34 +552,29 @@ priv fn upscale_2d_u8_run(
         p1[1] = p1[2]
         p1[w + 2] = p1[w + 1]
         p1[w + 3] = p1[w + 1]
-        if pa { convert_base_row_u8(r2, mut base, w) }
+        if pa { convert_base_row_u8(r2, mut base[0 .. w], w) }
         let d0o = (2 * sy) * dst_stride
         let d1o = (2 * sy + 1) * dst_stride
         let res0o = (2 * sy) * res_stride
         let res1o = (2 * sy + 1) * res_stride
         let res0 = if with_res { res[res0o .. res0o + 4 * w] } else { res[0 .. 0] }
         let res1 = if with_res { res[res1o .. res1o + 4 * w] } else { res[0 .. 0] }
-        let bx: u64 = 0
-        while bx + 4 < right_edge {
-            let h0 = concat_i16x8(std.simd.i16x8.load_slice(p0, bx), std.simd.i16x8.load_slice(p0, bx + 4))
-            let h1 = concat_i16x8(std.simd.i16x8.load_slice(p1, bx), std.simd.i16x8.load_slice(p1, bx + 4))
-            let o0 = horizontal_filter16(h0, k0, k1, k2, k3)
-            let o1 = horizontal_filter16(h1, k0, k1, k2, k3)
-            if pa {
-                let b = std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(base, bx))
-                let (a0, a1) = apply_pa_2d(o0, o1, b)
-                o0 = a0
-                o1 = a1
-            }
+        let nblocks = if w >= 16 { w / 8 - 1 } else { 0 }
+        if nblocks > 0 {
+            let p0v: [i16] = p0[0 .. w + 4]
+            let p1v: [i16] = p1[0 .. w + 4]
+            let basev: [i16] = base[0 .. w]
             if with_res {
-                o0 = std.simd.i16x16.sat_add(o0, std.simd.i16x16.load(res0, 4 * bx))
-                o1 = std.simd.i16x16.sat_add(o1, std.simd.i16x16.load(res1, 4 * bx))
+                let r0v: [u8] = res[res0o .. res0o + 4 * w]
+                let r1v: [u8] = res[res1o .. res1o + 4 * w]
+                horiz_loop_u8(mut dst[d0o .. d0o + dst_stride + dst_w], dst_stride,
+                    p0v, p1v, basev, r0v, r1v, w, pa, true, k01, k23)
+            } else {
+                horiz_loop_u8(mut dst[d0o .. d0o + dst_stride + dst_w], dst_stride,
+                    p0v, p1v, basev, res0, res1, w, pa, false, k01, k23)
             }
-            let ob0 = 2 * bx
-            std.simd.u8x16.store(s16_to_u8_vec(o0), mut dst[d0o .. d0o + dst_w], ob0)
-            std.simd.u8x16.store(s16_to_u8_vec(o1), mut dst[d1o .. d1o + dst_w], ob0)
-            bx += 8
         }
+        let bx = 8 * nblocks
         while bx < right_edge {
             scalar_block_2d_u8(p0, p1, bx, k0, k1, k2, k3, pa, base, w,
                 with_res, res0, res1, mut dst, d0o, d1o, dst_w)
@@ -495,6 +601,10 @@ priv fn upscale_2d_s16_run(
     let k1 = k[1]
     let k2 = k[2]
     let k3 = k[3]
+    let p32 = pair16(k3, k2)
+    let p10 = pair16(k1, k0)
+    let k01 = pair16(k0, k1)
+    let k23 = pair16(k2, k3)
     let p0: Vec<i16> = Vec.filled(w + 4, 0)
     let p1: Vec<i16> = Vec.filled(w + 4, 0)
     let right_edge = w - 4
@@ -509,27 +619,28 @@ priv fn upscale_2d_s16_run(
         let r2 = src[y2 .. y2 + 2 * w]
         let r3 = src[y3 .. y3 + 2 * w]
         let r4 = src[y4 .. y4 + 2 * w]
-        let x: u64 = 0
-        while x + 16 <= w {
+        let xvec = w / 16
+        for xi in 0..xvec {
+            let x = 16 * xi
             let s0 = std.simd.i16x16.load(r0, 2 * x)
             let s1 = std.simd.i16x16.load(r1, 2 * x)
             let s2 = std.simd.i16x16.load(r2, 2 * x)
             let s3 = std.simd.i16x16.load(r3, 2 * x)
             let s4 = std.simd.i16x16.load(r4, 2 * x)
-            let (v0, v1) = vertical16(s0, s1, s2, s3, s4, k0, k1, k2, k3)
-            std.simd.i16x16.store_slice(v0, mut p0, 2 + x)
-            std.simd.i16x16.store_slice(v1, mut p1, 2 + x)
-            x += 16
+            let (v0, v1) = vertical16(s0, s1, s2, s3, s4, p32, p10)
+            std.simd.i16x16.store_slice(v0, mut p0[0 .. w + 4], 2 + x)
+            std.simd.i16x16.store_slice(v1, mut p1[0 .. w + 4], 2 + x)
         }
-        while x < w {
+        let xt = 16 * xvec
+        while xt < w {
             let (v0, v1) = vertical_scalar(
-                std.bytes.load_i16_le(r0, 2 * x), std.bytes.load_i16_le(r1, 2 * x),
-                std.bytes.load_i16_le(r2, 2 * x), std.bytes.load_i16_le(r3, 2 * x),
-                std.bytes.load_i16_le(r4, 2 * x), k0, k1, k2, k3,
+                std.bytes.load_i16_le(r0, 2 * xt), std.bytes.load_i16_le(r1, 2 * xt),
+                std.bytes.load_i16_le(r2, 2 * xt), std.bytes.load_i16_le(r3, 2 * xt),
+                std.bytes.load_i16_le(r4, 2 * xt), k0, k1, k2, k3,
             )
-            p0[2 + x] = v0
-            p1[2 + x] = v1
-            x += 1
+            p0[2 + xt] = v0
+            p1[2 + xt] = v1
+            xt += 1
         }
         p0[0] = p0[2]
         p0[1] = p0[2]
@@ -541,22 +652,14 @@ priv fn upscale_2d_s16_run(
         p1[w + 3] = p1[w + 1]
         let d0o = (2 * sy) * dst_stride
         let d1o = (2 * sy + 1) * dst_stride
-        let bx: u64 = 0
-        while bx + 4 < right_edge {
-            let h0 = concat_i16x8(std.simd.i16x8.load_slice(p0, bx), std.simd.i16x8.load_slice(p0, bx + 4))
-            let h1 = concat_i16x8(std.simd.i16x8.load_slice(p1, bx), std.simd.i16x8.load_slice(p1, bx + 4))
-            let o0 = horizontal_filter16(h0, k0, k1, k2, k3)
-            let o1 = horizontal_filter16(h1, k0, k1, k2, k3)
-            if pa {
-                let b = std.simd.i32x8.widen_i16(std.simd.i16x8.load(r2, 2 * bx))
-                let (a0, a1) = apply_pa_2d(o0, o1, b)
-                o0 = a0
-                o1 = a1
-            }
-            std.simd.i16x16.store(o0, mut dst[d0o .. d0o + dst_w_bytes], 4 * bx)
-            std.simd.i16x16.store(o1, mut dst[d1o .. d1o + dst_w_bytes], 4 * bx)
-            bx += 8
+        let nblocks = if w >= 16 { w / 8 - 1 } else { 0 }
+        if nblocks > 0 {
+            let p0v: [i16] = p0[0 .. w + 4]
+            let p1v: [i16] = p1[0 .. w + 4]
+            horiz_loop_s16(mut dst[d0o .. d0o + dst_stride + dst_w_bytes], dst_stride,
+                p0v, p1v, r2, w, pa, k01, k23)
         }
+        let bx = 8 * nblocks
         while bx < right_edge {
             scalar_block_2d_s16(p0, p1, bx, k0, k1, k2, k3, pa, r2, w,
                 mut dst, d0o, d1o, dst_w_bytes)
@@ -623,26 +726,24 @@ pub fn upscale_1d_u8(
     let k1 = k[1]
     let k2 = k[2]
     let k3 = k[3]
+    let k01 = pair16(k0, k1)
+    let k23 = pair16(k2, k3)
     let p: Vec<i16> = Vec.filled(w + 4, 0)
-    let base: Vec<i16> = Vec.filled(if pa { w } else { 0 }, 0)
+    let base: Vec<i16> = Vec.filled(w, 0)
     let right_edge = w - 4
     for y in 0..h {
         let off = y * src_stride
         let row = src[off .. off + w]
-        build_padded_u8(row, mut p, w)
-        if pa { convert_base_row_u8(row, mut base, w) }
+        build_padded_u8(row, mut p[0 .. w + 4], w)
+        if pa { convert_base_row_u8(row, mut base[0 .. w], w) }
         let d_off = y * dst_stride
-        let bx: u64 = 0
-        while bx + 4 < right_edge {
-            let h0 = concat_i16x8(std.simd.i16x8.load_slice(p, bx), std.simd.i16x8.load_slice(p, bx + 4))
-            let o = horizontal_filter16(h0, k0, k1, k2, k3)
-            if pa {
-                let b = std.simd.i32x8.widen_i16(std.simd.i16x8.load_slice(base, bx))
-                o = apply_pa_1d(o, b)
-            }
-            std.simd.u8x16.store(s16_to_u8_vec(o), mut dst[d_off .. d_off + dst_w], 2 * bx)
-            bx += 8
+        let nblocks = if w >= 16 { w / 8 - 1 } else { 0 }
+        if nblocks > 0 {
+            let pv: [i16] = p[0 .. w + 4]
+            let basev: [i16] = base[0 .. w]
+            horiz_loop_1d_u8(mut dst[d_off .. d_off + dst_w], pv, basev, w, pa, k01, k23)
         }
+        let bx = 8 * nblocks
         while bx < right_edge {
             scalar_block_1d_u8(p, bx, k0, k1, k2, k3, pa, base, w, mut dst[d_off .. d_off + dst_w])
             bx += 4
@@ -666,6 +767,8 @@ pub fn upscale_1d_s16(
     let k1 = k[1]
     let k2 = k[2]
     let k3 = k[3]
+    let k01 = pair16(k0, k1)
+    let k23 = pair16(k2, k3)
     let p: Vec<i16> = Vec.filled(w + 4, 0)
     let right_edge = w - 4
     for y in 0..h {
@@ -673,17 +776,12 @@ pub fn upscale_1d_s16(
         let row = src[off .. off + 2 * w]
         build_padded_s16(row, mut p, w)
         let d_off = y * dst_stride
-        let bx: u64 = 0
-        while bx + 4 < right_edge {
-            let h0 = concat_i16x8(std.simd.i16x8.load_slice(p, bx), std.simd.i16x8.load_slice(p, bx + 4))
-            let o = horizontal_filter16(h0, k0, k1, k2, k3)
-            if pa {
-                let b = std.simd.i32x8.widen_i16(std.simd.i16x8.load(row, 2 * bx))
-                o = apply_pa_1d(o, b)
-            }
-            std.simd.i16x16.store(o, mut dst[d_off .. d_off + dst_w_bytes], 4 * bx)
-            bx += 8
+        let nblocks = if w >= 16 { w / 8 - 1 } else { 0 }
+        if nblocks > 0 {
+            let pv: [i16] = p[0 .. w + 4]
+            horiz_loop_1d_s16(mut dst[d_off .. d_off + dst_w_bytes], pv, row, w, pa, k01, k23)
         }
+        let bx = 8 * nblocks
         while bx < right_edge {
             scalar_block_1d_s16(p, bx, k0, k1, k2, k3, pa, row, w, mut dst[d_off .. d_off + dst_w_bytes])
             bx += 4
@@ -717,6 +815,57 @@ pub fn upscale_2d_s16(
     upscale_2d_s16_run(mut dst, dst_stride, src, src_stride, w, h, k, pa)
 }
 
+@inline(always)
+@overflow(wrap)
+priv fn u8_to_s16_row(row: [u8], mut d: [u8], w: u64) {
+    let blocks = w / 16
+    for i in 0..blocks {
+        let x = 16 * i
+        let v = u8x16_to_s16(std.simd.u8x16.load(row, x))
+        std.simd.i16x16.store(v, mut d, 2 * x)
+    }
+    let x = 16 * blocks
+    while x < w {
+        write_s16_scalar(u8_to_s16_scalar(row[x]), mut d, 2 * x)
+        x += 1
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn s16_to_u8_row(row: [u8], mut d: [u8], w: u64) {
+    let blocks = w / 16
+    for i in 0..blocks {
+        let x = 16 * i
+        let v = std.simd.i16x16.load(row, 2 * x)
+        std.simd.u8x16.store(s16_to_u8_vec(v), mut d, x)
+    }
+    let x = 16 * blocks
+    while x < w {
+        write_u8_scalar(std.bytes.load_i16_le(row, 2 * x), mut d, x)
+        x += 1
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn add_s16_inplace_row(mut prow: [u8], rrow: [u8], w: u64) {
+    let blocks = w / 16
+    for i in 0..blocks {
+        let x = 16 * i
+        let a = std.simd.i16x16.load(prow, 2 * x)
+        let b = std.simd.i16x16.load(rrow, 2 * x)
+        std.simd.i16x16.store(std.simd.i16x16.sat_add(a, b), mut prow, 2 * x)
+    }
+    let x = 16 * blocks
+    while x < w {
+        let a = std.bytes.load_i16_le(prow, 2 * x)
+        let b = std.bytes.load_i16_le(rrow, 2 * x)
+        write_s16_scalar(sat16(a.to_i32() + b.to_i32()), mut prow, 2 * x)
+        x += 1
+    }
+}
+
 /// Converts a U8 plane to signed internal S8_7 format: `(x << 7) - 16384`.
 pub fn u8_to_s16_plane(
     mut dst: [u8], dst_stride: u64, src: [u8], src_stride: u64, w: u64, h: u64,
@@ -726,17 +875,7 @@ pub fn u8_to_s16_plane(
     for y in 0..h {
         let so = y * src_stride
         let dof = y * dst_stride
-        let row = src[so .. so + w]
-        let x: u64 = 0
-        while x + 16 <= w {
-            let v = u8x16_to_s16(std.simd.u8x16.load(row, x))
-            std.simd.i16x16.store(v, mut dst[dof .. dof + 2 * w], 2 * x)
-            x += 16
-        }
-        while x < w {
-            write_s16_scalar(u8_to_s16_scalar(row[x]), mut dst[dof .. dof + 2 * w], 2 * x)
-            x += 1
-        }
+        u8_to_s16_row(src[so .. so + w], mut dst[dof .. dof + 2 * w], w)
     }
     0
 }
@@ -750,17 +889,7 @@ pub fn s16_to_u8_plane(
     for y in 0..h {
         let so = y * src_stride
         let dof = y * dst_stride
-        let row = src[so .. so + 2 * w]
-        let x: u64 = 0
-        while x + 16 <= w {
-            let v = std.simd.i16x16.load(row, 2 * x)
-            std.simd.u8x16.store(s16_to_u8_vec(v), mut dst[dof .. dof + w], x)
-            x += 16
-        }
-        while x < w {
-            write_u8_scalar(std.bytes.load_i16_le(row, 2 * x), mut dst[dof .. dof + w], x)
-            x += 1
-        }
+        s16_to_u8_row(src[so .. so + 2 * w], mut dst[dof .. dof + w], w)
     }
     0
 }
@@ -774,20 +903,7 @@ pub fn add_s16_inplace(
     for y in 0..h {
         let po = y * plane_stride
         let ro = y * res_stride
-        let rrow = res[ro .. ro + 2 * w]
-        let x: u64 = 0
-        while x + 16 <= w {
-            let a = std.simd.i16x16.load(plane[po .. po + 2 * w], 2 * x)
-            let b = std.simd.i16x16.load(rrow, 2 * x)
-            std.simd.i16x16.store(std.simd.i16x16.sat_add(a, b), mut plane[po .. po + 2 * w], 2 * x)
-            x += 16
-        }
-        while x < w {
-            let a = std.bytes.load_i16_le(plane[po .. po + 2 * w], 2 * x)
-            let b = std.bytes.load_i16_le(rrow, 2 * x)
-            write_s16_scalar(sat16(a.to_i32() + b.to_i32()), mut plane[po .. po + 2 * w], 2 * x)
-            x += 1
-        }
+        add_s16_inplace_row(mut plane[po .. po + 2 * w], res[ro .. ro + 2 * w], w)
     }
     0
 }

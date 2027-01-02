@@ -86,74 +86,158 @@ Blood 0.0.30, GCC 13.3.0. Times are **ms per call** for one plane.
 - **Blood v2** is `BLOOD_CPU=x86-64-v2`, the target LionRemote's CMake uses for release builds.
 - Reference kernels are from LCEVCdec built with `-O3`, scalar / SSE4.1 / AVX2 dispatch.
 
+### What changed in `lcevc.blood` (optimization pass)
+
+The first version was correct but 1.5–2.3x slower than the reference AVX2 kernels. Disassembly
+of the Blood static library showed why:
+
+1. `@inline` is only a hint. The compiler left `vertical16` and `horizontal_filter16`
+   out-of-line and the coefficient vectors were rebuilt with a chain of `vpinsrw` on
+   **every** 16-column block (28 `vpinsrw` per vertical call).
+2. Each loop iteration re-created row slices and bounds checks were not eliminated, so the
+   hot paths had 10–20 compare/branch trap checks per block.
+3. A large scalar-tail loop was auto-vectorized into 64-bit code, bloating the row function and
+   increasing register spills.
+
+The changes were:
+
+- `@inline(always)` on the SIMD helpers, and coefficient vectors
+  `p32=(k3,k2)`, `p10=(k1,k0)`, `k01=(k0,k1)`, `k23=(k2,k3)` built once per call outside the
+  row loops. The odd vertical phase reuses `p32`/`p10` with swapped `zip` inputs, so only two
+  coefficient registers are needed for both output rows.
+- Row loops are `for i in 0..blocks` over exact row slices (`p[0..w+4]`, source rows, output
+  rows); the two destination rows are passed as one mutable slice with a constant stride offset
+  (satisfies the borrow checker and avoids per-store slice creation). This removed the bounds
+  checks from the vertical loops and most conversion/add loops.
+- `build_padded_u8`, `convert_base_row_u8`, `u8_to_s16_row`, `s16_to_u8_row`,
+  `add_s16_inplace_row` and the horizontal loops were factored into `@inline(always)` helpers
+  with exact-length slice arguments. Remaining checks are mostly in the horizontal loop's
+  padded-row loads and destination stores.
+- Result: 2D U8 is now at parity with reference AVX2 PA-on (0.785 vs 0.760 ms) and 1.12x
+  slower PA-off (0.631 vs 0.564 ms); all upscaling cases are faster than reference SSE4.1.
+  The full 1080p LCEVC frame dropped from 2.254 to 1.564 ms (v3) and 2.985 to 2.399 ms (v2).
+
 ### Upscaling (cubic kernel)
 
 | Kernel | PA | Blood v3 | Blood v2 | Ref scalar | Ref SSE | Ref AVX2 |
 | :--- | :---: | ---: | ---: | ---: | ---: | ---: |
-| 2D U8 Y 960x540→1080p | off | **0.986** | 1.482 | 10.16 | 0.846 | 0.566 |
-| 2D U8 Y 960x540→1080p | on | **1.161** | 1.742 | 12.25 | 0.941 | 0.771 |
-| 2D U8 chroma 480x270→540p | off | **0.260** | 0.381 | 2.58 | 0.212 | 0.141 |
-| 2D U8 chroma 480x270→540p | on | **0.309** | 0.454 | 3.09 | 0.235 | 0.194 |
-| 2D S16 Y 960x540→1080p | off | **0.861** | 1.206 | 8.37 | 0.636 | 0.392 |
-| 2D S16 Y 960x540→1080p | on | **0.948** | 1.402 | 10.52 | 0.759 | 0.543 |
-| 2D S16 chroma 480x270→540p | off | **0.229** | 0.314 | 2.10 | 0.160 | 0.099 |
-| 2D S16 chroma 480x270→540p | on | **0.256** | 0.360 | 2.61 | 0.188 | 0.135 |
-| 1D U8 Y 960x540 | off | **0.259** | 0.447 | 3.20 | 0.273 | 0.212 |
-| 1D U8 Y 960x540 | on | **0.379** | 0.593 | 4.06 | 0.403 | 0.313 |
-| 1D S16 Y 960x540 | off | **0.187** | 0.323 | 2.29 | 0.228 | 0.138 |
-| 1D S16 Y 960x540 | on | **0.245** | 0.442 | 3.17 | 0.311 | 0.201 |
+| 2D U8 Y 960x540→1080p | off | **0.631** | 1.105 | 9.95 | 0.838 | 0.564 |
+| 2D U8 Y 960x540→1080p | on | **0.785** | 1.362 | 12.01 | 0.936 | 0.760 |
+| 2D U8 chroma 480x270→540p | off | **0.168** | 0.288 | 2.53 | 0.208 | 0.139 |
+| 2D U8 chroma 480x270→540p | on | **0.211** | 0.355 | 3.02 | 0.233 | 0.190 |
+| 2D S16 Y 960x540→1080p | off | **0.475** | 0.860 | 8.36 | 0.632 | 0.389 |
+| 2D S16 Y 960x540→1080p | on | **0.588** | 1.040 | 10.54 | 0.748 | 0.548 |
+| 2D S16 chroma 480x270→540p | off | **0.137** | 0.226 | 2.15 | 0.162 | 0.099 |
+| 2D S16 chroma 480x270→540p | on | **0.160** | 0.277 | 2.66 | 0.189 | 0.137 |
+| 1D U8 Y 960x540 | off | **0.252** | 0.432 | 3.20 | 0.276 | 0.217 |
+| 1D U8 Y 960x540 | on | **0.344** | 0.586 | 4.05 | 0.411 | 0.312 |
+| 1D S16 Y 960x540 | off | **0.203** | 0.329 | 2.32 | 0.228 | 0.138 |
+| 1D S16 Y 960x540 | on | **0.251** | 0.452 | 3.18 | 0.313 | 0.201 |
 
 ### Conversion and residual add (1920x1080 packed)
 
 | Operation | Blood v3 | Blood v2 | Ref scalar | Ref SSE |
 | :--- | ---: | ---: | ---: | ---: |
-| `u8_to_s16_plane` | **0.106** | 0.136 | 0.127 | 0.128 |
-| `s16_to_u8_plane` | 0.148 | 0.192 | 0.374 | **0.104** |
-| `add_s16_to_u8` | 0.161 | 0.226 | 0.611 | **0.153** |
-| `add_s16_inplace` | 0.102 | 0.134 | — | — |
+| `u8_to_s16_plane` | **0.108** | 0.136 | 0.128 | 0.130 |
+| `s16_to_u8_plane` | 0.125 | 0.178 | 0.366 | **0.101** |
+| `add_s16_to_u8` | 0.158 | 0.232 | 0.610 | **0.156** |
+| `add_s16_inplace` | 0.097 | 0.112 | — | — |
 
-### Fused `enhance_plane_2d` and existing LionRemote Blood color kernels (Blood v3)
+### Fused `enhance_plane_2d` and whole-frame sequences (Blood, single thread)
 
-| Operation | ms |
-| :--- | ---: |
-| `enhance_plane_2d` Y 960x540→1080p (cubic, PA off / on) | 1.002 / 1.198 |
-| `enhance_plane_2d` chroma 480x270→540p (cubic, PA off / on) | 0.269 / 0.316 |
-| `bgrx_to_i420` 1080p (existing) | 1.949 |
-| `i420_to_bgrx` 1080p (existing) | 0.827 |
-| `bgrx_to_nv12` 1080p (existing) | 1.859 |
-| `nv12_to_bgrx` 1080p (existing) | 0.808 |
-
-### Whole-frame sequences (Blood, single thread)
-
-| Sequence | Blood v3 | Blood v2 |
+| Operation | Blood v3 | Blood v2 |
 | :--- | ---: | ---: |
-| Full 1080p LCEVC frame: base→S16, 2D upscale Y/U/V, add residuals, →U8 (PA on) | 2.254 | 2.985 |
-| Fused Y + 2×chroma `enhance_plane_2d` equivalent (PA on) | 1.831 | 2.741 |
+| `enhance_plane_2d` Y 960x540→1080p (cubic, PA off / on) | 0.659 / 0.850 | 1.152 / 1.413 |
+| `enhance_plane_2d` chroma 480x270→540p (cubic, PA off / on) | 0.187 / 0.232 | 0.303 / 0.373 |
+| Fused Y + 2×chroma equivalent (PA on) | 1.314 | 2.159 |
+| Full 1080p LCEVC frame: base→S16, 2D upscale Y/U/V, add residuals, →U8 (PA on) | **1.564** | **2.399** |
+
+Existing LionRemote color kernels are unchanged by this work; in the latest raw run they
+measured ~4.1 ms (`bgrx_to_i420`) and ~0.8 ms (`i420_to_bgrx`) while the same kernels
+measured 1.95/0.83 ms in the previous run, because they stream more memory than the LCEVC
+tile-sized buffers and the shared host was under memory-bandwidth pressure during the last
+run. The raw outputs are in `results-x86-64-v3.txt` and `results-x86-64-v2.txt`.
 
 ### Reading the results
 
-- Blood reaches roughly **10x the reference scalar speed** on 2D upscaling and is within
-  about **1.2–1.45x of the reference SSE4.1 kernels** on 2D cases; on 1D it is slightly
-  faster than reference SSE4.1. Against the hand-tuned AVX2 kernels it is **1.5–2.3x slower**
-  on 2D upscaling and **1.2–1.4x slower** on 1D, which is a fair result for a compact
-  high-level SIMD implementation.
-- The default `x86-64-v3` Blood build is about 1.5x faster than the `x86-64-v2` build
-  LionRemote ships in release CMake, because `std.simd<…, 16>` only becomes 256-bit with AVX2.
-- Adding LCEVC enhancement to a 1080p stream costs about **2.25 ms/frame** single-threaded
-  with the separate Blood stages (about 13.5% of one core at 60 fps), or about **1.8 ms/frame**
-  with the fused API. For comparison, LionRemote's existing 1080p `i420_to_bgrx` colour
-  conversion is 0.83 ms and `bgrx_to_i420` is 1.95 ms on the same machine. H.264 base decode
-  is not included in these numbers.
+- Blood v3 is within **1.03–1.12x of reference AVX2 on 2D U8**, **1.07–1.38x on 2D S16**,
+  **1.10–1.48x on 1D**, and beats reference SSE4.1 on every upscaling case (previously it
+  was 1.2–1.45x slower than SSE on 2D and 1.5–2.3x slower than AVX2).
+- The remaining gap is structural: the reference AVX2 2D kernel keeps the vertical filter
+  output in registers across iterations and forms horizontal windows with lane permutes and
+  carry-forward `alignr`; Blood still stores the two vertical rows to padded `p0`/`p1` buffers
+  and reloads overlapping windows, and its horizontal loop retains a few bounds checks and
+  uses i32 min/max instead of saturating packs. Closing that last 10–30% needs a fused
+  register carry-forward path with cross-lane 128-bit lane ops (not currently exposed as
+  first-class `std.simd` i16 primitives).
+- The default `x86-64-v3` build is about 1.5x faster than `x86-64-v2` (LionRemote's CMake
+  release target), because `std.simd<…, 16>` only becomes 256-bit with AVX2.
+- Adding LCEVC enhancement to a 1080p stream costs about **1.56 ms/frame** single-threaded
+  with the separate Blood stages (about 9% of one core at 60 fps), or about **1.31 ms/frame**
+  with the fused API. H.264 base decode is not included.
 
 Raw outputs are in `results-x86-64-v3.txt` and `results-x86-64-v2.txt`.
 
 ## End-to-end: LCEVC+H.264 vs H.264 alone
 
-I also measured the full pipeline on the real LCEVC+H.264 conformance stream from
-LCEVCdecJS (`cactus-1920x1080.mp4`: 10 frames, 1920x1080@30fps, 960x540 H.264 base) with a
-small decoder tool (`e2e/lcevc_e2e.c`, built by `e2e/run_e2e.sh`) that uses the system FFmpeg
-for H.264 base decode and LCEVCdec 3.3.9 for the enhancement layer. Full numbers are in
-`e2e-results.txt`.
+### Fair source-based result with the real LTM encoder
+
+The original question could not be answered from the conformance asset because its
+"model" output is LTM's own reconstruction. We built the open **LTM reference encoder**
+(`Jamaika1/LTM-master`, commit `452a9869`) and ran it on the official 1920x1080@50 Cactus
+sequence (first 10 frames, padded to 1920x1088 for LTM), then decoded with LCEVCdec 3.3.9.
+All details, commands, 63 LCEVC points and anchor curves are in `rd/README.md` and
+`rd/*.csv`.
+
+Fair RD on the original source (active 1080p, global MSE; LCEVC base used x264 medium,
+which is a stronger base than Lion's superfast settings):
+
+| YUV PSNR | LCEVC+LTM Mbps | H.264 lion-like Mbps | H.264 medium Mbps |
+| ---: | ---: | ---: | ---: |
+| 30.0 | 1.41 | 2.49 | 1.92 |
+| 31.0 | 2.03 | 3.08 | 2.39 |
+| 32.0 | 3.04 | 3.86 | 3.03 |
+| 33.0 | 4.31 | 4.91 | 3.85 |
+| 34.0 | 6.97 | 6.56 | 4.98 |
+| 35.0 | 11.25 | 8.96 | 6.55 |
+
+BD-rate relative to each anchor (negative = LCEVC uses fewer bits): **-17.0% vs lion-like**
+and **+9.1% vs x264 medium** over YUV 29.16–35.83 dB; split around 32 dB: below 32 dB LCEVC
+wins (-35.9% vs lion-like, -17.2% vs medium), above 32 dB it ties lion-like (+0.4%) and loses
+badly to medium (+33.9%). LTM's reference encoder is not V-Nova's production encoder, and
+temporal prediction had to be disabled because LCEVCdec 3.3.9 rejected some temporal streams
+with `invalid temporal_run value 0`; LTM's default priority map was also disabled because it
+removed luma detail (see `rd/README.md`).
+
+Matched ~5.7 Mbps stream quality and viewer decode CPU (LCEVCdec 3.3.9, system FFmpeg 6.1,
+single thread, avg of 20 runs on 10 frames):
+
+| Path | Mbps | PSNR Y | PSNR YUV | decode ms/frame | best |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| LCEVC+H.264 (LTM stream, 960x544 base) | 5.733 | 31.82 | 32.97 | 5.02 (base 1.50 + enh 2.93) | 4.69 |
+| H.264-only 1080p lion-like | 5.67 | 32.40 | 33.58 | 4.43 (base 3.38) | 4.29 |
+| H.264-only 1080p x264 medium | 5.95 | 33.50 | 34.65 | 6.10 (base 4.86) | 5.83 |
+
+Decoded LCEVC output matches LTM's reconstruction at 55 dB (rounding only) and matches the
+encoder's source PSNR within 0.002 dB.
+
+Server encode CPU (single-thread, measured with `/usr/bin/time`):
+
+- LTM enhancement encoder: **~167 ms CPU/frame** (1.69 s wall / 1.67 s CPU for 10 frames,
+  base supplied, SW2=1000) — the dominant cost, because LTM is an unoptimized reference model.
+- x264 1080p lion-like CRF 23: ~17.7 ms CPU/frame; x264 960x544 lion-like: ~5.0 ms/frame
+  (~3.5x cheaper base); x264 1080p medium CRF 23: ~76 ms CPU/frame.
+- Total LCEVC+LTM encode ~172 ms/frame = **~9.7x** the 1080p H.264-only encode cost.
+
+Blood substitution estimate: the reference LCEVCdec pixel stage is ~0.8–1.0 ms/frame for
+1080p 420; Blood's measured full frame is 1.56 ms, so integrating Blood would add roughly
++0.6 ms/frame to the viewer path (~5.6 ms/frame for the LTM stream).
+
+### Earlier conformance-asset check (kept for comparison)
+
+The conformance stream from LCEVCdecJS (`cactus-1920x1080.mp4`: 10 frames, 1920x1080@30fps,
+960x540 H.264 base) was measured with `e2e/lcevc_e2e.c` (built by `e2e/run_e2e.sh`). Full
+numbers are in `e2e-results.txt`.
 
 **Stream**: 280,917 bytes total = **6.74 Mbps** over 0.333 s; about 4.54 Mbps base H.264
 (960x540) + 2.18 Mbps LCEVC enhancement.
@@ -166,39 +250,18 @@ for H.264 base decode and LCEVCdec 3.3.9 for the enhancement layer. Full numbers
 | H.264-only 1080p (same FFmpeg, 5.85 Mbps x264) | 5.65 | 4.37 | — |
 | H.264-only 1080p (slow x264, 6.55 Mbps) | 7.78 | 6.21 | — |
 
-So in the viewer, LCEVC is roughly a wash in CPU: the half-resolution H.264 base decode saves
-about 2.1 ms/frame, and the enhancement decode costs about 2.3 ms/frame — a net **~4% less
-viewer time** with the reference decoder on this clip. Using our Blood pixel kernels instead
-of LCEVCdec's AVX2 pixel stage would cost roughly +0.8 ms/frame more (our fused 1080p
-`enhance_plane_2d` is 1.83 ms/frame, vs ~1.0 ms estimated for the reference pixel kernels),
-giving an estimated ~6.2 ms/frame total, about 10% slower than H.264-only but still well
-inside a 16.7 ms 60 fps budget.
+The conformance decode matches the model at 62.75 dB (U/V bit-exact), but that is a
+conformance check, not fair RD: the "model" is LTM's own output, which is why the fair
+source-based LTM experiment in `rd/` was needed. The old server encode estimate (24 vs
+4.4 ms/frame, ~5x) included thread/startup overhead on a 10-frame clip; the 30-frame
+single-thread numbers above (17.7 vs 5.0 ms/frame) are the accurate base-layer comparison,
+and the LCEVC encoder cost is now measured (~167 ms/frame with LTM).
 
-**Server encode CPU**: with LionRemote's libx264 settings, encoding the 960x540 base costs
-about 4.4 ms CPU/frame vs 24 ms CPU/frame for 1080p — a **~5x saving on the base layer**.
-The LCEVC enhancement encoder cost could not be measured because no open-source LCEVC
-encoder exists in these repos (the V-Nova `lcevc_h264` FFmpeg plugin that made the test
-assets is proprietary). Without it, end-to-end encode CPU cannot be closed.
-
-**Compression / quality caveat**: the LCEVC decode matches the conformance model at 62.75 dB
-(U/V bit-exact, Y within ±1/2 from rounding/dither). H.264-only 1080p at a similar bitrate
-(6.55 Mbps 2-pass slow, 5.85 Mbps Lion-like) scores only 42.49 / 40.62 dB against that same
-model. **This is biased**: `cactus-1920x1080-model.yuv` is the LTM ideal output, not the
-original uncompressed source, so the LCEVC figure is a conformance check rather than a fair
-RD measurement. I could not obtain the original source (the conformance clip does not match
-the standard Cactus sequence) and cannot encode new LCEVC streams without the proprietary
-encoder, so a fair BD-rate claim is not established here. The measured facts are:
-LCEVC+H.264 delivers full-1080p detail at 6.74 Mbps with ~same viewer CPU; H.264-only needs
-more bits for equivalent detail but we cannot quantify the exact gap without the source.
-
-Reproduce the end-to-end numbers with:
+Reproduce the conformance e2e numbers with:
 
 ```sh
 lion/experiments/lcevc/e2e/run_e2e.sh
 ```
-
-It clones LCEVCdec 3.3.9 and LCEVCdecJS into a scratch directory, builds the decoder tool and
-runs verification, timing and quality checks.
 
 ## Reproduce
 

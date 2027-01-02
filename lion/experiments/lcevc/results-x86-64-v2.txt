@@ -3,82 +3,82 @@ verification: 296 configs, 0 failures
 
 == benchmarks (ms per call, best of 5 adaptive runs) ==
 --- 2D U8 upscale Y 960x540 -> 1920x1080 (cubic) ---
-Y U8 pa=0 blood                                               1.4819 ms
-Y U8 pa=0 ref_scalar                                         10.0248 ms
-Y U8 pa=0 ref_sse                                             0.8342 ms
-Y U8 pa=0 ref_avx2                                            0.5642 ms
-Y U8 pa=1 blood                                               1.7416 ms
-Y U8 pa=1 ref_scalar                                         12.2042 ms
-Y U8 pa=1 ref_sse                                             0.9428 ms
-Y U8 pa=1 ref_avx2                                            0.7605 ms
+Y U8 pa=0 blood                                               1.1048 ms
+Y U8 pa=0 ref_scalar                                         10.2996 ms
+Y U8 pa=0 ref_sse                                             0.8499 ms
+Y U8 pa=0 ref_avx2                                            0.5626 ms
+Y U8 pa=1 blood                                               1.3615 ms
+Y U8 pa=1 ref_scalar                                         12.1759 ms
+Y U8 pa=1 ref_sse                                             0.9325 ms
+Y U8 pa=1 ref_avx2                                            0.7705 ms
 --- 2D U8 upscale chroma 480x270 -> 960x540 (per plane, cubic) ---
-C U8 pa=0 blood                                               0.3812 ms
-C U8 pa=0 ref_scalar                                          2.5653 ms
-C U8 pa=0 ref_sse                                             0.2094 ms
-C U8 pa=0 ref_avx2                                            0.1421 ms
-C U8 pa=1 blood                                               0.4542 ms
-C U8 pa=1 ref_scalar                                          3.0570 ms
-C U8 pa=1 ref_sse                                             0.2385 ms
-C U8 pa=1 ref_avx2                                            0.1940 ms
+C U8 pa=0 blood                                               0.2877 ms
+C U8 pa=0 ref_scalar                                          2.5493 ms
+C U8 pa=0 ref_sse                                             0.2121 ms
+C U8 pa=0 ref_avx2                                            0.1406 ms
+C U8 pa=1 blood                                               0.3550 ms
+C U8 pa=1 ref_scalar                                          3.1250 ms
+C U8 pa=1 ref_sse                                             0.2329 ms
+C U8 pa=1 ref_avx2                                            0.1897 ms
 --- 2D S16 upscale Y 960x540 -> 1920x1080 (cubic) ---
-Y S16 pa=0 blood                                              1.2061 ms
-Y S16 pa=0 ref_scalar                                         8.5024 ms
-Y S16 pa=0 ref_sse                                            0.6359 ms
-Y S16 pa=0 ref_avx2                                           0.3906 ms
-Y S16 pa=1 blood                                              1.4020 ms
-Y S16 pa=1 ref_scalar                                        10.4061 ms
-Y S16 pa=1 ref_sse                                            0.7446 ms
-Y S16 pa=1 ref_avx2                                           0.5467 ms
+Y S16 pa=0 blood                                              0.8601 ms
+Y S16 pa=0 ref_scalar                                         8.3146 ms
+Y S16 pa=0 ref_sse                                            0.6296 ms
+Y S16 pa=0 ref_avx2                                           0.3940 ms
+Y S16 pa=1 blood                                              1.0404 ms
+Y S16 pa=1 ref_scalar                                        10.3920 ms
+Y S16 pa=1 ref_sse                                            0.7590 ms
+Y S16 pa=1 ref_avx2                                           0.5400 ms
 --- 2D S16 upscale chroma 480x270 -> 960x540 (per plane, cubic) ---
-C S16 pa=0 blood                                              0.3137 ms
-C S16 pa=0 ref_scalar                                         2.0929 ms
-C S16 pa=0 ref_sse                                            0.1581 ms
-C S16 pa=0 ref_avx2                                           0.0983 ms
-C S16 pa=1 blood                                              0.3595 ms
-C S16 pa=1 ref_scalar                                         2.6186 ms
-C S16 pa=1 ref_sse                                            0.1881 ms
-C S16 pa=1 ref_avx2                                           0.1350 ms
+C S16 pa=0 blood                                              0.2261 ms
+C S16 pa=0 ref_scalar                                         2.1507 ms
+C S16 pa=0 ref_sse                                            0.1601 ms
+C S16 pa=0 ref_avx2                                           0.0986 ms
+C S16 pa=1 blood                                              0.2768 ms
+C S16 pa=1 ref_scalar                                         2.6535 ms
+C S16 pa=1 ref_sse                                            0.1889 ms
+C S16 pa=1 ref_avx2                                           0.1360 ms
 --- 1D U8 upscale Y 960x540 (cubic) ---
-Y U8 1D pa=0 blood                                            0.4469 ms
-Y U8 1D pa=0 ref_scalar                                       3.1542 ms
-Y U8 1D pa=0 ref_sse                                          0.2705 ms
-Y U8 1D pa=0 ref_avx2                                         0.2131 ms
-Y U8 1D pa=1 blood                                            0.5933 ms
-Y U8 1D pa=1 ref_scalar                                       4.0729 ms
-Y U8 1D pa=1 ref_sse                                          0.4061 ms
-Y U8 1D pa=1 ref_avx2                                         0.3066 ms
+Y U8 1D pa=0 blood                                            0.4320 ms
+Y U8 1D pa=0 ref_scalar                                       3.2100 ms
+Y U8 1D pa=0 ref_sse                                          0.2754 ms
+Y U8 1D pa=0 ref_avx2                                         0.2146 ms
+Y U8 1D pa=1 blood                                            0.5860 ms
+Y U8 1D pa=1 ref_scalar                                       4.1231 ms
+Y U8 1D pa=1 ref_sse                                          0.4089 ms
+Y U8 1D pa=1 ref_avx2                                         0.3123 ms
 --- 1D S16 upscale Y 960x540 (cubic) ---
-Y S16 1D pa=0 blood                                           0.3226 ms
-Y S16 1D pa=0 ref_scalar                                      2.2773 ms
-Y S16 1D pa=0 ref_sse                                         0.2248 ms
-Y S16 1D pa=0 ref_avx2                                        0.1383 ms
-Y S16 1D pa=1 blood                                           0.4417 ms
-Y S16 1D pa=1 ref_scalar                                      3.0935 ms
-Y S16 1D pa=1 ref_sse                                         0.3128 ms
-Y S16 1D pa=1 ref_avx2                                        0.1973 ms
+Y S16 1D pa=0 blood                                           0.3289 ms
+Y S16 1D pa=0 ref_scalar                                      2.3086 ms
+Y S16 1D pa=0 ref_sse                                         0.2303 ms
+Y S16 1D pa=0 ref_avx2                                        0.1378 ms
+Y S16 1D pa=1 blood                                           0.4517 ms
+Y S16 1D pa=1 ref_scalar                                      3.2831 ms
+Y S16 1D pa=1 ref_sse                                         0.3113 ms
+Y S16 1D pa=1 ref_avx2                                        0.1987 ms
 --- conversion and residual add 1920x1080 ---
 --- conversion U8 -> S8_7 (1920x1080) ---
 u8_to_s16 blood                                               0.1361 ms
-u8_to_s16 ref_scalar                                          0.1248 ms
-u8_to_s16 ref_sse                                             0.1286 ms
+u8_to_s16 ref_scalar                                          0.1271 ms
+u8_to_s16 ref_sse                                             0.1283 ms
 --- conversion S8_7 -> U8 (1920x1080) ---
-s16_to_u8 blood                                               0.1924 ms
-s16_to_u8 ref_scalar                                          0.3705 ms
-s16_to_u8 ref_sse                                             0.1044 ms
+s16_to_u8 blood                                               0.1779 ms
+s16_to_u8 ref_scalar                                          0.3718 ms
+s16_to_u8 ref_sse                                             0.1029 ms
 --- residual add S16 -> U8 (1920x1080) ---
-add_s16_to_u8 blood                                           0.2257 ms
-add_s16_to_u8 ref_scalar                                      0.6061 ms
-add_s16_to_u8 ref_sse                                         0.1556 ms
+add_s16_to_u8 blood                                           0.2315 ms
+add_s16_to_u8 ref_scalar                                      0.6141 ms
+add_s16_to_u8 ref_sse                                         0.1540 ms
 --- in-place S16 residual add (1920x1080) ---
-add_s16_inplace blood                                         0.1342 ms
+add_s16_inplace blood                                         0.1119 ms
 --- fused enhance and existing Blood color kernels ---
-enhance_plane_2d Y 1080p pa=0                                 1.5201 ms
-enhance_plane_2d C 540p pa=0                                  0.3991 ms
-enhance_plane_2d Y 1080p pa=1                                 1.7935 ms
-enhance_plane_2d C 540p pa=1                                  0.4735 ms
-color bgrx_to_i420 1080p (existing Blood)                     2.1397 ms
-color i420_to_bgrx 1080p (existing Blood)                     0.8785 ms
-color bgrx_to_nv12 1080p (existing Blood)                     2.1057 ms
-color nv12_to_bgrx 1080p (existing Blood)                     0.8935 ms
+enhance_plane_2d Y 1080p pa=0                                 1.1519 ms
+enhance_plane_2d C 540p pa=0                                  0.3030 ms
+enhance_plane_2d Y 1080p pa=1                                 1.4130 ms
+enhance_plane_2d C 540p pa=1                                  0.3733 ms
+color bgrx_to_i420 1080p (existing Blood)                     4.0380 ms
+color i420_to_bgrx 1080p (existing Blood)                     0.8976 ms
+color bgrx_to_nv12 1080p (existing Blood)                     4.0921 ms
+color nv12_to_bgrx 1080p (existing Blood)                     0.8713 ms
 --- full frame ---
-full 1080p LCEVC frame, Blood S16 stages pa=1                 2.9845 ms
+full 1080p LCEVC frame, Blood S16 stages pa=1                 2.3985 ms
