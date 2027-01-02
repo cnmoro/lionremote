@@ -24,9 +24,9 @@ authentication, and compatibility with every other VNC program.
 What it changes is how moving pictures travel. Classic VNC compresses each
 changed rectangle as a separate image, which takes a lot of bandwidth as soon as
 something scrolls or plays. LionRemote encodes the desktop as one H.264, HEVC or
-AV1 stream, on the GPU where there is one, and sends it over UDP. Once the
-picture stands still, it is replaced with a sharp copy, so text stays as crisp as
-in VNC.
+AV1 stream, on the GPU where there is one, and sends it over UDP. An optional
+experimental H.264 + LCEVC mode is also available. Once the picture stands
+still, it is replaced with a sharp copy, so text stays as crisp as in VNC.
 
 The idea of treating a desktop as a real-time video call comes from
 [TailRemote](https://github.com/LewisOrton/tailremote). No code was taken from it.
@@ -46,6 +46,7 @@ Measured on a 20 Mbit/s link with 30 ms round trip, 1920x1080
 | | LionRemote | TigerVNC | TailRemote |
 | :--- | :---: | :---: | :---: |
 | Video stream for motion (H.264, HEVC) | yes | no¹ | yes |
+| Experimental H.264 + LCEVC mode | yes | no | no |
 | AV1 | yes | no | no |
 | Exact text once the picture is still | yes | yes | no² |
 | UDP with loss recovery | yes | no | yes |
@@ -86,7 +87,7 @@ The package is for Ubuntu 24.04, Linux Mint 22 and later. It replaces the
 `tigervnc-*` packages and uses the same configuration files.
 
 ```sh
-sudo apt install ./lionremote_1.5.0_amd64.deb    # or _arm64.deb
+sudo apt install ./lionremote_1.6.0_amd64.deb    # or _arm64.deb
 ```
 
 To give a user a virtual desktop that runs as a service:
@@ -475,7 +476,7 @@ command line or in its configuration:
 | :--- | :--- | :--- |
 | `Video` | on | Send motion as video |
 | `VideoUdp` | on | Use UDP where it gets through |
-| `VideoEncoder` | `auto` | For example `h264_nvenc`, `hevc_vaapi` or `libx264` |
+| `VideoEncoder` | `auto` | For example `h264_nvenc`, `hevc_vaapi`, `libx264` or `lcevc` (experimental, used by `auto` when a viewer asks for it) |
 | `VideoBitrate` | 100 | Upper limit in Mbit/s |
 | `VideoSmallUpdates` | on | Send small changes losslessly instead of as video |
 | `FrameRate` | 144 | Most updates per second. A viewer gets as many as its screen can show, up to this |
@@ -487,7 +488,7 @@ command line or in its configuration:
 | :--- | :--- | :--- |
 | `Video` | on | Ask for video. Also in the options, as "Stream motion as video" |
 | `VideoUdp` | on | Accept video over UDP |
-| `VideoCodec` | `auto` | `h264`, `hevc` or `av1` |
+| `VideoCodec` | `auto` | `h264`, `hevc`, `av1`, or `lcevc` (experimental; also in the options, as "H.264 + LCEVC (Experimental)") |
 | `Audio` | on | Play the sound of the server |
 | `SavePasswords` | on | Offer to remember passwords |
 | `Toolbar` | on | Show the buttons at the upper edge |

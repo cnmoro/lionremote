@@ -338,6 +338,9 @@ namespace rfb {
 
     // setSupportsVideo() changes supportsVideo on an open connection
     void setSupportsVideo(bool enable);
+    // setVideoCodec() changes the advertised codec, -1 for all fast ones.
+    // LCEVC and other explicit codecs have to be requested this way.
+    void setVideoCodec(int codec);
 
     // How many pictures the screen here can show in a second, or 0
     int frameRate;

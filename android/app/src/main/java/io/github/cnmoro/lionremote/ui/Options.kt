@@ -54,7 +54,10 @@ fun PictureOptions(c: Connection, change: (Connection) -> Unit) {
         if (c.video) {
             ChoiceRow(stringResource(R.string.codec), listOf(
                 Codec.AUTO to stringResource(R.string.automatic), Codec.H264 to "H.264",
-                Codec.HEVC to "HEVC"), c.codec) { change(c.copy(codec = it)) }
+                Codec.HEVC to "HEVC",
+                Codec.LCEVC to stringResource(R.string.codec_lcevc)), c.codec) {
+                change(c.copy(codec = it))
+            }
             SwitchRow(stringResource(R.string.udp), c.udp, stringResource(R.string.udp_help)) {
                 change(c.copy(udp = it))
             }

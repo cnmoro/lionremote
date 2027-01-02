@@ -33,7 +33,7 @@ import org.json.JSONObject
 /** What to do about the size of the remote desktop. */
 enum class ResizeMode { KEEP, COMFORTABLE, SPACIOUS, NATIVE }
 
-enum class Codec(val id: Int) { AUTO(-1), H264(0), HEVC(1) }
+enum class Codec(val id: Int) { AUTO(-1), H264(0), HEVC(1), LCEVC(3) }
 
 data class Connection(
     val id: String = UUID.randomUUID().toString(),

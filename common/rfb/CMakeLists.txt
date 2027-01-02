@@ -90,8 +90,8 @@ if(UNIX)
 endif()
 
 if(HAVE_VIDEO)
-  target_sources(rfbserver PRIVATE AudioSource.cxx VideoEncoder.cxx
-                 VideoStream.cxx)
+  target_sources(rfbserver PRIVATE AudioSource.cxx LcevcVideoEncoder.cxx
+                 VideoEncoder.cxx VideoStream.cxx)
   target_sources(rfbclient PRIVATE LionVideoDecoder.cxx)
   target_sources(rfb PRIVATE Stripes.cxx VideoUdp.cxx)
   add_dependencies(rfb lioncore)

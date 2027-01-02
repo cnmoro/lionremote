@@ -48,6 +48,7 @@
     <string name="video_help">Filmes, rolagem e janelas suaves</string>
     <string name="codec">Codec</string>
     <string name="automatic">Automático</string>
+    <string name="codec_lcevc">H.264 + LCEVC (Experimental)</string>
     <string name="udp">Usar UDP</string>
     <string name="udp_help">Menos atraso quando pacotes se perdem</string>
     <string name="quality">Qualidade da imagem</string>

@@ -28,6 +28,7 @@ extern "C" {
 #include <core/i18n.h>
 
 #include <rfb/VideoEncoder.h>
+#include <rfb/LcevcVideoEncoder.h>
 #ifdef __APPLE__
 #include <rfb/VideoToolboxEncoder.h>
 #endif
@@ -507,6 +508,32 @@ std::unique_ptr<VideoEncoder> VideoEncoder::create(unsigned codecs,
   if (!quiet) {
     av_log_set_level(AV_LOG_QUIET);
     quiet = true;
+  }
+
+  // Experimental H.264 + LCEVC mode. It is only chosen when the viewer asked
+  // for it (or the server was told to use it), never as a silent default.
+  if ((codecs & (1u << videoCodecLCEVC)) &&
+      (wanted == "lcevc" || wanted == "h264_lcevc")) {
+    std::unique_ptr<VideoEncoder> encoder =
+      createLcevcVideoEncoder(width, height, fps);
+    if (encoder) {
+      vlog.info("Using %s (%s, software)", encoder->name(),
+                videoCodecName(encoder->codec()));
+      return encoder;
+    }
+    vlog.error("The experimental LCEVC encoder could not be opened");
+  }
+  if ((codecs & (1u << videoCodecLCEVC)) &&
+      (codecs & ~(1u << videoCodecLCEVC)) == 0 &&
+      wanted == "auto") {
+    std::unique_ptr<VideoEncoder> encoder =
+      createLcevcVideoEncoder(width, height, fps);
+    if (encoder) {
+      vlog.info("Using %s (%s, software)", encoder->name(),
+                videoCodecName(encoder->codec()));
+      return encoder;
+    }
+    vlog.error("The experimental LCEVC encoder could not be opened");
   }
 
 #ifdef __APPLE__

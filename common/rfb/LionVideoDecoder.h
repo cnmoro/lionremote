@@ -27,6 +27,8 @@ struct AVPacket;
 
 namespace rfb {
 
+  struct LcevcDecoderState;
+
   // VideoDecoder turns access units into pictures and copies the changed
   // parts to a framebuffer. It doesn't care how the data got here.
   class VideoDecoder {
@@ -48,6 +50,7 @@ namespace rfb {
   private:
     bool open(int codec);
     void close();
+    bool decodeLcevc(bool key, const uint8_t* data, size_t len);
 #ifdef __ANDROID__
   public:
     static bool pictureSize(int codec, const uint8_t* data, size_t len,
@@ -68,6 +71,7 @@ namespace rfb {
     AVFrame* incoming;
     AVFrame* software;
     const AVFrame* picture;
+    LcevcDecoderState* lcevc;
     std::vector<uint8_t> line;
     Stripes stripes;
   };

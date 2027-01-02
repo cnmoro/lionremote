@@ -309,6 +309,11 @@ JPEG quality level. 0 = Low, 9 = High. May be adjusted automatically if
 \fB-AutoSelect\fP is turned on. Default is 8.
 .
 .TP
+.B \-VideoCodec \fIcodec\fP
+The video codec to ask for: \fBauto\fP, \fBh264\fP, \fBhevc\fP, \fBav1\fP, or
+\fBlcevc\fP (experimental H.264 + LCEVC). Default is \fBauto\fP.
+.
+.TP
 .B \-ReconnectOnError
 Display a dialog with any error and offer the possibility to retry
 establishing the connection. In case this is off no dialog to

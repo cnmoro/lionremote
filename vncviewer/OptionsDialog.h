@@ -87,6 +87,7 @@ protected:
   Fl_Check_Button *autoselectCheckbox;
 #ifdef HAVE_VIDEO
   Fl_Check_Button *videoCheckbox;
+  Fl_Check_Button *lcevcCheckbox;
 #endif
   Fl_Check_Button *jpegCheckbox;
 

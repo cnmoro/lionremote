@@ -13,6 +13,7 @@
   <developer_name>The LionRemote authors</developer_name>
   <url type="homepage">https://github.com/cnmoro/lionremote</url>
   <releases>
+    <release version="1.6.0" date="2027-01-02"/>
     <release version="1.5.0" date="2027-01-01"/>
     <release version="1.4.0" date="2027-01-01"/>
     <release version="1.3.1" date="2027-01-01"/>

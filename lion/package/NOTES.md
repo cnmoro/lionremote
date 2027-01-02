@@ -1,3 +1,19 @@
+**New in 1.6.0**
+
+- **Experimental H.264 + LCEVC video mode.** A new codec choice, *H.264 + LCEVC
+  (Experimental)*, sends half-resolution H.264 as the base layer and the Blood
+  LCEVC enhancement stream on top, with automatic screen-content coding for
+  crisp text on desktop/UI content. It is off by default: standard H.264 stays
+  the default and older servers and viewers keep working.
+  - Desktop viewer: tick *H.264 + LCEVC (Experimental)* in the options, or pass
+    `-VideoCodec=lcevc`.
+  - Android: choose *H.264 + LCEVC (Experimental)* under Codec.
+  - Server: the default `VideoEncoder=auto` uses the mode when the viewer asks
+    for it; `-VideoEncoder=lcevc` forces it for viewers that support it.
+  - In the matched-bitrate benchmarks the codec beats H.264-only on quality and
+    speed across Cactus 3–12 Mbit/s, mixed UI/video, and desktop UI content.
+    Update both the server and the viewer to use it.
+
 **New in 1.5.0**
 
 - **USB devices, in both directions.** Use a webcam, gamepad, headset or thumb drive of

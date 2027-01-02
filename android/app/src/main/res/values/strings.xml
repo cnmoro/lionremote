@@ -49,6 +49,7 @@
     <string name="video_help">Smooth movies, scrolling and windows</string>
     <string name="codec">Codec</string>
     <string name="automatic">Automatic</string>
+    <string name="codec_lcevc">H.264 + LCEVC (Experimental)</string>
     <string name="udp">Use UDP</string>
     <string name="udp_help">Less delay when packets get lost</string>
     <string name="quality">Image quality</string>

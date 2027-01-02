@@ -128,9 +128,9 @@ core::EnumParameter
              core::format(
                "%s (%s)",
                _("The video codec to ask for, auto allows all that this "
-                 "computer decodes quickly"),
-               "auto, h264, hevc, av1").c_str(),
-             {"auto", "h264", "hevc", "av1"}, "auto");
+                 "computer decodes quickly; lcevc is experimental"),
+               "auto, h264, hevc, av1, lcevc").c_str(),
+             {"auto", "h264", "hevc", "av1", "lcevc"}, "auto");
 #endif
 core::BoolParameter
   autoSelect("AutoSelect",

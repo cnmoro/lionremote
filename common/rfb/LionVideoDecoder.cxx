@@ -31,6 +31,7 @@ extern "C" {
 #include <rdr/OutStream.h>
 
 #include <rfb/Exception.h>
+#include <rfb/LcevcCommon.h>
 #include <rfb/LionVideoDecoder.h>
 #include <rfb/PixelBuffer.h>
 
@@ -39,6 +40,74 @@ extern "C" {
 using namespace rfb;
 
 static core::LogWriter vlog("LionVideo");
+
+namespace rfb {
+
+  struct LcevcDecoderState {
+    int width, height;
+    std::vector<uint8_t> prevY, prevU, prevV;
+    std::vector<uint8_t> curY, curU, curV;
+    std::vector<uint8_t> dirtyY, dirtyU, dirtyV;
+    std::vector<uint8_t> outY, outU, outV;
+    std::vector<uint8_t> mvs;
+    AVFrame* frame;
+    bool havePrev;
+    bool prevScreen;
+
+    LcevcDecoderState() : width(0), height(0), frame(av_frame_alloc()),
+                          havePrev(false), prevScreen(false) {}
+    ~LcevcDecoderState() { if (frame) av_frame_free(&frame); }
+
+    void clearState() {
+      std::fill(prevY.begin(), prevY.end(), 0);
+      std::fill(prevU.begin(), prevU.end(), 0);
+      std::fill(prevV.begin(), prevV.end(), 0);
+      std::fill(curY.begin(), curY.end(), 0);
+      std::fill(curU.begin(), curU.end(), 0);
+      std::fill(curV.begin(), curV.end(), 0);
+      std::fill(dirtyY.begin(), dirtyY.end(), 0);
+      std::fill(dirtyU.begin(), dirtyU.end(), 0);
+      std::fill(dirtyV.begin(), dirtyV.end(), 0);
+    }
+
+    void reset(int w, int h) {
+      width = w;
+      height = h;
+      havePrev = false;
+      prevScreen = false;
+      if (frame)
+        av_frame_unref(frame);
+      if (w <= 0 || h <= 0) {
+        prevY.clear(); prevU.clear(); prevV.clear();
+        curY.clear(); curU.clear(); curV.clear();
+        dirtyY.clear(); dirtyU.clear(); dirtyV.clear();
+        outY.clear(); outU.clear(); outV.clear();
+        mvs.clear();
+        return;
+      }
+      int cw = w / 2, ch = h / 2;
+      size_t ySize = (size_t)h * w * 2;
+      size_t cSize = (size_t)ch * cw * 2;
+      size_t yDirty = (size_t)(w / 8) * (h / 8) * 4 + 64;
+      size_t cDirty = (size_t)(w / 4) * (h / 4) * 4 + 64;
+      prevY.assign(ySize, 0);
+      prevU.assign(cSize, 0);
+      prevV.assign(cSize, 0);
+      curY.assign(ySize, 0);
+      curU.assign(cSize, 0);
+      curV.assign(cSize, 0);
+      dirtyY.assign(yDirty, 0);
+      dirtyU.assign(cDirty, 0);
+      dirtyV.assign(cDirty, 0);
+      outY.assign((size_t)w * h, 0);
+      outU.assign((size_t)cw * ch, 0);
+      outV.assign((size_t)cw * ch, 0);
+      int gw = (cw + 7) / 8, gh = (ch + 7) / 8;
+      mvs.assign((size_t)gw * gh * 4, 0);
+    }
+  };
+
+}
 
 static const size_t headerSize = 12;
 
@@ -99,7 +168,7 @@ static AVPixelFormat chooseFormat(AVCodecContext*, const AVPixelFormat* list)
 VideoDecoder::VideoDecoder()
   : codec(-1), ctx(nullptr), device(nullptr), packet(av_packet_alloc()),
     frame(av_frame_alloc()), incoming(av_frame_alloc()),
-    software(av_frame_alloc()), picture(nullptr)
+    software(av_frame_alloc()), picture(nullptr), lcevc(new LcevcDecoderState())
 {
 }
 
@@ -111,10 +180,13 @@ VideoDecoder::~VideoDecoder()
   av_frame_free(&frame);
   av_frame_free(&incoming);
   av_frame_free(&software);
+  delete lcevc;
 }
 
 bool VideoDecoder::supported(int codec)
 {
+  if (codec == videoCodecLCEVC)
+    return findDecoder(videoCodecH264) != nullptr;
   return findDecoder(codec) != nullptr;
 }
 
@@ -124,6 +196,8 @@ bool VideoDecoder::fast(int codec)
     return false;
   if (codec == videoCodecH264)
     return true;
+  if (codec == videoCodecLCEVC)
+    return false;
 #ifdef __ANDROID__
   return MediaCodecDecoder::available(codec);
 #endif
@@ -150,6 +224,7 @@ void VideoDecoder::close()
   av_frame_unref(software);
   avcodec_free_context(&ctx);
   codec = -1;
+  lcevc->reset(0, 0);
 #ifdef __ANDROID__
   media.close();
 #endif
@@ -158,10 +233,12 @@ void VideoDecoder::close()
 bool VideoDecoder::open(int codec_)
 {
   const AVCodec* decoder;
+  bool lcevcCodec = codec_ == videoCodecLCEVC;
+  int baseCodec = lcevcCodec ? videoCodecH264 : codec_;
 
   close();
 
-  decoder = findDecoder(codec_);
+  decoder = findDecoder(baseCodec);
   if (!decoder)
     return false;
   ctx = avcodec_alloc_context3(decoder);
@@ -170,11 +247,19 @@ bool VideoDecoder::open(int codec_)
 
   // Frame threads would hold back one picture for each thread
   ctx->flags |= AV_CODEC_FLAG_LOW_DELAY;
-  ctx->thread_type = FF_THREAD_SLICE;
-  ctx->thread_count = codec_ == videoCodecAV1 ? 4 : 0;
+  if (lcevcCodec) {
+    // The enhancement needs the exact motion vectors of the base layer
+    // and a single frame per packet.
+    ctx->thread_type = 0;
+    ctx->thread_count = 1;
+    ctx->flags2 |= AV_CODEC_FLAG2_FAST | AV_CODEC_FLAG2_EXPORT_MVS;
+  } else {
+    ctx->thread_type = FF_THREAD_SLICE;
+    ctx->thread_count = codec_ == videoCodecAV1 ? 4 : 0;
+  }
 
 #if defined(WIN32) || defined(__APPLE__)
-  if (codec_ != videoCodecAV1) {
+  if (codec_ != videoCodecAV1 && !lcevcCodec) {
     if (!device)
       av_hwdevice_ctx_create(&device, hwDevice, nullptr, nullptr, 0);
     if (device) {
@@ -270,11 +355,115 @@ bool VideoDecoder::hardware(int codec_, bool key, const uint8_t* data,
 }
 #endif
 
+bool VideoDecoder::decodeLcevc(bool key, const uint8_t* data, size_t len)
+{
+  const uint8_t *base, *enh;
+  size_t baseLen, enhLen;
+  int ret;
+  bool got;
+
+  if (codec != videoCodecLCEVC) {
+    if (!key || !open(videoCodecLCEVC))
+      return false;
+  }
+  if (!lcevcParseAccessUnit(data, len, &base, &baseLen, &enh, &enhLen))
+    return false;
+
+  if (av_new_packet(packet, (int)baseLen) < 0)
+    return false;
+  memcpy(packet->data, base, baseLen);
+  if (key)
+    packet->flags |= AV_PKT_FLAG_KEY;
+  ret = avcodec_send_packet(ctx, packet);
+  av_packet_unref(packet);
+  if (ret < 0)
+    return false;
+
+  got = false;
+  while (avcodec_receive_frame(ctx, incoming) >= 0) {
+    got = true;
+    av_frame_unref(frame);
+    av_frame_move_ref(frame, incoming);
+  }
+  if (!got)
+    return false;
+
+  if (frame->width <= 0 || frame->height <= 0 ||
+      frame->width * 2 < 8 || frame->height * 2 < 8 ||
+      (frame->width * 2) % 8 != 0 || (frame->height * 2) % 8 != 0 ||
+      (frame->format != AV_PIX_FMT_YUV420P &&
+       frame->format != AV_PIX_FMT_YUVJ420P)) {
+    vlog.error(_("Unexpected base picture in LCEVC video"));
+    return false;
+  }
+
+  int w = frame->width * 2;
+  int h = frame->height * 2;
+  int cw = w / 2;
+  int ch = h / 2;
+  if (lcevc->width != w || lcevc->height != h)
+    lcevc->reset(w, h);
+
+  bool screen = enhLen >= 6 && (enh[4] & 4u) != 0u;
+  if (lcevc->havePrev && screen != lcevc->prevScreen)
+    lcevc->clearState();
+
+  lcevcExtractMvs(frame, lcevc->mvs.data(), (cw + 7) / 8, (ch + 7) / 8);
+
+  ret = lc_lcevc_decode_frame(
+    frame->data[0], (size_t)frame->linesize[0] * frame->height,
+    frame->linesize[0],
+    frame->data[1], (size_t)frame->linesize[1] * (frame->height / 2),
+    frame->linesize[1],
+    frame->data[2], (size_t)frame->linesize[2] * (frame->height / 2),
+    frame->linesize[2],
+    lcevc->prevY.data(), lcevc->prevY.size(), (uint64_t)w * 2,
+    lcevc->prevU.data(), lcevc->prevU.size(), (uint64_t)w,
+    lcevc->prevV.data(), lcevc->prevV.size(), (uint64_t)w,
+    lcevc->curY.data(), lcevc->curY.size(), (uint64_t)w * 2,
+    lcevc->curU.data(), lcevc->curU.size(), (uint64_t)w,
+    lcevc->curV.data(), lcevc->curV.size(), (uint64_t)w,
+    lcevc->dirtyY.data(), lcevc->dirtyY.size(),
+    lcevc->dirtyU.data(), lcevc->dirtyU.size(),
+    lcevc->dirtyV.data(), lcevc->dirtyV.size(),
+    lcevc->outY.data(), lcevc->outY.size(), (uint64_t)w,
+    lcevc->outU.data(), lcevc->outU.size(), (uint64_t)cw,
+    lcevc->outV.data(), lcevc->outV.size(), (uint64_t)cw,
+    enh, enhLen, (uint64_t)w, (uint64_t)h,
+    lcevc->mvs.data(), lcevc->mvs.size());
+  if (ret != 0) {
+    vlog.error(_("LCEVC enhancement decode failed (%d)"), ret);
+    return false;
+  }
+
+  std::swap(lcevc->prevY, lcevc->curY);
+  std::swap(lcevc->prevU, lcevc->curU);
+  std::swap(lcevc->prevV, lcevc->curV);
+  lcevc->havePrev = true;
+  lcevc->prevScreen = screen;
+
+  av_frame_unref(lcevc->frame);
+  lcevc->frame->format = AV_PIX_FMT_YUV420P;
+  lcevc->frame->width = w;
+  lcevc->frame->height = h;
+  lcevc->frame->data[0] = lcevc->outY.data();
+  lcevc->frame->data[1] = lcevc->outU.data();
+  lcevc->frame->data[2] = lcevc->outV.data();
+  lcevc->frame->linesize[0] = w;
+  lcevc->frame->linesize[1] = cw;
+  lcevc->frame->linesize[2] = cw;
+  picture = lcevc->frame;
+  return true;
+}
+
 bool VideoDecoder::decode(int codec_, bool key, const uint8_t* data,
                           size_t len)
 {
   bool got;
   int ret;
+
+  if (codec_ == videoCodecLCEVC)
+    return decodeLcevc(key, data, len);
 
 #ifdef __ANDROID__
   bool ok;

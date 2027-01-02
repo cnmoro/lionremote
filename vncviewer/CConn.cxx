@@ -88,6 +88,21 @@ std::string CConn::savedPassword;
 
 static core::LogWriter vlog("CConn");
 
+#ifdef HAVE_VIDEO
+static int parseVideoCodec(const char* name)
+{
+  if (strcasecmp(name, "h264") == 0)
+    return rfb::videoCodecH264;
+  if (strcasecmp(name, "hevc") == 0)
+    return rfb::videoCodecHEVC;
+  if (strcasecmp(name, "av1") == 0)
+    return rfb::videoCodecAV1;
+  if (strcasecmp(name, "lcevc") == 0)
+    return rfb::videoCodecLCEVC;
+  return -1;
+}
+#endif
+
 // 8 colours (1 bit per component)
 static const rfb::PixelFormat verylowColourPF(8, 3,false, true,
                                               1, 1, 1, 2, 1, 0);
@@ -147,12 +162,7 @@ CConn::CConn()
 
 #ifdef HAVE_VIDEO
   supportsVideo = ::video;
-  if (::videoCodec == "h264")
-    videoCodec = rfb::videoCodecH264;
-  else if (::videoCodec == "hevc")
-    videoCodec = rfb::videoCodecHEVC;
-  else if (::videoCodec == "av1")
-    videoCodec = rfb::videoCodecAV1;
+  videoCodec = parseVideoCodec(::videoCodec.getValueStr().c_str());
 #endif
 #ifdef HAVE_VIDEO_UDP
   supportsVideoUdp = ::videoUdp;
@@ -1299,6 +1309,7 @@ void CConn::handleOptions(void *data)
 
 #ifdef HAVE_VIDEO
   self->setSupportsVideo(::video);
+  self->setVideoCodec(parseVideoCodec(::videoCodec.getValueStr().c_str()));
 #endif
   self->updateEncoding();
   self->updateCompressLevel();

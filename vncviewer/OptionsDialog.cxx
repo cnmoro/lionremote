@@ -178,6 +178,7 @@ void OptionsDialog::loadOptions(void)
   autoselectCheckbox->value(autoSelect);
 #ifdef HAVE_VIDEO
   videoCheckbox->value(video);
+  lcevcCheckbox->value(videoCodec == "lcevc");
 #endif
   jpegCheckbox->value(!rfb::CConnection::noJpeg);
 
@@ -389,6 +390,10 @@ void OptionsDialog::storeOptions(void)
   autoSelect.setParam(autoselectCheckbox->value());
 #ifdef HAVE_VIDEO
   video.setParam(videoCheckbox->value());
+  if (lcevcCheckbox->value())
+    videoCodec.setParam("lcevc");
+  else if (videoCodec == "lcevc")
+    videoCodec.setParam("auto");
 #endif
   rfb::CConnection::noJpeg.setParam(!jpegCheckbox->value());
 
@@ -586,6 +591,13 @@ void OptionsDialog::createCompressionPage(int tx, int ty, int tw, int th)
                                               CHECK_MIN_WIDTH,
                                               CHECK_HEIGHT,
                                               _("Allow JPEG compression")));
+#ifdef HAVE_VIDEO
+  lcevcCheckbox = new Fl_Check_Button(LBLRIGHT(tx + half_width + INNER_MARGIN,
+                                               ty,
+                                               CHECK_MIN_WIDTH,
+                                               CHECK_HEIGHT,
+                                               _("H.264 + LCEVC (Experimental)")));
+#endif
   ty += CHECK_HEIGHT + INNER_MARGIN;
 
   /* Two columns */

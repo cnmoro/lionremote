@@ -74,8 +74,9 @@ core::BoolParameter rfb::Server::videoUdp
  true);
 core::StringParameter rfb::Server::videoEncoder
 ("VideoEncoder",
- _("The video encoder to use, such as h264_nvenc, hevc_vaapi or libx264 "
-   "(auto picks the fastest one that works)"),
+ _("The video encoder to use, such as h264_nvenc, hevc_vaapi, libx264 or "
+   "lcevc (experimental H.264 + LCEVC; auto uses it when a viewer asks for "
+   "it, otherwise picks the fastest codec that works)"),
  "auto");
 core::IntParameter rfb::Server::videoBitrate
 ("VideoBitrate",

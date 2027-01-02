@@ -136,7 +136,8 @@ Client::Client(const Options& options_, std::shared_ptr<Display> display_,
   videoCodec = options.codec;
   supportsVideoUdp = options.udp;
   frameRate = options.frameRate;
-  if (options.video && options.udp) {
+  if (options.video && options.udp &&
+      options.codec != rfb::videoCodecLCEVC) {
     videoSink.reset(new DisplaySink(display, events.get()));
     videoDirect.reset(new rfb::MediaCodecStream(videoSink.get()));
   }

@@ -16,7 +16,9 @@
 //   u32 frame        frame number, one more than the previous frame
 //   u32 length       bytes of video after the rectangles
 //   rects * (u16 x, u16 y, u16 width, u16 height)
-//   length * u8      one access unit: Annex B (H.264, HEVC) or OBUs (AV1)
+//   length * u8      one access unit: Annex B (H.264, HEVC), OBUs (AV1), or
+//                    for videoCodecLCEVC the two-part container from
+//                    LcevcCommon.h (base H.264 + enhancement)
 //
 // The video always shows the whole desktop, but the client only copies the
 // listed rectangles to the screen. Everything else keeps the exact pixels it
@@ -33,7 +35,10 @@ namespace rfb {
     videoCodecH264 = 0,
     videoCodecHEVC = 1,
     videoCodecAV1 = 2,
-    videoCodecMax = 3,
+    // Experimental: half-resolution H.264 base plus the Blood LCEVC
+    // enhancement stream. Only used when the viewer asks for it.
+    videoCodecLCEVC = 3,
+    videoCodecMax = 4,
   };
 
   const uint8_t videoFlagKey = 0x01;
@@ -47,6 +52,7 @@ namespace rfb {
     case videoCodecH264: return "H.264";
     case videoCodecHEVC: return "HEVC";
     case videoCodecAV1:  return "AV1";
+    case videoCodecLCEVC: return "H.264 + LCEVC (Experimental)";
     }
     return "unknown";
   }

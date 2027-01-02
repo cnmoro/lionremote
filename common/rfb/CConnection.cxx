@@ -1258,6 +1258,14 @@ void CConnection::setSupportsVideo(bool enable)
   encodingChange = true;
 }
 
+void CConnection::setVideoCodec(int codec)
+{
+  if (videoCodec == codec)
+    return;
+  videoCodec = codec;
+  encodingChange = true;
+}
+
 bool CConnection::isSecure() const
 {
   return csecurity ? csecurity->isSecure() : false;
