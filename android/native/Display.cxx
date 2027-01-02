@@ -138,7 +138,8 @@ void main() {
   vec3 rgb = vec3(y + 1.792741 * cr,
                   y - 0.213249 * cb - 0.532909 * cr,
                   y + 2.112402 * cb);
-  color = vec4(clamp(rgb, 0.0, 1.0).bgr, 1.0);
+  vec3 c = clamp(rgb, 0.0, 1.0);
+  color = vec4(c.b, c.g, c.r, 1.0);
 }
 )";
 
@@ -146,15 +147,26 @@ void main() {
 static unsigned linkProgram(const char* vertex, const char* fragment)
 {
   unsigned program = glCreateProgram();
-  int ok;
+  unsigned shaders[2] = { 0, 0 };
+  int ok = 0;
+  if (!program)
+    return 0;
   for (int i = 0; i < 2; i++) {
-    unsigned shader = glCreateShader(i ? GL_FRAGMENT_SHADER :
-                                         GL_VERTEX_SHADER);
+    shaders[i] = glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
     const char* source = i ? fragment : vertex;
-    glShaderSource(shader, 1, &source, nullptr);
-    glCompileShader(shader);
-    glAttachShader(program, shader);
-    glDeleteShader(shader);
+    glShaderSource(shaders[i], 1, &source, nullptr);
+    glCompileShader(shaders[i]);
+    glGetShaderiv(shaders[i], GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+      char text[1000] = "";
+      glGetShaderInfoLog(shaders[i], sizeof(text), nullptr, text);
+      vlog.error("Shader: %s", text);
+      glDeleteShader(shaders[i]);
+      glDeleteShader(shaders[0]);
+      glDeleteProgram(program);
+      return 0;
+    }
+    glAttachShader(program, shaders[i]);
   }
   glLinkProgram(program);
   glGetProgramiv(program, GL_LINK_STATUS, &ok);
@@ -162,6 +174,12 @@ static unsigned linkProgram(const char* vertex, const char* fragment)
     char text[1000] = "";
     glGetProgramInfoLog(program, sizeof(text), nullptr, text);
     vlog.error("Shader: %s", text);
+  }
+  glDeleteShader(shaders[0]);
+  glDeleteShader(shaders[1]);
+  if (!ok) {
+    glDeleteProgram(program);
+    return 0;
   }
   return program;
 }
@@ -201,7 +219,7 @@ Display::Display()
     uSize(0), uScale(0), uCursorRect(0), uVideoRect(0), uVideoPart(0),
     uRawRect(0), uRawPart(0),
     yuvWidth(0), yuvHeight(0), yuvCWidth(0), yuvCHeight(0),
-    yuvTexWidth(0), yuvTexHeight(0),
+    yuvTexWidth(0), yuvTexHeight(0), yuvReady(false),
     yuvProgram(0), yuvYTexture(0), yuvUTexture(0), yuvVTexture(0),
     uYuvRect(0), uYuvPart(0), uYuvY(0), uYuvU(0), uYuvV(0)
 {
@@ -229,6 +247,7 @@ void Display::resize(int width_, int height_)
   resized = true;
   dirty.clear();
   yuvDirty.clear();
+  yuvValid.clear();
   yuvWidth = yuvHeight = yuvCWidth = yuvCHeight = 0;
   yuvTexWidth = yuvTexHeight = 0;
   // Whatever still comes is for the old size
@@ -263,11 +282,12 @@ void Display::update(const core::Region& changed, const rfb::PixelBuffer* pb)
   stale.assign_subtract(changed);
   newestChanged.assign_subtract(changed);
   yuvDirty.assign_subtract(changed);
+  yuvValid.assign_subtract(changed);
   for (Expected& e : expected)
     e.changed.assign_subtract(changed);
 }
 
-void Display::presentYuv(int picWidth, int picHeight,
+bool Display::presentYuv(int picWidth, int picHeight,
                          const uint8_t* y, int yStride,
                          const uint8_t* u, int uStride,
                          const uint8_t* v, int vStride,
@@ -275,10 +295,12 @@ void Display::presentYuv(int picWidth, int picHeight,
 {
   std::lock_guard<std::mutex> guard(lock);
 
+  if (!yuvReady || yuvProgram == 0)
+    return false;
   if (picWidth <= 0 || picHeight <= 0 || width <= 0 || height <= 0)
-    return;
+    return false;
   if ((picWidth & 1) || (picHeight & 1))
-    return;
+    return false;
   if (yuvWidth != picWidth || yuvHeight != picHeight) {
     yuvWidth = picWidth;
     yuvHeight = picHeight;
@@ -288,6 +310,7 @@ void Display::presentYuv(int picWidth, int picHeight,
     yuvU.assign((size_t)yuvCWidth * yuvCHeight, 0);
     yuvV.assign((size_t)yuvCWidth * yuvCHeight, 0);
     yuvDirty.clear();
+    yuvValid.clear();
     yuvTexWidth = yuvTexHeight = 0;
   }
 
@@ -316,8 +339,10 @@ void Display::presentYuv(int picWidth, int picHeight,
              v + (size_t)(cy0 + row) * vStride + cx0, cw);
     }
     yuvDirty.assign_union(r);
+    yuvValid.assign_union(r);
     stale.assign_union(r);
   }
+  return true;
 }
 
 ANativeWindow* Display::openVideo(const void* owner, int w, int h,
@@ -531,11 +556,15 @@ bool Display::contextCreated()
     }
   }
   yuvProgram = linkProgram(vertexSource, yuvFragmentSource);
-  uYuvRect = glGetUniformLocation(yuvProgram, "rect");
-  uYuvPart = glGetUniformLocation(yuvProgram, "part");
-  uYuvY = glGetUniformLocation(yuvProgram, "texY");
-  uYuvU = glGetUniformLocation(yuvProgram, "texU");
-  uYuvV = glGetUniformLocation(yuvProgram, "texV");
+  if (yuvProgram) {
+    uYuvRect = glGetUniformLocation(yuvProgram, "rect");
+    uYuvPart = glGetUniformLocation(yuvProgram, "part");
+    uYuvY = glGetUniformLocation(yuvProgram, "texY");
+    uYuvU = glGetUniformLocation(yuvProgram, "texU");
+    uYuvV = glGetUniformLocation(yuvProgram, "texV");
+  } else {
+    uYuvRect = uYuvPart = uYuvY = uYuvU = uYuvV = -1;
+  }
   texture = makeTexture();
   cursorTexture = makeTexture();
   yuvYTexture = makeTexture();
@@ -551,6 +580,16 @@ bool Display::contextCreated()
   glGenTextures(1, &videoTexture);
   glGenFramebuffers(1, &framebuffer);
   glGenVertexArrays(1, &array);
+  yuvReady = checkYuvProgram();
+  if (!yuvReady) {
+    if (yuvProgram)
+      glDeleteProgram(yuvProgram);
+    yuvProgram = 0;
+    yuvDirty.clear();
+  } else if (yuvWidth > 0 && !yuvValid.is_empty()) {
+    // The new context has none of the pictures that were shown before
+    yuvDirty.assign_union(yuvValid);
+  }
   textureWidth = textureHeight = 0;
   cursorChanged = true;
   shownFence = nullptr;
@@ -792,12 +831,116 @@ void Display::drawVideo()
   destroyImage(eglGetCurrentDisplay(), image);
 }
 
+bool Display::checkYuvProgram()
+{
+  unsigned texY = 0, texU = 0, texV = 0, outTex = 0, fbo = 0;
+  const int size = 8;
+  uint8_t pixels[8 * 8 * 4];
+  bool ok = false;
+
+  if (!yuvProgram)
+    return false;
+  while (glGetError() != GL_NO_ERROR) {}
+
+  glGenTextures(1, &texY);
+  glGenTextures(1, &texU);
+  glGenTextures(1, &texV);
+  glGenTextures(1, &outTex);
+  glGenFramebuffers(1, &fbo);
+  if (!texY || !texU || !texV || !outTex || !fbo)
+    goto done;
+
+  for (unsigned t : { texY, texU, texV }) {
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  }
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  {
+    uint8_t y[8 * 8], uv[4 * 4];
+    for (int row = 0; row < size; row++)
+      for (int x = 0; x < size; x++)
+        y[row * size + x] = row < size / 2 ? 40 : 200;
+    memset(uv, 128, sizeof(uv));
+    glBindTexture(GL_TEXTURE_2D, texY);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, size, size, 0, GL_RED,
+                 GL_UNSIGNED_BYTE, y);
+    glBindTexture(GL_TEXTURE_2D, texU);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, size / 2, size / 2, 0, GL_RED,
+                 GL_UNSIGNED_BYTE, uv);
+    glBindTexture(GL_TEXTURE_2D, texV);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, size / 2, size / 2, 0, GL_RED,
+                 GL_UNSIGNED_BYTE, uv);
+  }
+  glBindTexture(GL_TEXTURE_2D, outTex);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size, size, 0, GL_RGBA,
+               GL_UNSIGNED_BYTE, nullptr);
+  glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                         GL_TEXTURE_2D, outTex, 0);
+  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    goto done;
+  glViewport(0, 0, size, size);
+  glDisable(GL_SCISSOR_TEST);
+  glDisable(GL_BLEND);
+  glBindVertexArray(array);
+  glUseProgram(yuvProgram);
+  glUniform1i(uYuvY, 0);
+  glUniform1i(uYuvU, 1);
+  glUniform1i(uYuvV, 2);
+  glUniform4f(uYuvRect, 0, 1, 1, -1);
+  glUniform4f(uYuvPart, 0, 0, 1, 1);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, texY);
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_2D, texU);
+  glActiveTexture(GL_TEXTURE2);
+  glBindTexture(GL_TEXTURE_2D, texV);
+  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadPixels(0, 0, size, size, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+  glPixelStorei(GL_PACK_ALIGNMENT, 4);
+  if (glGetError() == GL_NO_ERROR) {
+    const uint8_t* dark = &pixels[(1 * size + size / 2) * 4];
+    const uint8_t* light = &pixels[(6 * size + size / 2) * 4];
+    ok = dark[0] < 100 && light[0] > 150 &&
+         abs((int)dark[0] - (int)dark[1]) <= 8 &&
+         abs((int)dark[1] - (int)dark[2]) <= 8 &&
+         abs((int)light[0] - (int)light[1]) <= 8 &&
+         abs((int)light[1] - (int)light[2]) <= 8;
+  }
+done:
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glActiveTexture(GL_TEXTURE0);
+  if (fbo)
+    glDeleteFramebuffers(1, &fbo);
+  if (outTex)
+    glDeleteTextures(1, &outTex);
+  if (texY)
+    glDeleteTextures(1, &texY);
+  if (texU)
+    glDeleteTextures(1, &texU);
+  if (texV)
+    glDeleteTextures(1, &texV);
+  while (glGetError() != GL_NO_ERROR) {}
+  if (!ok)
+    vlog.error("GPU YUV video is not usable, falling back to CPU conversion");
+  return ok;
+}
+
 void Display::drawYuvVideo()
 {
   std::vector<core::Rect> rects;
 
   if (yuvWidth == 0 || yuvHeight == 0 || yuvDirty.is_empty() ||
-      yuvProgram == 0)
+      !yuvReady || yuvProgram == 0)
     return;
   yuvDirty.get_rects(&rects);
   if (rects.empty()) {
@@ -807,6 +950,7 @@ void Display::drawYuvVideo()
 
   glActiveTexture(GL_TEXTURE0);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
   glBindTexture(GL_TEXTURE_2D, yuvYTexture);
   if (yuvTexWidth != yuvWidth || yuvTexHeight != yuvHeight) {
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, yuvWidth, yuvHeight, 0,
@@ -821,57 +965,93 @@ void Display::drawYuvVideo()
     yuvTexHeight = yuvHeight;
   }
   for (const core::Rect& r : rects) {
+    int rw = r.width(), rh = r.height();
+    const uint8_t* y;
+    if (r.tl.x == 0 && rw == yuvWidth) {
+      y = &yuvY[(size_t)r.tl.y * yuvWidth];
+    } else {
+      yuvPackY.resize((size_t)rw * rh);
+      for (int row = 0; row < rh; row++)
+        memcpy(&yuvPackY[(size_t)row * rw],
+               &yuvY[(size_t)(r.tl.y + row) * yuvWidth + r.tl.x], rw);
+      y = yuvPackY.data();
+    }
     glBindTexture(GL_TEXTURE_2D, yuvYTexture);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, yuvWidth);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, r.tl.x, r.tl.y, r.width(), r.height(),
-                    GL_RED, GL_UNSIGNED_BYTE,
-                    &yuvY[(size_t)r.tl.y * yuvWidth + r.tl.x]);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, r.tl.x, r.tl.y, rw, rh,
+                    GL_RED, GL_UNSIGNED_BYTE, y);
+
     int cx0 = r.tl.x / 2, cy0 = r.tl.y / 2;
     int cx1 = (r.br.x + 1) / 2, cy1 = (r.br.y + 1) / 2;
     int cw = cx1 - cx0, ch = cy1 - cy0;
     if (cw > 0 && ch > 0) {
+      const uint8_t *up, *vp;
+      if (cx0 == 0 && cw == yuvCWidth) {
+        up = &yuvU[(size_t)cy0 * yuvCWidth];
+        vp = &yuvV[(size_t)cy0 * yuvCWidth];
+      } else {
+        yuvPackU.resize((size_t)cw * ch);
+        yuvPackV.resize((size_t)cw * ch);
+        for (int row = 0; row < ch; row++) {
+          memcpy(&yuvPackU[(size_t)row * cw],
+                 &yuvU[(size_t)(cy0 + row) * yuvCWidth + cx0], cw);
+          memcpy(&yuvPackV[(size_t)row * cw],
+                 &yuvV[(size_t)(cy0 + row) * yuvCWidth + cx0], cw);
+        }
+        up = yuvPackU.data();
+        vp = yuvPackV.data();
+      }
       glBindTexture(GL_TEXTURE_2D, yuvUTexture);
-      glPixelStorei(GL_UNPACK_ROW_LENGTH, yuvCWidth);
       glTexSubImage2D(GL_TEXTURE_2D, 0, cx0, cy0, cw, ch,
-                      GL_RED, GL_UNSIGNED_BYTE,
-                      &yuvU[(size_t)cy0 * yuvCWidth + cx0]);
+                      GL_RED, GL_UNSIGNED_BYTE, up);
       glBindTexture(GL_TEXTURE_2D, yuvVTexture);
       glTexSubImage2D(GL_TEXTURE_2D, 0, cx0, cy0, cw, ch,
-                      GL_RED, GL_UNSIGNED_BYTE,
-                      &yuvV[(size_t)cy0 * yuvCWidth + cx0]);
+                      GL_RED, GL_UNSIGNED_BYTE, vp);
     }
   }
-  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 
   glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
                          GL_TEXTURE_2D, texture, 0);
-  glViewport(0, 0, width, height);
-  glBindVertexArray(array);
-  glDisable(GL_BLEND);
-  glUseProgram(yuvProgram);
-  glUniform1i(uYuvY, 0);
-  glUniform1i(uYuvU, 1);
-  glUniform1i(uYuvV, 2);
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, yuvYTexture);
-  glActiveTexture(GL_TEXTURE1);
-  glBindTexture(GL_TEXTURE_2D, yuvUTexture);
-  glActiveTexture(GL_TEXTURE2);
-  glBindTexture(GL_TEXTURE_2D, yuvVTexture);
-  for (const core::Rect& r : rects) {
-    float y = (float)r.tl.y / height, h = (float)r.height() / height;
-    glUniform4f(uYuvRect, (float)r.tl.x / width, 1 - y,
-                (float)r.width() / width, -h);
-    glUniform4f(uYuvPart, (float)r.tl.x / yuvWidth,
-                (float)r.tl.y / yuvHeight,
-                (float)r.width() / yuvWidth,
-                (float)r.height() / yuvHeight);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  bool complete =
+    glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+  if (complete) {
+    glViewport(0, 0, width, height);
+    glBindVertexArray(array);
+    glDisable(GL_BLEND);
+    glUseProgram(yuvProgram);
+    glUniform1i(uYuvY, 0);
+    glUniform1i(uYuvU, 1);
+    glUniform1i(uYuvV, 2);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, yuvYTexture);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, yuvUTexture);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, yuvVTexture);
+    for (const core::Rect& r : rects) {
+      float y = (float)r.tl.y / height, h = (float)r.height() / height;
+      glUniform4f(uYuvRect, (float)r.tl.x / width, 1 - y,
+                  (float)r.width() / width, -h);
+      glUniform4f(uYuvPart, (float)r.tl.x / yuvWidth,
+                  (float)r.tl.y / yuvHeight,
+                  (float)r.width() / yuvWidth,
+                  (float)r.height() / yuvHeight);
+      glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
   }
+  GLenum err = complete ? glGetError() : GL_INVALID_FRAMEBUFFER_OPERATION;
   glActiveTexture(GL_TEXTURE0);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  if (err != GL_NO_ERROR) {
+    vlog.error("GPU YUV video failed (0x%x), falling back to CPU conversion",
+               err);
+    yuvReady = false;
+    yuvDirty.clear();
+    yuvValid.clear();
+    return;
+  }
   yuvDirty.clear();
 }
 

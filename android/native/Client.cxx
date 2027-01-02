@@ -89,8 +89,9 @@ public:
   {
     if (!display)
       return false;
-    display->presentYuv(width, height, y, yStride, u, uStride, v, vStride,
-                        rects, count);
+    if (!display->presentYuv(width, height, y, yStride, u, uStride, v, vStride,
+                             rects, count))
+      return false;
     if (events)
       events->frame();
     return true;
