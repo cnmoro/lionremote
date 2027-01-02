@@ -1,79 +1,58 @@
 Fast Blood LCEVC-style enhancement codec - final measurements
+Environment: 10-frame 1920x1080p50 clips; single-threaded CPU time
+(CLOCK_THREAD_CPUTIME_ID), median of 5 alternating runs pinned to CPU 4.
+Shared host (load ~2-4); absolute ms vary slightly, ratios are alternating.
 
-Environment: 10-frame 1920x1080p50 Cactus clip; single-threaded CPU time
-(CLOCK_THREAD_CPUTIME_ID), median of 5 runs alternating the two codecs pinned
-to CPU 4. Host was shared (load average ~2-3); absolute ms are slightly noisy,
-ratios are from alternating runs.
-
-LCEVC base: 960x540 libx264 preset veryfast, tune=psnr, zero-latency
-(bframes=0, rc-lookahead=0, sync-lookahead=0, mbtree=0), plus subme=4,
-me=dia, merange=8 and a frame-0 zone CRF delta. Base encode/reconstruction
-uses libavcodec for the fair in-process comparison; direct x264 pic_out was
-verified separately (below).
-H.264-only baseline: 1920x1080 libx264 preset superfast, tune=zerolatency,
-forced-idr, ref=1, slices=4, bframes=0, no lookahead/mbtree, CRF plus
-frame-0 zone delta 2, tuned to the same total bitrate.
-Fast enhancement: qshift=12, mode_cost2=16, luma 8x8 WHT, sparse 8x8 chroma
-WHT on rows 0..535 (bottom 4 chroma rows base-only), temporal MC from base MVs.
+LCEVC base: 960x540 libx264 preset veryfast tune=psnr, zero-latency
+(bframes=0,rc-lookahead=0,sync-lookahead=0,mbtree=0,subme=4,me=dia,merange=8)
+plus frame-0 zone CRF delta. H.264-only baseline: 1920x1080 libx264
+preset superfast tune=zerolatency forced-idr ref=1 slices=4 bframes=0, no
+lookahead/mbtree, CRF+frame-0 zone delta2, matched total bitrate.
+Enhancement: qshift=12, mode_cost2=16. Non-screen path: 8x8 WHT luma,
+sparse 8x8 chroma (rows 0..535), temporal MC from base MVs. Auto SCC
+screen mode: enabled when >50% of 64 sampled 8x8 Y blocks are flat
+(Cactus/mix30 detect false; pure_ui detects true); can also force with
+negative mode_cost2.
 
 Matched-bitrate comparison, Cactus 1080p10:
 target_Mbps, L_tot_Mbps, L_base_Mbps, L_enh_Mbps, L_Y, L_U, L_V, L_YUV, L_base_enc_ms, L_base_dec_ms, L_enh_enc_ms, L_enh_dec_ms, L_server_enc_direct_ms, L_total_enc_ms, L_total_dec_ms, H_tot_Mbps, H_Y, H_U, H_V, H_YUV, H_enc_ms, H_dec_ms
-3.0, 3.001, 2.882, 0.120, 30.849, 36.192, 36.974, 32.064, 5.86, 1.71, 2.49, 1.31, 8.35, 10.06, 3.02, 3.000, 29.586, 36.559, 37.481, 30.969, 9.702, 4.175
-5.5, 5.498, 4.674, 0.824, 32.609, 36.989, 38.192, 33.724, 6.53, 2.11, 3.18, 1.71, 9.71, 11.82, 3.82, 5.489, 32.285, 37.328, 38.799, 33.499, 10.985, 4.937
-8.0, 7.999, 6.594, 1.405, 33.653, 37.438, 38.925, 34.700, 7.20, 2.51, 3.55, 1.87, 10.75, 13.26, 4.38, 8.000, 33.581, 37.721, 39.474, 34.694, 11.947, 5.605
-10.0, 10.002, 7.379, 2.623, 34.325, 37.619, 39.242, 35.302, 7.36, 2.65, 4.39, 2.23, 11.75, 14.40, 4.88, 9.991, 34.237, 37.903, 39.855, 35.294, 12.558, 6.022
-12.0, 11.999, 8.946, 3.052, 34.806, 37.888, 39.760, 35.765, 7.78, 2.95, 4.60, 2.33, 12.38, 15.33, 5.28, 12.002, 34.708, 38.038, 40.129, 35.721, 13.032, 6.406
+3.0, 3.001, 2.882, 0.120, 30.849, 36.192, 36.974, 32.064, 5.96, 1.73, 2.52, 1.30, 8.48, 10.21, 3.03, 3.000, 29.586, 36.559, 37.481, 30.969, 9.74, 4.13
+5.5, 5.498, 4.674, 0.824, 32.609, 36.989, 38.192, 33.724, 6.49, 2.09, 3.23, 1.74, 9.72, 11.81, 3.83, 5.489, 32.285, 37.328, 38.799, 33.499, 10.90, 4.85
+8.0, 7.999, 6.594, 1.405, 33.653, 37.438, 38.925, 34.700, 7.11, 2.48, 3.55, 1.88, 10.66, 13.14, 4.36, 8.000, 33.581, 37.721, 39.474, 34.694, 11.63, 5.47
+10.0, 10.002, 7.379, 2.623, 34.325, 37.619, 39.242, 35.302, 7.38, 2.63, 4.37, 2.16, 11.75, 14.38, 4.79, 9.991, 34.237, 37.903, 39.855, 35.294, 12.53, 5.87
+12.0, 11.999, 8.946, 3.052, 34.806, 37.888, 39.760, 35.765, 7.69, 2.90, 4.54, 2.23, 12.23, 15.13, 5.13, 12.002, 34.708, 38.038, 40.129, 35.721, 13.17, 6.41
 
-Delta YUV vs H.264-only: +1.095, +0.225, +0.006, +0.008, +0.044 dB
-(all five matched Cactus points positive; luma Y is ahead at 8-12 Mbps;
-remaining high-rate YUV margin is small because chroma is still behind).
-Server encode speed ratio (H/L): 1.16x, 1.13x, 1.11x, 1.07x, 1.05x.
-Total decode speed ratio (H/L): 1.38x, 1.29x, 1.28x, 1.23x, 1.21x.
-L_server_enc_direct = base_enc + enh_enc (assumes base reconstruction from
-direct x264 pic_out; benchmark still decodes base separately for MVs and for
-L_total_enc / L_total_dec).
+Cactus Delta YUV: +1.095, +0.225, +0.006, +0.008, +0.044 dB (all positive).
+Server encode speed H/L: 1.15x, 1.12x, 1.09x, 1.07x, 1.08x.
+Total decode speed H/L: 1.36x, 1.27x, 1.25x, 1.23x, 1.25x.
+Configs (base_crf, zd, lambda):
+  3.0:  28.0, 6, 21700000
+  5.5:  25.0, 4, 5150000
+  8.0:  21.5, 5, 3185935
+  10.0: 20.75, 5, 1863636
+  12.0: 19.5, 4, 1512952
 
-Per-point config (base_crf, zone_delta, lambda):
-3.0:  crf=28.0, zd=6, lambda=21700000
-5.5:  crf=25.0, zd=4, lambda=5150000
-8.0:  crf=21.5, zd=5, lambda=3185935
-10.0: crf=20.75, zd=5, lambda=1863636
-12.0: crf=19.5, zd=4, lambda=1512952
+mix30 matched ~7.125 Mbps:
+LCEVC crf=22 zd=4 lam=2851768 tot=7.126M Y=34.789 U=40.098 V=40.925 YUV=36.002 be=6.87 bd=2.33 ee=3.50 ed=1.80
+H264  crf=30 zd=2 tot=7.125M Y=34.639 U=40.338 V=41.266 YUV=35.901 enc=11.42 dec=5.25
+Delta YUV +0.101 dB; server encode 10.37 vs 11.42 ms (0.91x); decode 4.13 vs 5.25 ms (1.27x).
 
-Mix30 (30% UI/70% Cactus) matched point:
-LCEVC crf=22, zd=4, lambda=2851768: tot=7.126M Y=34.789 U=40.098 V=40.925
-  YUV=36.002, base_enc=6.76 base_dec=2.36 enh_enc=3.43 enh_dec=1.79
-H264-only crf=30, zd=2: tot=7.125M Y=34.639 U=40.338 V=41.266 YUV=35.901
-  enc=11.245 dec=5.250
-Quality: +0.101 dB YUV. Server encode 10.19 vs 11.25 ms (1.10x faster);
-decode 4.15 vs 5.25 ms (1.27x faster).
-
-Pure UI/text (synthetic sharp 1080p desktop; 10 frames) matched point:
-LCEVC fast non-screen crf=30, zd=2, qshift=12, lambda=3194065:
-  tot=2.651M Y=37.274 U=40.805 V=43.190 YUV=38.335
-  base_enc=3.32 base_dec=1.15 enh_enc=3.12 enh_dec=1.80
-H264-only crf=24, zd=2:
-  tot=2.655M Y=48.008 U=47.817 V=49.130 YUV=48.142
-  enc=7.521 dec=3.505
-LCEVC screen/output-domain experimental mode (mode_cost2=-16), crf=28, qshift=12,
-lambda=2531898:
-  tot=2.650M Y=38.428 U=41.085 V=43.840 YUV=39.370
-  base_enc=3.40 base_dec=1.19 enh_enc=8.15 enh_dec=6.18
-PURE UI TARGET NOT MET: LCEVC is faster on non-screen path
-(server encode 6.44 vs 7.52 ms, decode 2.95 vs 3.51 ms) but trails H.264-only
-by 9.8 dB YUV at 2.65 Mbps (8.8 dB with slower experimental screen mode).
-The 540p base loses crisp 1-pixel glyphs; the enhancement transform/entropy
-coder cannot match H.264 full-resolution intra prediction/CABAC on this content.
+pure_ui (synthetic crisp desktop/UI/text) matched ~2.655 Mbps:
+LCEVC auto SCC crf=43 zd=2 qshift=12 lam=30500000 mc2=16: tot=2.655M Y=51.604 U=45.491 V=44.865 YUV=48.312 be=3.02 bd=0.96 ee=3.10 ed=2.03
+H264  crf=24 zd=2: tot=2.655M Y=48.008 U=47.817 V=49.130 YUV=48.142 enc=7.43 dec=3.41
+Delta YUV +0.170 dB; server encode 6.12 vs 7.43 ms (0.82x); decode 2.99 vs 3.41 ms (1.14x).
+SCC keyframe: flat/palette2/palette4/palette8 modes with context-coded
+index bitmaps and delta byte-tree palette values. P frames: zero-MV,
+grid/dominant-MV temporal copy (integer luma, quarter-pel bilinear chroma)
+with runs; only changed blocks re-encoded. Base crf=43 leaves ~6.7KB base
+bits total; keyframe enhancement ~43KB, P frames ~1.5-2KB each.
 
 Direct libx264 pic_out verification:
-x264_direct_check: preset veryfast tune=psnr crf22 zero-latency subme4/me=dia/
-merange8 b_full_recon=1, 10 frames 960x540:
-  frames=10 bytes=212053 ms/f=7.629 Y=38.448 YUV=39.247
-  pic_out i_plane=2 csp=0x4 (NV12 interleaved UV), stride0=1056 stride1=1056
-Reconstruction is delayed by one call and flushed; UV plane must be
-deinterleaved to planar I420. Separate base decode measured 2.535 ms/frame.
+x264_direct_check (veryfast/psnr crf22 zero-latency subme4/me=dia/merange8,
+b_full_recon=1, 10 frames 960x540): frames=10 bytes=212053 ms/f=7.629
+Y=38.448 YUV=39.247, pic_out i_plane=2 csp=0x4 (NV12), stride0=1056
+stride1=1056; UV must be deinterleaved to I420. Separate base decode 2.535 ms/f.
 
 Tests:
-- blood test lcevc_fast_tests.blood: passed
-- blood test -k lcevc .: 9/9 passed (bit-exact public lcevc kernels)
-- Bitstream roundtrip with non-zero base MV grid and 8x8 chroma path: bit-exact.
+- blood test lcevc_fast_tests.blood: 2/2 passed (includes SCC screen roundtrip)
+- blood test -k lcevc .: 9/9 passed (public pixel kernels bit-exact)

@@ -152,3 +152,123 @@ test "lcevc fast enhancement round-trips bit-exactly with temporal prediction" {
         mut oy, w, mut ou, wc, mut ov, wc,
         bs2, w, h, empty[0 .. 0]) == -1
 }
+
+test "lcevc fast SCC screen mode round-trips bit-exactly" {
+    let w = 64u64
+    let h = 48u64
+    let bw = w / 2
+    let bh = h / 2
+    let wc = w / 2
+    let hc = h / 2
+    let bcw = w / 4
+    let bch = h / 4
+    let y_stride = w * 2
+    let c_stride = wc * 2
+
+    let ty: Vec<u8> = Vec.filled(w * h, 0)
+    let tu: Vec<u8> = Vec.filled(wc * hc, 0)
+    let tv: Vec<u8> = Vec.filled(wc * hc, 0)
+    let by: Vec<u8> = Vec.filled(bw * bh, 0)
+    let bu: Vec<u8> = Vec.filled(bcw * bch, 0)
+    let bv: Vec<u8> = Vec.filled(bcw * bch, 0)
+    // Panel-like content: flat blocks plus two-level / gradient blocks.
+    for y in 0..h {
+        for x in 0..w {
+            let v: u64 = if ((x / 8) + (y / 8)) % 4 == 0 { 32u64 }
+                else if (x % 8) < 4 { 200u64 } else { 40u64 }
+            ty[y * w + x] = (v + ((x * 3 + y) % 7)).to_u8()
+        }
+    }
+    for y in 0..hc {
+        for x in 0..wc {
+            tu[y * wc + x] = (80u64 + ((x + y) % 5)).to_u8()
+            tv[y * wc + x] = (150u64 + ((x * 2 + y) % 5)).to_u8()
+        }
+    }
+    fill_u8(mut by, bw, bw, bh, 3)
+    fill_u8(mut bu, bcw, bcw, bch, 5)
+    fill_u8(mut bv, bcw, bcw, bch, 9)
+
+    let epy: Vec<u8> = Vec.filled(h * y_stride, 0)
+    let epu: Vec<u8> = Vec.filled(hc * c_stride, 0)
+    let epv: Vec<u8> = Vec.filled(hc * c_stride, 0)
+    let epy_prev: Vec<u8> = Vec.filled(h * y_stride, 0)
+    let epu_prev: Vec<u8> = Vec.filled(hc * c_stride, 0)
+    let epv_prev: Vec<u8> = Vec.filled(hc * c_stride, 0)
+    let dpy: Vec<u8> = Vec.filled(h * y_stride, 0)
+    let dpu: Vec<u8> = Vec.filled(hc * c_stride, 0)
+    let dpv: Vec<u8> = Vec.filled(hc * c_stride, 0)
+    let dpy_prev: Vec<u8> = Vec.filled(h * y_stride, 0)
+    let dpu_prev: Vec<u8> = Vec.filled(hc * c_stride, 0)
+    let dpv_prev: Vec<u8> = Vec.filled(hc * c_stride, 0)
+    let edy: Vec<u8> = Vec.filled(2048, 0)
+    let edu: Vec<u8> = Vec.filled(2048, 0)
+    let edv: Vec<u8> = Vec.filled(2048, 0)
+    let ddy: Vec<u8> = Vec.filled(2048, 0)
+    let ddu: Vec<u8> = Vec.filled(2048, 0)
+    let ddv: Vec<u8> = Vec.filled(2048, 0)
+    let pred: Vec<u8> = Vec.filled(w * h * 2, 0)
+    let tmp: Vec<u8> = Vec.filled(bw * bh * 2, 0)
+    let bs: Vec<u8> = Vec.filled(65536, 0)
+    let oy: Vec<u8> = Vec.filled(w * h, 0)
+    let ou: Vec<u8> = Vec.filled(wc * hc, 0)
+    let ov: Vec<u8> = Vec.filled(wc * hc, 0)
+    let empty: Vec<u8> = Vec.filled(1, 0)
+    // base MV grid gw=4, gh=3: exact integer full-res vertical shift +1
+    let gw = 4u64
+    let gh = 3u64
+    let mvs: Vec<u8> = Vec.filled(gw * gh * 4, 0)
+    for i in 0..12u64 {
+        mvs[i * 4] = 0u8
+        mvs[i * 4 + 1] = 0u8
+        mvs[i * 4 + 2] = 2u8
+        mvs[i * 4 + 3] = 0u8
+    }
+
+    let n0 = encode_frame(
+        ty, w, tu, wc, tv, wc, by, bw, bu, bcw, bv, bcw,
+        epy_prev, y_stride, epu_prev, c_stride, epv_prev, c_stride,
+        mut epy, y_stride, mut epu, c_stride, mut epv, c_stride,
+        mut edy, mut edu, mut edv, mut pred, mut tmp, mut bs,
+        w, h, 12u32, 1500000i64, -16i64, false, empty[0 .. 0])
+    assert n0 > 16
+    assert (bs[4] & 4u8) != 0u8
+    assert decode_frame(
+        by, bw, bu, bcw, bv, bcw, dpy_prev, y_stride, dpu_prev, c_stride, dpv_prev, c_stride,
+        mut dpy, y_stride, mut dpu, c_stride, mut dpv, c_stride,
+        mut ddy, mut ddu, mut ddv, mut oy, w, mut ou, wc, mut ov, wc,
+        bs[0 .. n0.to_u64()], w, h, empty[0 .. 0]) == 0
+    check_planes_equal(epy, dpy, 7)
+    check_planes_equal(epu, dpu, 8)
+    check_planes_equal(epv, dpv, 9)
+
+    copy_plane(mut epy_prev, epy)
+    copy_plane(mut epu_prev, epu)
+    copy_plane(mut epv_prev, epv)
+    copy_plane(mut dpy_prev, dpy)
+    copy_plane(mut dpu_prev, dpu)
+    copy_plane(mut dpv_prev, dpv)
+    // Shifted-like second frame: change a few blocks, keep rest similar.
+    for y in 0..h {
+        for x in 0..w {
+            let ov2 = ty[y * w + x]
+            ty[y * w + x] = if x >= 16 && x < 48 && y >= 8 && y < 32 { (ov2 ^ 85u8) } else { ov2 }
+        }
+    }
+    let n1 = encode_frame(
+        ty, w, tu, wc, tv, wc, by, bw, bu, bcw, bv, bcw,
+        epy_prev, y_stride, epu_prev, c_stride, epv_prev, c_stride,
+        mut epy, y_stride, mut epu, c_stride, mut epv, c_stride,
+        mut edy, mut edu, mut edv, mut pred, mut tmp, mut bs,
+        w, h, 12u32, 1500000i64, -16i64, true, mvs)
+    assert n1 > 16
+    assert (bs[4] & 4u8) != 0u8
+    assert decode_frame(
+        by, bw, bu, bcw, bv, bcw, dpy_prev, y_stride, dpu_prev, c_stride, dpv_prev, c_stride,
+        mut dpy, y_stride, mut dpu, c_stride, mut dpv, c_stride,
+        mut ddy, mut ddu, mut ddv, mut oy, w, mut ou, wc, mut ov, wc,
+        bs[0 .. n1.to_u64()], w, h, mvs) == 0
+    check_planes_equal(epy, dpy, 10)
+    check_planes_equal(epu, dpu, 11)
+    check_planes_equal(epv, dpv, 12)
+}

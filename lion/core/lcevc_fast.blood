@@ -2943,6 +2943,906 @@ priv fn zero_rows_s16(mut plane: [u8], stride: u64, row_bytes: u64, y0: u64, y1:
     }
 }
 
+
+// --- Screen content coding (SCC) mode ------------------------------------------------
+// Output-domain block codec: flat fill, 2/4/8-color palette with context-coded
+// index bitmaps, and zero-MV / grid-MV temporal copy from the previous
+// reconstructed output. Plane buffers store reconstructed U8 bytes at the
+// first width bytes of each 2*width row (sparse layout) for fast temporal copy.
+
+priv const SCC_TREE_BASE: u64 = 300
+priv const SCC_IDX_BASE: u64 = 1068
+priv const SCC_COPY_THR: i64 = 4096
+
+@inline(always)
+@overflow(wrap)
+priv fn scc_put_byte(mut rc: RcEnc, mut out: [u8], tree_base: u64, v: i32) {
+    let node: u64 = 1
+    let i: u64 = 0
+    while i < 8 {
+        let bit = ((v >> ((7u64 - i).to_i32())) & 1).to_u32()
+        rc_enc_bit(mut rc, mut out, tree_base + node - 1, bit)
+        node = node * 2 + bit.to_u64()
+        i = i + 1
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn scc_get_byte(mut rc: RcDec, inp: [u8], tree_base: u64) -> i32 {
+    let node: u64 = 1
+    let v: i32 = 0
+    let i: u64 = 0
+    while i < 8 {
+        let bit = rc_dec_bit(mut rc, inp, tree_base + node - 1)
+        v = (v << 1) | bit.to_i32()
+        node = node * 2 + bit.to_u64()
+        i = i + 1
+    }
+    v
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn scc_put_mode2(mut rc: RcEnc, mut out: [u8], base: u64, sym: u64) {
+    let b1 = ((sym >> 1) & 1).to_u32()
+    rc_enc_bit(mut rc, mut out, base, b1)
+    rc_enc_bit(mut rc, mut out, base + 1 + b1.to_u64(), (sym & 1).to_u32())
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn scc_get_mode2(mut rc: RcDec, inp: [u8], base: u64) -> u64 {
+    let b1 = rc_dec_bit(mut rc, inp, base).to_u64()
+    let b2 = rc_dec_bit(mut rc, inp, base + 1 + b1).to_u64()
+    b1 * 2 + b2
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn scc_flat_fill(mut cur: [u8], cur_stride: u64, x0: u64, y0: u64, v: u8, valid_h: u64) {
+    let pat = v.to_u64() * 0x0101010101010101u64
+    let yy: u64 = 0
+    while yy < valid_h {
+        std.bytes.store_u64_le_slice(mut cur, (y0 + yy) * cur_stride + x0, pat)
+        yy = yy + 1
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn scc_copy_rows8(src: [u8], src_stride: u64, sx: u64, sy: u64,
+    mut dst: [u8], dst_stride: u64, dx: u64, dy: u64, valid_h: u64) {
+    let yy: u64 = 0
+    while yy < valid_h {
+        let v = std.bytes.load_u64_le(src, (sy + yy) * src_stride + sx)
+        std.bytes.store_u64_le_slice(mut dst, (dy + yy) * dst_stride + dx, v)
+        yy = yy + 1
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn scc_flat_fill_both(mut cur: [u8], cur_stride: u64, mut dst: [u8], dst_stride: u64,
+    x0: u64, y0: u64, v: u8, valid_h: u64) {
+    let pat = v.to_u64() * 0x0101010101010101u64
+    let yy: u64 = 0
+    while yy < valid_h {
+        std.bytes.store_u64_le_slice(mut cur, (y0 + yy) * cur_stride + x0, pat)
+        std.bytes.store_u64_le_slice(mut dst, (y0 + yy) * dst_stride + x0, pat)
+        yy = yy + 1
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn scc_copy_rows8_both(src: [u8], src_stride: u64, sx: u64, sy: u64,
+    mut cur: [u8], cur_stride: u64, mut dst: [u8], dst_stride: u64,
+    dx: u64, dy: u64, valid_h: u64) {
+    let yy: u64 = 0
+    while yy < valid_h {
+        let v = std.bytes.load_u64_le(src, (sy + yy) * src_stride + sx)
+        std.bytes.store_u64_le_slice(mut cur, (dy + yy) * cur_stride + dx, v)
+        std.bytes.store_u64_le_slice(mut dst, (dy + yy) * dst_stride + dx, v)
+        yy = yy + 1
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn scc_pred_neighbor(cur: [u8], cur_stride: u64, x0: u64, y0: u64) -> u8 {
+    if x0 > 0 { cur[y0 * cur_stride + x0 - 1] }
+    else if y0 > 0 { cur[(y0 - 1) * cur_stride + x0] }
+    else { 0u8 }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn scc_abs(x: i32) -> i32 { if x < 0 { -x } else { x } }
+
+@inline(always)
+@overflow(wrap)
+priv fn scc_grid_mv(x0: u64, y0: u64, chroma: bool, mvs: [u8], gw: u64, gh: u64, mc: bool) -> (i32, i32) {
+    if !mc || mvs.len() < gw * gh * 4 || gw == 0 || gh == 0 { return (0i32, 0i32) }
+    let gx = if chroma { x0 / 8 } else { x0 / 16 }
+    let gy = if chroma { y0 / 8 } else { y0 / 16 }
+    let cx = if gx >= gw { gw - 1 } else { gx }
+    let cy = if gy >= gh { gh - 1 } else { gy }
+    let mo = (cy * gw + cx) * 4
+    (std.bytes.load_i16_le(mvs, mo).to_i32(), std.bytes.load_i16_le(mvs, mo + 2).to_i32())
+}
+
+@overflow(wrap)
+priv fn scc_chroma_mc_block(prev: [u8], prev_stride: u64, w: u64, h: u64,
+    x0: u64, y0: u64, mx: i32, my: i32, valid_h: u64, mut pred: [u8]) {
+    let xb = x0.to_i32() + (mx >> 2)
+    let yb = y0.to_i32() + (my >> 2)
+    let fx = mx & 3
+    let fy = my & 3
+    let wfx = 4 - fx
+    let wfy = 4 - fy
+    let w00 = wfx * wfy
+    let w01 = fx * wfy
+    let w10 = wfx * fy
+    let w11 = fx * fy
+    let wi = w.to_i32()
+    let hi = h.to_i32()
+    let yy: u64 = 0
+    while yy < valid_h {
+        let sy = yb + yy.to_i32()
+        let cy0 = if sy < 0 { 0i32 } else if sy >= hi { hi - 1 } else { sy }
+        let cy1 = if cy0 + 1 >= hi { hi - 1 } else { cy0 + 1 }
+        let r0 = cy0.to_u64() * prev_stride
+        let r1 = cy1.to_u64() * prev_stride
+        let xx: u64 = 0
+        while xx < 8 {
+            let sx = xb + xx.to_i32()
+            let cx0 = if sx < 0 { 0i32 } else if sx >= wi { wi - 1 } else { sx }
+            let cx1 = if cx0 + 1 >= wi { wi - 1 } else { cx0 + 1 }
+            let a = prev[r0 + cx0.to_u64()].to_i32()
+            let b = prev[r0 + cx1.to_u64()].to_i32()
+            let c = prev[r1 + cx0.to_u64()].to_i32()
+            let d = prev[r1 + cx1.to_u64()].to_i32()
+            let s = a * w00 + b * w01 + c * w10 + d * w11 + 8
+            pred[yy * 8 + xx] = (s >> 4).to_u8()
+            xx = xx + 1
+        }
+        yy = yy + 1
+    }
+}
+
+@overflow(wrap)
+priv fn scc_dominant_mv(mvs: [u8], gw: u64, gh: u64, mc: bool) -> (i32, i32) {
+    if !mc || gw == 0 || gh == 0 || mvs.len() < gw * gh * 4 { return (0i32, 0i32) }
+    let counts: [i32; 289] = [0; 289]
+    let gy: u64 = 0
+    while gy < gh {
+        let gx: u64 = 0
+        while gx < gw {
+            let mo = (gy * gw + gx) * 4
+            let mx = std.bytes.load_i16_le(mvs, mo).to_i32()
+            let my = std.bytes.load_i16_le(mvs, mo + 2).to_i32()
+            if (mx & 1) == 0 && (my & 1) == 0 {
+                let dx = mx >> 1
+                let dy = my >> 1
+                if (dx != 0 || dy != 0) && dx >= -8 && dx <= 8 && dy >= -8 && dy <= 8 {
+                    let idx = (dy + 8) * 17 + (dx + 8)
+                    counts[idx.to_u64()] = counts[idx.to_u64()] + 1
+                }
+            }
+            gx = gx + 1
+        }
+        gy = gy + 1
+    }
+    let bi: u64 = 0
+    let bc: i32 = 0
+    let i: u64 = 0
+    while i < 289 {
+        if counts[i] > bc { bc = counts[i]; bi = i }
+        i = i + 1
+    }
+    if bc == 0 { return (0i32, 0i32) }
+    ((bi % 17).to_i32() - 8, (bi / 17).to_i32() - 8)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn scc_make_palette(t: [i32; 64], kn: u64, mut pal: [i32; 8], mut idx: [i32; 64]) -> i64 {
+    let mn: i32 = 255
+    let mx: i32 = 0
+    let p: u64 = 0
+    while p < 64 {
+        let v = t[p]
+        if v < mn { mn = v }
+        if v > mx { mx = v }
+        p = p + 1
+    }
+    let kk = kn.to_i32()
+    if mn == mx {
+        let k: u64 = 0
+        while k < kn {
+            pal[k] = mn
+            k = k + 1
+        }
+        p = 0
+        while p < 64 { idx[p] = 0; p = p + 1 }
+        return 0i64
+    }
+    let cen: [i32; 8] = [0; 8]
+    let sums: [i32; 8] = [0; 8]
+    let cnts: [i32; 8] = [0; 8]
+    let k: u64 = 0
+    while k < kn {
+        cen[k] = mn + ((mx - mn) * k.to_i32() + (kk - 1) / 2) / (kk - 1)
+        k = k + 1
+    }
+    // one Lloyd update from linearly spaced initial centers
+    p = 0
+    while p < 64 {
+        let v = t[p]
+        let bk: u64 = 0
+        let bd: i32 = 1000000
+        k = 0
+        while k < kn {
+            let d0 = v - cen[k]
+            let d = if d0 < 0 { -d0 } else { d0 }
+            if d < bd { bd = d; bk = k }
+            k = k + 1
+        }
+        sums[bk] = sums[bk] + v
+        cnts[bk] = cnts[bk] + 1
+        p = p + 1
+    }
+    k = 0
+    while k < kn {
+        if cnts[k] > 0 { cen[k] = (sums[k] + cnts[k] / 2) / cnts[k] }
+        k = k + 1
+    }
+    // insertion sort ascending
+    k = 1
+    while k < kn {
+        let key = cen[k]
+        let j = k
+        while j > 0 && cen[j - 1] > key {
+            cen[j] = cen[j - 1]
+            j = j - 1
+        }
+        cen[j] = key
+        k = k + 1
+    }
+    let sse: i64 = 0
+    p = 0
+    while p < 64 {
+        let v = t[p]
+        let bk: u64 = 0
+        let bd: i32 = 1000000
+        k = 0
+        while k < kn {
+            let d0 = v - cen[k]
+            let d = if d0 < 0 { -d0 } else { d0 }
+            if d < bd { bd = d; bk = k }
+            k = k + 1
+        }
+        idx[p] = bk.to_i32()
+        let e = v - cen[bk]
+        sse = sse + e.to_i64() * e.to_i64()
+        p = p + 1
+    }
+    k = 0
+    while k < kn { pal[k] = cen[k]; k = k + 1 }
+    sse
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn scc_idx_params(mode: u64) -> (u64, u64, u64) {
+    // mode 1=>2 colors, 2=>4 colors, 3=>8 colors
+    if mode == 1 { (2u64, 1068u64, 1u64) }
+    else if mode == 2 { (4u64, 1077u64, 2u64) }
+    else { (8u64, 1152u64, 3u64) }
+}
+
+@overflow(wrap)
+priv fn encode_plane_scc(
+    target: [u8], target_stride: u64,
+    prev: [u8], prev_stride: u64,
+    mut cur: [u8], cur_stride: u64,
+    w: u64, h: u64, plane: u64, temporal: bool,
+    mvs: [u8], gw: u64, gh: u64, mc: bool, dmx: i32, dmy: i32, lam: i64,
+    mut rc: RcEnc, mut out: [u8],
+) -> i32 {
+    if w % 8 != 0 || w == 0 || h == 0 { return -1 }
+    let nbw = w / 8
+    let nbh = (h + 7) / 8
+    let chroma = plane != 0
+    let tree_base = SCC_TREE_BASE + plane * 256
+    let thr_sse = if lam > 16384 { lam >> 14 } else { 64 }
+    let run_type: u64 = 0
+    let run_len: u64 = 0
+    let by: u64 = 0
+    while by < nbh {
+        let bx: u64 = 0
+        while bx < nbw {
+            let x0 = bx * 8
+            let y0 = by * 8
+            let valid_h = std.num.min(8u64, h - y0)
+            let mut_kind: i64 = -1
+            let kind: u64 = 0
+            // Temporal copy candidates: zero-MV first, then unified grid/dominant MV
+            if temporal {
+                let trow0 = y0 * target_stride + x0
+                let prow0 = y0 * prev_stride + x0
+                let mut_exact: bool = true
+                let yy0: u64 = 0
+                while yy0 < valid_h {
+                    if std.bytes.load_u64_le(target, trow0 + yy0 * target_stride) !=
+                       std.bytes.load_u64_le(prev, prow0 + yy0 * prev_stride) {
+                        mut_exact = false
+                        break
+                    }
+                    yy0 = yy0 + 1
+                }
+                if mut_exact {
+                    mut_kind = 0
+                    scc_copy_rows8(prev, prev_stride, x0, y0, mut cur, cur_stride, x0, y0, valid_h)
+                } else {
+                    let sse: i64 = 0
+                    let yye: u64 = 0
+                    while yye < valid_h {
+                        let to = (y0 + yye) * target_stride + x0
+                        let po = (y0 + yye) * prev_stride + x0
+                        let xx: u64 = 0
+                        while xx < 8 {
+                            let d = target[to + xx].to_i32() - prev[po + xx].to_i32()
+                            sse = sse + d.to_i64() * d.to_i64()
+                            xx = xx + 1
+                        }
+                        yye = yye + 1
+                    }
+                    if sse <= SCC_COPY_THR {
+                        mut_kind = 0
+                        scc_copy_rows8(prev, prev_stride, x0, y0, mut cur, cur_stride, x0, y0, valid_h)
+                    }
+                }
+                if mut_kind < 0 {
+                    let (bmx, bmy) = scc_grid_mv(x0, y0, chroma, mvs, gw, gh, mc)
+                    let use_base = if chroma {
+                        (bmx != 0 || bmy != 0) &&
+                        (scc_abs(bmx - dmx * 2) > 2 || scc_abs(bmy - dmy * 2) > 2)
+                    } else {
+                        (bmx != 0 || bmy != 0) && (bmx & 1) == 0 && (bmy & 1) == 0 &&
+                        (scc_abs((bmx >> 1) - dmx) > 1 || scc_abs((bmy >> 1) - dmy) > 1)
+                    }
+                    if chroma {
+                        let umx = if use_base { bmx } else { dmx * 2 }
+                        let umy = if use_base { bmy } else { dmy * 2 }
+                        if umx != 0 || umy != 0 {
+                            let pred: [u8; 64] = [0; 64]
+                            scc_chroma_mc_block(prev, prev_stride, w, h, x0, y0, umx, umy, valid_h, mut pred)
+                            let sseg: i64 = 0
+                            let yyg: u64 = 0
+                            while yyg < valid_h {
+                                let to = (y0 + yyg) * target_stride + x0
+                                let xx: u64 = 0
+                                while xx < 8 {
+                                    let d = target[to + xx].to_i32() - pred[yyg * 8 + xx].to_i32()
+                                    sseg = sseg + d.to_i64() * d.to_i64()
+                                    xx = xx + 1
+                                }
+                                yyg = yyg + 1
+                            }
+                            if sseg <= SCC_COPY_THR {
+                                mut_kind = 1
+                                let yyw: u64 = 0
+                                while yyw < valid_h {
+                                    let co = (y0 + yyw) * cur_stride + x0
+                                    let xx: u64 = 0
+                                    while xx < 8 {
+                                        cur[co + xx] = pred[yyw * 8 + xx]
+                                        xx = xx + 1
+                                    }
+                                    yyw = yyw + 1
+                                }
+                            }
+                        }
+                    } else {
+                        let sx = if use_base { x0.to_i32() + (bmx >> 1) } else { x0.to_i32() + dmx }
+                        let sy = if use_base { y0.to_i32() + (bmy >> 1) } else { y0.to_i32() + dmy }
+                        if (use_base || dmx != 0 || dmy != 0) && sx >= 0 && sy >= 0 &&
+                           (sx + 8).to_i64() <= w.to_i64() && (sy + valid_h.to_i32()).to_i64() <= h.to_i64() {
+                            let sxu = sx.to_u64()
+                            let syu = sy.to_u64()
+                            let sseg: i64 = 0
+                            let yyg: u64 = 0
+                            while yyg < valid_h {
+                                let to = (y0 + yyg) * target_stride + x0
+                                let po = (syu + yyg) * prev_stride + sxu
+                                let xx: u64 = 0
+                                while xx < 8 {
+                                    let d = target[to + xx].to_i32() - prev[po + xx].to_i32()
+                                    sseg = sseg + d.to_i64() * d.to_i64()
+                                    xx = xx + 1
+                                }
+                                yyg = yyg + 1
+                            }
+                            if sseg <= SCC_COPY_THR {
+                                mut_kind = 1
+                                scc_copy_rows8(prev, prev_stride, sxu, syu, mut cur, cur_stride, x0, y0, valid_h)
+                            }
+                        }
+                    }
+                }
+            }
+            // flat predictor check (only if not temporal copy)
+            let flat_val: u8 = target[y0 * target_stride + x0]
+            let mut_is_flat: bool = true
+            if mut_kind < 0 {
+                let pat0 = flat_val.to_u64() * 0x0101010101010101u64
+                let yyf: u64 = 0
+                while yyf < valid_h {
+                    if std.bytes.load_u64_le(target, (y0 + yyf) * target_stride + x0) != pat0 {
+                        mut_is_flat = false
+                        break
+                    }
+                    yyf = yyf + 1
+                }
+                if mut_is_flat {
+                    let pred = scc_pred_neighbor(cur, cur_stride, x0, y0)
+                    if pred == flat_val {
+                        mut_kind = 2
+                        scc_flat_fill(mut cur, cur_stride, x0, y0, flat_val, valid_h)
+                    }
+                }
+            }
+            if mut_kind >= 0 {
+                let kind_v = mut_kind.to_u64()
+                if run_len > 0 && run_type == kind_v {
+                    run_len = run_len + 1
+                } else {
+                    if run_len > 0 {
+                        // flush pending run
+                        rc_enc_bit(mut rc, mut out, plane, 1)
+                        if temporal { scc_put_mode2(mut rc, mut out, 4 + plane * 4, run_type) }
+                        enc_runlen(mut rc, mut out, plane * 3 + run_type, run_len)
+                    }
+                    run_type = kind_v
+                    run_len = 1
+                }
+                bx = bx + 1
+                continue
+            }
+            // palette/flat payload block
+            if run_len > 0 {
+                rc_enc_bit(mut rc, mut out, plane, 1)
+                if temporal { scc_put_mode2(mut rc, mut out, 4 + plane * 4, run_type) }
+                enc_runlen(mut rc, mut out, plane * 3 + run_type, run_len)
+                run_len = 0
+            }
+            rc_enc_bit(mut rc, mut out, plane, 0)
+            if mut_is_flat {
+                // flat non-predicted value
+                scc_put_mode2(mut rc, mut out, 16 + plane * 4, 0)
+                scc_put_byte(mut rc, mut out, tree_base, flat_val.to_i32())
+                scc_flat_fill(mut cur, cur_stride, x0, y0, flat_val, valid_h)
+            } else {
+                let t: [i32; 64] = [0; 64]
+                let yyl: u64 = 0
+                while yyl < 8 {
+                    let ry = if y0 + yyl < h { y0 + yyl } else { h - 1 }
+                    let w64 = std.bytes.load_u64_le(target, ry * target_stride + x0)
+                    let xxt: u64 = 0
+                    while xxt < 8 {
+                        t[yyl * 8 + xxt] = ((w64 >> (xxt * 8)) & 255).to_i32()
+                        xxt = xxt + 1
+                    }
+                    yyl = yyl + 1
+                }
+                let pal: [i32; 8] = [0; 8]
+                let idx: [i32; 64] = [0; 64]
+                let mode: u64 = 0
+                let e2 = scc_make_palette(t, 2, mut pal, mut idx)
+                if e2 <= thr_sse {
+                    mode = 1
+                } else {
+                    let e4 = scc_make_palette(t, 4, mut pal, mut idx)
+                    if e4 <= thr_sse {
+                        mode = 2
+                    } else {
+                        let _e8 = scc_make_palette(t, 8, mut pal, mut idx)
+                        mode = 3
+                    }
+                }
+                let (nk, ib, dp) = scc_idx_params(mode)
+                scc_put_mode2(mut rc, mut out, 16 + plane * 4, mode)
+                // palette values
+                let predp = scc_pred_neighbor(cur, cur_stride, x0, y0).to_i32()
+                let same0 = pal[0] == predp
+                rc_enc_bit(mut rc, mut out, 28 + plane, if same0 { 1 } else { 0 })
+                if !same0 { scc_put_byte(mut rc, mut out, tree_base, pal[0]) }
+                let kk: u64 = 1
+                while kk < nk {
+                    scc_put_byte(mut rc, mut out, tree_base, pal[kk] - pal[kk - 1])
+                    kk = kk + 1
+                }
+                // indices (local range-coder state for speed)
+                let low: u64 = rc.low
+                let range: u32 = rc.range
+                let cache: u8 = rc.cache
+                let csize: u64 = rc.cache_size
+                let pos: u64 = rc.pos
+                let yyi: u64 = 0
+                while yyi < 8 {
+                    let xxi: u64 = 0
+                    while xxi < 8 {
+                        let sym = idx[yyi * 8 + xxi].to_u64()
+                        let left = if xxi > 0 { idx[yyi * 8 + xxi - 1].to_u64() } else { nk }
+                        let above = if yyi > 0 { idx[(yyi - 1) * 8 + xxi].to_u64() } else { nk }
+                        let ctx = left * (nk + 1) + above
+                        let node: u64 = 1
+                        let sh: u64 = dp
+                        let dd: u64 = 0
+                        while dd < sh {
+                            let bit = ((sym >> (sh - 1 - dd)) & 1).to_u32()
+                            let mi = (ib + ctx * (nk - 1) + node - 1) & 2047
+                            let pr = rc.probs[mi].to_u32()
+                            let bound = (range >> 11) * pr
+                            let mask = bit.wrapping_neg()
+                            let inv = mask ^ 0xFFFFFFFFu32
+                            low = low + (bound & mask).to_u64()
+                            range = (bound & inv) | ((range - bound) & mask)
+                            if range < 0x01000000u32 {
+                                range = range << 8
+                                let high = low >> 32
+                                let low32 = low & 0xFFFFFFFFu64
+                                if high != 0 || low32 < 0xFF000000u64 {
+                                    let n = csize
+                                    let temp = cache.to_u64()
+                                    let i2: u64 = 0
+                                    let tv = temp
+                                    while i2 < n {
+                                        if pos < out.len() { out[pos] = ((tv + high) & 255).to_u8() }
+                                        pos += 1
+                                        tv = 0xFF
+                                        i2 += 1
+                                    }
+                                    cache = ((low >> 24) & 255).to_u8()
+                                    csize = 0
+                                }
+                                csize += 1
+                                low = (low & 0xFFFFFF) << 8
+                            }
+                            let inc = (2048u32 - pr) >> 5
+                            let dec = pr >> 5
+                            rc.probs[mi] = (pr + (inc & inv) - (dec & mask)).to_u16()
+                            node = node * 2 + bit.to_u64()
+                            dd = dd + 1
+                        }
+                        xxi = xxi + 1
+                    }
+                    yyi = yyi + 1
+                }
+                rc.low = low; rc.range = range; rc.cache = cache; rc.cache_size = csize; rc.pos = pos
+                // reconstruct current output plane (only valid rows)
+                let yyw: u64 = 0
+                while yyw < valid_h {
+                    let row64: u64 = 0
+                    let xxi: u64 = 0
+                    while xxi < 8 {
+                        let vi = pal[idx[yyw * 8 + xxi].to_u64()]
+                        let vb = if vi < 0 { 0u64 } else if vi > 255 { 255u64 } else { vi.to_u64() }
+                        row64 = row64 | (vb << (xxi * 8))
+                        xxi = xxi + 1
+                    }
+                    std.bytes.store_u64_le_slice(mut cur, (y0 + yyw) * cur_stride + x0, row64)
+                    yyw = yyw + 1
+                }
+            }
+            bx = bx + 1
+        }
+        by = by + 1
+    }
+    if run_len > 0 {
+        rc_enc_bit(mut rc, mut out, plane, 1)
+        if temporal { scc_put_mode2(mut rc, mut out, 4 + plane * 4, run_type) }
+        enc_runlen(mut rc, mut out, plane * 3 + run_type, run_len)
+    }
+
+    0
+}
+
+@overflow(wrap)
+priv fn decode_plane_scc(
+    prev: [u8], prev_stride: u64,
+    mut cur: [u8], cur_stride: u64,
+    mut dst: [u8], dst_stride: u64,
+    w: u64, h: u64, plane: u64, temporal: bool,
+    mvs: [u8], gw: u64, gh: u64, mc: bool, dmx: i32, dmy: i32,
+    mut rc: RcDec, inp: [u8],
+) -> i32 {
+    if w % 8 != 0 || w == 0 || h == 0 { return -1 }
+    let nbw = w / 8
+    let nbh = (h + 7) / 8
+    let nblk = nbw * nbh
+    let chroma = plane != 0
+    let tree_base = SCC_TREE_BASE + plane * 256
+    let bi: u64 = 0
+    let bx: u64 = 0
+    let by: u64 = 0
+    while bi < nblk {
+        let run_flag = rc_dec_bit(mut rc, inp, plane)
+        if run_flag == 1 {
+            let rtype: u64 = if temporal { scc_get_mode2(mut rc, inp, 4 + plane * 4) } else { 2u64 }
+            let rlen = dec_runlen(mut rc, inp, plane * 3 + rtype)
+            if rlen == 0 { return -1 }
+            let len = std.num.min(rlen, nblk - bi)
+            let rbi = bi
+            let rbx = bx
+            let rby = by
+            if rtype == 0 {
+                let rem: u64 = len
+                let cx: u64 = rbx
+                let cy: u64 = rby
+                while rem > 0 {
+                    let seg = std.num.min(rem, nbw - cx)
+                    let valid_h = std.num.min(8u64, h - cy * 8)
+                    let bytes = seg * 8
+                    let yy: u64 = 0
+                    while yy < valid_h {
+                        let so = (cy * 8 + yy) * prev_stride + cx * 8
+                        let c1 = (cy * 8 + yy) * cur_stride + cx * 8
+                        let c2 = (cy * 8 + yy) * dst_stride + cx * 8
+                        let off: u64 = 0
+                        while off < bytes {
+                            let v = std.bytes.load_u64_le(prev, so + off)
+                            std.bytes.store_u64_le_slice(mut cur, c1 + off, v)
+                            std.bytes.store_u64_le_slice(mut dst, c2 + off, v)
+                            off = off + 8
+                        }
+                        yy = yy + 1
+                    }
+                    rem = rem - seg
+                    cx = 0
+                    cy = cy + 1
+                }
+                rbi = bi + len
+            } else if rtype == 2 {
+                let rem: u64 = len
+                let cx: u64 = rbx
+                let cy: u64 = rby
+                while rem > 0 {
+                    let seg = std.num.min(rem, nbw - cx)
+                    let v = scc_pred_neighbor(cur, cur_stride, cx * 8, cy * 8)
+                    let pat = v.to_u64() * 0x0101010101010101u64
+                    let valid_h = std.num.min(8u64, h - cy * 8)
+                    let yy: u64 = 0
+                    while yy < valid_h {
+                        let c1 = (cy * 8 + yy) * cur_stride + cx * 8
+                        let c2 = (cy * 8 + yy) * dst_stride + cx * 8
+                        let off: u64 = 0
+                        while off < seg * 8 {
+                            std.bytes.store_u64_le_slice(mut cur, c1 + off, pat)
+                            std.bytes.store_u64_le_slice(mut dst, c2 + off, pat)
+                            off = off + 8
+                        }
+                        yy = yy + 1
+                    }
+                    rem = rem - seg
+                    cx = 0
+                    cy = cy + 1
+                }
+                rbi = bi + len
+            }
+            while rbi < bi + len {
+                let x0 = rbx * 8
+                let y0 = rby * 8
+                let valid_h = std.num.min(8u64, h - y0)
+                if rtype == 0 {
+                    scc_copy_rows8_both(prev, prev_stride, x0, y0, mut cur, cur_stride, mut dst, dst_stride, x0, y0, valid_h)
+                } else if rtype == 1 {
+                    let (bmx, bmy) = scc_grid_mv(x0, y0, chroma, mvs, gw, gh, mc)
+                    let use_base = if chroma {
+                        (bmx != 0 || bmy != 0) &&
+                        (scc_abs(bmx - dmx * 2) > 2 || scc_abs(bmy - dmy * 2) > 2)
+                    } else {
+                        (bmx != 0 || bmy != 0) && (bmx & 1) == 0 && (bmy & 1) == 0 &&
+                        (scc_abs((bmx >> 1) - dmx) > 1 || scc_abs((bmy >> 1) - dmy) > 1)
+                    }
+                    if chroma {
+                        let umx = if use_base { bmx } else { dmx * 2 }
+                        let umy = if use_base { bmy } else { dmy * 2 }
+                        if umx != 0 || umy != 0 {
+                            let pred: [u8; 64] = [0; 64]
+                            scc_chroma_mc_block(prev, prev_stride, w, h, x0, y0, umx, umy, valid_h, mut pred)
+                            let yyw: u64 = 0
+                            while yyw < valid_h {
+                                let row64: u64 = 0
+                                let xx: u64 = 0
+                                while xx < 8 {
+                                    row64 = row64 | (pred[yyw * 8 + xx].to_u64() << (xx * 8))
+                                    xx = xx + 1
+                                }
+                                std.bytes.store_u64_le_slice(mut cur, (y0 + yyw) * cur_stride + x0, row64)
+                                std.bytes.store_u64_le_slice(mut dst, (y0 + yyw) * dst_stride + x0, row64)
+                                yyw = yyw + 1
+                            }
+                        } else {
+                            let v = scc_pred_neighbor(cur, cur_stride, x0, y0)
+                            scc_flat_fill_both(mut cur, cur_stride, mut dst, dst_stride, x0, y0, v, valid_h)
+                        }
+                    } else {
+                        let sx = if use_base { x0.to_i32() + (bmx >> 1) } else { x0.to_i32() + dmx }
+                        let sy = if use_base { y0.to_i32() + (bmy >> 1) } else { y0.to_i32() + dmy }
+                        if sx < 0 || sy < 0 || (sx + 8).to_i64() > w.to_i64() || (sy + valid_h.to_i32()).to_i64() > h.to_i64() { return -1 }
+                        scc_copy_rows8_both(prev, prev_stride, sx.to_u64(), sy.to_u64(), mut cur, cur_stride, mut dst, dst_stride, x0, y0, valid_h)
+                    }
+                } else if rtype == 2 {
+                    let v = scc_pred_neighbor(cur, cur_stride, x0, y0)
+                    scc_flat_fill_both(mut cur, cur_stride, mut dst, dst_stride, x0, y0, v, valid_h)
+                } else {
+                    if chroma {
+                        let pred: [u8; 64] = [0; 64]
+                        scc_chroma_mc_block(prev, prev_stride, w, h, x0, y0, dmx * 2, dmy * 2, valid_h, mut pred)
+                        let yyw: u64 = 0
+                        while yyw < valid_h {
+                            let row64: u64 = 0
+                            let xx: u64 = 0
+                            while xx < 8 {
+                                row64 = row64 | (pred[yyw * 8 + xx].to_u64() << (xx * 8))
+                                xx = xx + 1
+                            }
+                            std.bytes.store_u64_le_slice(mut cur, (y0 + yyw) * cur_stride + x0, row64)
+                            std.bytes.store_u64_le_slice(mut dst, (y0 + yyw) * dst_stride + x0, row64)
+                            yyw = yyw + 1
+                        }
+                    } else {
+                        let sx = x0.to_i32() + dmx
+                        let sy = y0.to_i32() + dmy
+                        if sx < 0 || sy < 0 || (sx + 8).to_i64() > w.to_i64() || (sy + valid_h.to_i32()).to_i64() > h.to_i64() { return -1 }
+                        scc_copy_rows8_both(prev, prev_stride, sx.to_u64(), sy.to_u64(), mut cur, cur_stride, mut dst, dst_stride, x0, y0, valid_h)
+                    }
+                }
+                rbi = rbi + 1
+                rbx = rbx + 1
+                if rbx == nbw { rbx = 0; rby = rby + 1 }
+            }
+            bi = bi + len
+            let nx = bx + len
+            by = by + nx / nbw
+            bx = nx % nbw
+        } else {
+            let x0 = bx * 8
+            let y0 = by * 8
+            let valid_h = std.num.min(8u64, h - y0)
+            let mode = scc_get_mode2(mut rc, inp, 16 + plane * 4)
+            if mode == 0 {
+                let v = scc_get_byte(mut rc, inp, tree_base).to_u8()
+                scc_flat_fill_both(mut cur, cur_stride, mut dst, dst_stride, x0, y0, v, valid_h)
+            } else {
+                let (nk, ib, dp) = scc_idx_params(mode)
+                let pal: [i32; 8] = [0; 8]
+                let predp = scc_pred_neighbor(cur, cur_stride, x0, y0).to_i32()
+                let same0 = rc_dec_bit(mut rc, inp, 28 + plane)
+                if same0 == 1 { pal[0] = predp } else { pal[0] = scc_get_byte(mut rc, inp, tree_base) }
+                let kk: u64 = 1
+                while kk < nk {
+                    let d = scc_get_byte(mut rc, inp, tree_base)
+                    pal[kk] = pal[kk - 1] + d
+                    kk = kk + 1
+                }
+                let idx: [i32; 64] = [0; 64]
+                let range: u32 = rc.range
+                let code: u32 = rc.code
+                let pos: u64 = rc.pos
+                let yyi: u64 = 0
+                while yyi < 8 {
+                    let xxi: u64 = 0
+                    let row64: u64 = 0
+                    while xxi < 8 {
+                        let left = if xxi > 0 { idx[yyi * 8 + xxi - 1].to_u64() } else { nk }
+                        let above = if yyi > 0 { idx[(yyi - 1) * 8 + xxi].to_u64() } else { nk }
+                        let ctx = left * (nk + 1) + above
+                        let node: u64 = 1
+                        let sym: u64 = 0
+                        let dd: u64 = 0
+                        while dd < dp {
+                            let mi = (ib + ctx * (nk - 1) + node - 1) & 2047
+                            let pr = rc.probs[mi].to_u32()
+                            let bound = (range >> 11) * pr
+                            let bit: u32 = if code >= bound { 1u32 } else { 0u32 }
+                            let mask = bit.wrapping_neg()
+                            let inv = mask ^ 0xFFFFFFFFu32
+                            let r1 = range - bound
+                            range = (bound & inv) | (r1 & mask)
+                            code = code - (bound & mask)
+                            if range < 0x01000000u32 {
+                                range = range << 8
+                                let b: u32 = if pos < inp.len() { let v = inp[pos]; pos += 1; v.to_u32() } else { pos += 1; 0u32 }
+                                code = (code << 8) | b
+                            }
+                            let inc = (2048u32 - pr) >> 5
+                            let dec = pr >> 5
+                            rc.probs[mi] = (pr + (inc & inv) - (dec & mask)).to_u16()
+                            let b64 = bit.to_u64()
+                            sym = sym * 2 + b64
+                            node = node * 2 + b64
+                            dd = dd + 1
+                        }
+                        idx[yyi * 8 + xxi] = sym.to_i32()
+                        let vi = pal[sym]
+                        let vb = if vi < 0 { 0u64 } else if vi > 255 { 255u64 } else { vi.to_u64() }
+                        row64 = row64 | (vb << (xxi * 8))
+                        xxi = xxi + 1
+                    }
+                    if yyi < valid_h {
+                        std.bytes.store_u64_le_slice(mut cur, (y0 + yyi) * cur_stride + x0, row64)
+                        std.bytes.store_u64_le_slice(mut dst, (y0 + yyi) * dst_stride + x0, row64)
+                    }
+                    yyi = yyi + 1
+                }
+                rc.range = range; rc.code = code; rc.pos = pos
+            }
+            bi = bi + 1
+            bx = bx + 1
+            if bx == nbw { bx = 0; by = by + 1 }
+        }
+    }
+    0
+}
+
+@overflow(wrap)
+priv fn scc_copy_plane_to_dense(src: [u8], src_stride: u64, mut dst: [u8], dst_stride: u64, w: u64, h: u64) {
+    let y: u64 = 0
+    while y < h {
+        let so = y * src_stride
+        let dof = y * dst_stride
+        let x: u64 = 0
+        while x + 8 <= w {
+            let v = std.bytes.load_u64_le(src, so + x)
+            std.bytes.store_u64_le_slice(mut dst, dof + x, v)
+            x = x + 8
+        }
+        while x < w {
+            dst[dof + x] = src[so + x]
+            x = x + 1
+        }
+        y = y + 1
+    }
+}
+
+@overflow(wrap)
+priv fn scc_detect_screen(target_y: [u8], stride: u64, w: u64, h: u64) -> bool {
+    if w < 64 || h < 64 || w % 8 != 0 || h % 8 != 0 { return false }
+    let nbw = w / 8
+    let nbh = h / 8
+    let flat: u64 = 0
+    let total: u64 = 64
+    let gy: u64 = 0
+    while gy < 8 {
+        let by = (gy * nbh) / 8
+        let y0 = by * 8
+        let gx: u64 = 0
+        while gx < 8 {
+            let bx = (gx * nbw) / 8
+            let x0 = bx * 8
+            let v = target_y[y0 * stride + x0].to_u64()
+            let pat = v * 0x0101010101010101u64
+            let ok: bool = true
+            let yy: u64 = 0
+            while yy < 8 {
+                if std.bytes.load_u64_le(target_y, (y0 + yy) * stride + x0) != pat {
+                    ok = false
+                    break
+                }
+                yy = yy + 1
+            }
+            if ok { flat = flat + 1 }
+            gx = gx + 1
+        }
+        gy = gy + 1
+    }
+    flat * 2 > total
+}
+
 @overflow(wrap)
 pub fn encode_frame(
     target_y: [u8], target_y_stride: u64,
@@ -2975,8 +3875,9 @@ pub fn encode_frame(
     let bch = h / 4
     let gw = (bw + 7) / 8
     let gh = (bh + 7) / 8
-    let screen = mode_cost2 < 0
-    let mc2 = if screen { -mode_cost2 } else { mode_cost2 }
+    let auto_screen = scc_detect_screen(target_y, target_y_stride, w, h)
+    let screen = mode_cost2 < 0 || auto_screen
+    let mc2 = if mode_cost2 < 0 { -mode_cost2 } else { mode_cost2 }
     let mc = temporal && mvs.len() >= gw * gh * 4
     bs[0] = 76u8
     bs[1] = 70u8
@@ -2994,20 +3895,16 @@ pub fn encode_frame(
     let elam = if !temporal { (lambda * FIRST_NUM) / FIRST_DEN } else { lambda }
     let cq = if qshift > 2 { qshift - 2 } else { qshift }
     if screen {
-        if upscale_u8_s16_pa(mut pred_buf, w * 2, base_y, base_y_stride, bw, bh, KERNEL_MODIFIED_CUBIC) != 0 { return -1 }
-        if encode_plane8_screen(target_y, target_y_stride, pred_buf, w * 2,
-            prev_y, prev_y_stride, mut cur_y, cur_y_stride, w, h, qshift, elam, mc2,
-            temporal, mvs, gw, gh, mc, mut rc, mut bs) != 0 { return -1 }
-        let clam_s = (elam * CLAM_NUM) / CLAM_DEN
-        let cq_s = if qshift > 2 { qshift - 2 } else { qshift }
-        if upscale_u8_s16_pa(mut pred_buf, wc * 2, base_u, base_u_stride, bcw, bch, KERNEL_MODIFIED_CUBIC) != 0 { return -1 }
-        if encode_plane_screen(target_u, target_u_stride, pred_buf, wc * 2,
-            prev_u, prev_u_stride, mut cur_u, cur_u_stride, wc, hc, 1, cq_s, clam_s, mc2,
-            temporal, mvs, gw, gh, mc, mut rc, mut bs) != 0 { return -1 }
-        if upscale_u8_s16_pa(mut pred_buf, wc * 2, base_v, base_v_stride, bcw, bch, KERNEL_MODIFIED_CUBIC) != 0 { return -1 }
-        if encode_plane_screen(target_v, target_v_stride, pred_buf, wc * 2,
-            prev_v, prev_v_stride, mut cur_v, cur_v_stride, wc, hc, 2, cq_s, clam_s, mc2,
-            temporal, mvs, gw, gh, mc, mut rc, mut bs) != 0 { return -1 }
+        let (dmx, dmy) = scc_dominant_mv(mvs, gw, gh, mc)
+        if encode_plane_scc(target_y, target_y_stride, prev_y, prev_y_stride,
+            mut cur_y, cur_y_stride, w, h, 0, temporal, mvs, gw, gh, mc, dmx, dmy,
+            elam, mut rc, mut bs) != 0 { return -1 }
+        if encode_plane_scc(target_u, target_u_stride, prev_u, prev_u_stride,
+            mut cur_u, cur_u_stride, wc, hc, 1, temporal, mvs, gw, gh, mc, dmx, dmy,
+            elam, mut rc, mut bs) != 0 { return -1 }
+        if encode_plane_scc(target_v, target_v_stride, prev_v, prev_v_stride,
+            mut cur_v, cur_v_stride, wc, hc, 2, temporal, mvs, gw, gh, mc, dmx, dmy,
+            elam, mut rc, mut bs) != 0 { return -1 }
     } else {
         if upscale_u8_residual_s16_pa(mut pred_buf, w * 2, base_y, base_y_stride,
             target_y, target_y_stride, bw, bh, KERNEL_MODIFIED_CUBIC) != 0 {
@@ -3099,20 +3996,13 @@ pub fn decode_frame(
     let bcw = w / 4
     let bch = h / 4
     if screen {
-        let bscratch: Vec<u8> = Vec.filled(w * h * 2, 0u8)
-        let cq_s = if qshift > 2 { qshift - 2 } else { qshift }
-        if upscale_u8_s16_pa(mut bscratch, w * 2, base_y, base_y_stride, bw, bh, KERNEL_MODIFIED_CUBIC) != 0 { return -1 }
-        if decode_plane8_screen(bscratch, w * 2, prev_y, prev_y_stride, mut cur_y, cur_y_stride,
-            w, h, qshift, temporal, mvs, gw, gh, mc, mut rc, inp) != 0 { return -1 }
-        if upscale_u8_s16_pa(mut bscratch, wc * 2, base_u, base_u_stride, bcw, bch, KERNEL_MODIFIED_CUBIC) != 0 { return -1 }
-        if decode_plane_screen(bscratch, wc * 2, prev_u, prev_u_stride, mut cur_u, cur_u_stride,
-            wc, hc, 1, cq_s, temporal, mvs, gw, gh, mc, mut rc, inp) != 0 { return -1 }
-        if upscale_u8_s16_pa(mut bscratch, wc * 2, base_v, base_v_stride, bcw, bch, KERNEL_MODIFIED_CUBIC) != 0 { return -1 }
-        if decode_plane_screen(bscratch, wc * 2, prev_v, prev_v_stride, mut cur_v, cur_v_stride,
-            wc, hc, 2, cq_s, temporal, mvs, gw, gh, mc, mut rc, inp) != 0 { return -1 }
-        if s16_to_u8_plane(mut dst_y, dst_y_stride, cur_y, cur_y_stride, w, h) != 0 { return -1 }
-        if s16_to_u8_plane(mut dst_u, dst_u_stride, cur_u, cur_u_stride, wc, hc) != 0 { return -1 }
-        if s16_to_u8_plane(mut dst_v, dst_v_stride, cur_v, cur_v_stride, wc, hc) != 0 { return -1 }
+        let (dmx, dmy) = scc_dominant_mv(mvs, gw, gh, mc)
+        if decode_plane_scc(prev_y, prev_y_stride, mut cur_y, cur_y_stride,
+            mut dst_y, dst_y_stride, w, h, 0, temporal, mvs, gw, gh, mc, dmx, dmy, mut rc, inp) != 0 { return -1 }
+        if decode_plane_scc(prev_u, prev_u_stride, mut cur_u, cur_u_stride,
+            mut dst_u, dst_u_stride, wc, hc, 1, temporal, mvs, gw, gh, mc, dmx, dmy, mut rc, inp) != 0 { return -1 }
+        if decode_plane_scc(prev_v, prev_v_stride, mut cur_v, cur_v_stride,
+            mut dst_v, dst_v_stride, wc, hc, 2, temporal, mvs, gw, gh, mc, dmx, dmy, mut rc, inp) != 0 { return -1 }
         return 0
     }
     let cq = if qshift > 2 { qshift - 2 } else { qshift }
