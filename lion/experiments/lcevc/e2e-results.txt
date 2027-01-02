@@ -1,0 +1,77 @@
+End-to-end LCEVC (+ H.264) measurements
+=======================================
+Machine: AMD Ryzen 7 3700X, single-threaded decode, Linux, GCC 13.3.0, system FFmpeg 6.1
+(base H.264 decode only), LCEVCdec 3.3.9 SDK for enhancement decode (matching FFmpeg 7.1),
+Blood 0.0.30 default x86-64-v3 build for the Blood pixel kernels.
+Asset: LCEVCdecJS conformance stream cactus-1920x1080.mp4 (10 frames, 1920x1080@30fps,
+base H.264 960x540) + cactus-1920x1080-model.yuv.
+
+Stream
+------
+Total MP4:          280,917 bytes  -> 6.742 Mbps (0.333 s)
+Elementary H.264:   279,904 bytes  -> 6.718 Mbps
+  base H.264 est.:  189,049 bytes  -> 4.537 Mbps (67%)
+  LCEVC enhancement: 90,855 bytes  -> 2.181 Mbps (33%)
+Output: 10 frames of 1920x1080 yuv420p (31,104,000 bytes), identical size to model.
+
+Verification / quality proxy vs conformance model
+--------------------------------------------------
+LCEVC decoded output:             PSNR 62.75 dB (Y 60.99 dB, U/V bit-exact vs model)
+H.264 base 960x540 + lanczos:     PSNR 40.88 dB (4.537 Mbps)
+H.264-only 1080p, LionRemote-like x264 2-pass (5.847 Mbps): PSNR 40.62 dB
+H.264-only 1080p, x264 slow 2-pass (6.548 Mbps):            PSNR 42.49 dB
+
+CAVEAT: cactus-1920x1080-model.yuv is the ideal output from the LCEVC test model (LTM),
+not the original uncompressed source. The PSNR of LCEVC vs model is a conformance check,
+not a fair Rate-Distortion comparison; the H.264 rows are measured against that same LCEVC
+model, so they are biased in LCEVC's favour. A true RD comparison needs the original source
+(not in the repos; sparse check against the standard Cactus sequence did not match) or an
+LCEVC encoder (proprietary, not in the repos) to encode new content.
+
+Viewer decode CPU (single-thread, avg of 20 runs on the 10-frame clip, ms/frame)
+--------------------------------------------------------------------------------
+LCEVC + H.264 full decode (base + LCEVCdec 3.3.9, core_threads=1):
+  5.44 ms/frame total = 2.30 base decode + 2.30 LCEVC enhance + 0.84 demux/other
+H.264-only 1080p decode (same FFmpeg libavcodec, single thread, Lion-like 2-pass 5.85 Mbps):
+  5.65 ms/frame total = 4.37 base decode + 1.28 demux/other
+H.264-only 1080p decode (x264 slow 2-pass 6.55 Mbps):
+  7.78 ms/frame total = 6.21 decode + 1.57 other
+H.264 base 960x540 only (conformance stream, base-only):
+  3.27 ms/frame total = 2.48 base decode + 0.79 other
+
+=> Reference LCEVC decode is ~4% faster in total viewer CPU than H.264-only 1080p
+   (5.44 vs 5.65 ms/frame) because the 960x540 base decode is much cheaper (2.3 vs 4.4 ms)
+   and the LCEVC enhancement costs about the same as the saved base decode time (2.3 ms).
+
+Blood pixel pipeline (from lion/experiments/lcevc/bench.c, separate microbenchmarks)
+------------------------------------------------------------------------------------
+Fused enhance_plane_2d (Y + 2x chroma at 1080p, cubic, PA on): 1.83 ms/frame
+Fused enhance_plane_2d (PA off):                               1.54 ms/frame
+Separate S16 stages (convert base->S16, 2D upscale Y/U/V, add residuals, ->U8, PA on):
+                                                               2.25 ms/frame
+The 2.30 ms/frame in LCEVCdec includes bitstream/entropy/transform decode + its own AVX2
+pixel processing (~1.0 ms estimated from the reference upscale/convert/add kernel
+measurements). Substituting the Blood pixel kernels for that reference pixel work gives an
+estimated Blood-integrated LCEVC viewer cost of ~6.2-6.3 ms/frame, i.e. ~8-11% slower than
+H.264-only 1080p decode (5.65 ms/frame), still far inside a 16.7 ms/frame 60 fps budget and
+faster than slow-preset 1080p decode (7.78 ms/frame).
+
+Server encode CPU (libx264, LionRemote-like: superfast, zerolatency, bframes=0, ref=1,
+slices=4, CRF 23, 10-frame clip, multithreaded CPU time from ffmpeg -benchmark)
+--------------------------------------------------------------------------------
+H.264 1080p encode: ~0.237 s CPU per 10 frames -> ~24 ms CPU/frame
+H.264 960x540 base encode: ~0.044 s CPU per 10 frames -> ~4.4 ms CPU/frame
+=> base encode is ~5x cheaper. LCEVC enhancement encoding cost could not be measured:
+   there is no open-source LCEVC encoder (the V-Nova lcevc_h264 FFmpeg plugin used to make
+   the test assets is proprietary and not in the decoder repos). Total server cost therefore
+   depends on the LCEVC encoder, which is still short of the V-Nova-claimed low complexity.
+
+Summary
+-------
+- Viewer CPU: roughly a wash; slightly better with reference LCEVCdec (5.44 vs 5.65 ms/frame),
+  slightly worse with the experimental Blood pixel kernels (~6.2 ms/frame estimated).
+- Server CPU: base layer is ~5x cheaper to encode, but LCEVC encoder cost is unmeasured.
+- Compression: the 6.74 Mbps LCEVC stream carries a 1080p picture that matches its conformance
+  model; H.264-only at the same bitrate is ~40.6-42.5 dB from that model. This is indicative
+  but biased (model is LCEVC's own LTM output); a fair RD claim needs the original source or
+  an LCEVC encoder to make matching streams.

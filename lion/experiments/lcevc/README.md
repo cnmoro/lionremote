@@ -147,6 +147,59 @@ Blood 0.0.30, GCC 13.3.0. Times are **ms per call** for one plane.
 
 Raw outputs are in `results-x86-64-v3.txt` and `results-x86-64-v2.txt`.
 
+## End-to-end: LCEVC+H.264 vs H.264 alone
+
+I also measured the full pipeline on the real LCEVC+H.264 conformance stream from
+LCEVCdecJS (`cactus-1920x1080.mp4`: 10 frames, 1920x1080@30fps, 960x540 H.264 base) with a
+small decoder tool (`e2e/lcevc_e2e.c`, built by `e2e/run_e2e.sh`) that uses the system FFmpeg
+for H.264 base decode and LCEVCdec 3.3.9 for the enhancement layer. Full numbers are in
+`e2e-results.txt`.
+
+**Stream**: 280,917 bytes total = **6.74 Mbps** over 0.333 s; about 4.54 Mbps base H.264
+(960x540) + 2.18 Mbps LCEVC enhancement.
+
+**Viewer decode CPU (single thread, ms/frame, 10-frame clip, avg of 20 runs)**:
+
+| Path | Total | H.264 base decode | Enhancement |
+| :--- | ---: | ---: | ---: |
+| LCEVC+H.264 (reference LCEVCdec 3.3.9) | **5.44** | 2.30 | 2.30 |
+| H.264-only 1080p (same FFmpeg, 5.85 Mbps x264) | 5.65 | 4.37 | — |
+| H.264-only 1080p (slow x264, 6.55 Mbps) | 7.78 | 6.21 | — |
+
+So in the viewer, LCEVC is roughly a wash in CPU: the half-resolution H.264 base decode saves
+about 2.1 ms/frame, and the enhancement decode costs about 2.3 ms/frame — a net **~4% less
+viewer time** with the reference decoder on this clip. Using our Blood pixel kernels instead
+of LCEVCdec's AVX2 pixel stage would cost roughly +0.8 ms/frame more (our fused 1080p
+`enhance_plane_2d` is 1.83 ms/frame, vs ~1.0 ms estimated for the reference pixel kernels),
+giving an estimated ~6.2 ms/frame total, about 10% slower than H.264-only but still well
+inside a 16.7 ms 60 fps budget.
+
+**Server encode CPU**: with LionRemote's libx264 settings, encoding the 960x540 base costs
+about 4.4 ms CPU/frame vs 24 ms CPU/frame for 1080p — a **~5x saving on the base layer**.
+The LCEVC enhancement encoder cost could not be measured because no open-source LCEVC
+encoder exists in these repos (the V-Nova `lcevc_h264` FFmpeg plugin that made the test
+assets is proprietary). Without it, end-to-end encode CPU cannot be closed.
+
+**Compression / quality caveat**: the LCEVC decode matches the conformance model at 62.75 dB
+(U/V bit-exact, Y within ±1/2 from rounding/dither). H.264-only 1080p at a similar bitrate
+(6.55 Mbps 2-pass slow, 5.85 Mbps Lion-like) scores only 42.49 / 40.62 dB against that same
+model. **This is biased**: `cactus-1920x1080-model.yuv` is the LTM ideal output, not the
+original uncompressed source, so the LCEVC figure is a conformance check rather than a fair
+RD measurement. I could not obtain the original source (the conformance clip does not match
+the standard Cactus sequence) and cannot encode new LCEVC streams without the proprietary
+encoder, so a fair BD-rate claim is not established here. The measured facts are:
+LCEVC+H.264 delivers full-1080p detail at 6.74 Mbps with ~same viewer CPU; H.264-only needs
+more bits for equivalent detail but we cannot quantify the exact gap without the source.
+
+Reproduce the end-to-end numbers with:
+
+```sh
+lion/experiments/lcevc/e2e/run_e2e.sh
+```
+
+It clones LCEVCdec 3.3.9 and LCEVCdecJS into a scratch directory, builds the decoder tool and
+runs verification, timing and quality checks.
+
 ## Reproduce
 
 ```sh
