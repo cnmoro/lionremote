@@ -1,0 +1,7 @@
+base=veryfast crf23.00 zd2.0 | base_enc=7.07ms base_dec=2.20ms enh_enc=5.38ms enh_dec=2.32ms | total_enc=14.65ms total_dec=4.52ms | base=4.476M enh=1.101M tot=5.577M Y=32.704 YUV=33.811
+base=veryfast crf22.00 zd2.0 | base_enc=7.30ms base_dec=2.31ms enh_enc=5.56ms enh_dec=2.37ms | total_enc=15.17ms total_dec=4.69ms | base=5.144M enh=1.308M tot=6.452M Y=33.105 YUV=34.196
+base=veryfast crf21.00 zd2.0 | base_enc=7.56ms base_dec=2.47ms enh_enc=5.64ms enh_dec=2.39ms | total_enc=15.67ms total_dec=4.86ms | base=5.788M enh=1.242M tot=7.030M Y=33.331 YUV=34.422
+base=veryfast crf20.00 zd2.0 | base_enc=8.41ms base_dec=2.72ms enh_enc=5.83ms enh_dec=2.49ms | total_enc=16.97ms total_dec=5.21ms | base=6.569M enh=1.796M tot=8.365M Y=33.776 YUV=34.838
+base=veryfast crf19.00 zd2.0 | base_enc=8.08ms base_dec=2.71ms enh_enc=6.16ms enh_dec=2.61ms | total_enc=16.95ms total_dec=5.33ms | base=7.556M enh=2.456M tot=10.012M Y=34.237 YUV=35.273
+base=veryfast crf19.00 zd2.0 | base_enc=8.06ms base_dec=2.77ms enh_enc=7.15ms enh_dec=2.93ms | total_enc=17.99ms total_dec=5.70ms | base=7.556M enh=3.478M tot=11.034M Y=34.480 YUV=35.486
+base=veryfast crf23.00 zd2.0 | base_enc=7.53ms base_dec=1.84ms enh_enc=5.10ms enh_dec=1.90ms | total_enc=14.47ms total_dec=3.74ms | base=3.499M enh=1.093M tot=4.591M Y=32.816 YUV=33.915

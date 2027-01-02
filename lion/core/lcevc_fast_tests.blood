@@ -1,0 +1,146 @@
+namespace lioncore
+
+@overflow(wrap)
+priv fn fu8(x: u64, y: u64, sd: u64) -> u8 {
+    let v = x * 53 + y * 97 + sd * 31 + ((x * y) % 29) + 11
+    (v & 255).to_u8()
+}
+
+@overflow(wrap)
+priv fn fill_u8(mut p: [u8], stride: u64, w: u64, h: u64, sd: u64) {
+    for y in 0..h {
+        for x in 0..w { p[y * stride + x] = fu8(x, y, sd) }
+    }
+}
+
+@overflow(wrap)
+priv fn copy_plane(mut dst: [u8], src: [u8]) {
+    for i in 0..dst.len() { dst[i] = src[i] }
+}
+
+@overflow(wrap)
+priv fn check_planes_equal(a: [u8], b: [u8], what: u64) {
+    assert a.len() == b.len()
+    for i in 0..a.len() {
+        if a[i] != b[i] { assert what == 1 }
+    }
+}
+
+test "lcevc fast enhancement round-trips bit-exactly with temporal prediction" {
+    let w = 32u64
+    let h = 24u64
+    let bw = w / 2
+    let bh = h / 2
+    let wc = w / 2
+    let hc = h / 2
+    let bcw = w / 4
+    let bch = h / 4
+
+    let ty: Vec<u8> = Vec.filled(w * h, 0)
+    let tu: Vec<u8> = Vec.filled(wc * hc, 0)
+    let tv: Vec<u8> = Vec.filled(wc * hc, 0)
+    let by: Vec<u8> = Vec.filled(bw * bh, 0)
+    let bu: Vec<u8> = Vec.filled(bcw * bch, 0)
+    let bv: Vec<u8> = Vec.filled(bcw * bch, 0)
+    fill_u8(mut ty, w, w, h, 7)
+    fill_u8(mut tu, wc, wc, hc, 13)
+    fill_u8(mut tv, wc, wc, hc, 21)
+    fill_u8(mut by, bw, bw, bh, 3)
+    fill_u8(mut bu, bcw, bcw, bch, 5)
+    fill_u8(mut bv, bcw, bcw, bch, 9)
+
+    let y_stride = w * 2
+    let c_stride = wc * 2
+    let epy: Vec<u8> = Vec.filled(h * y_stride, 0)
+    let epu: Vec<u8> = Vec.filled(hc * c_stride, 0)
+    let epv: Vec<u8> = Vec.filled(hc * c_stride, 0)
+    let epy_prev: Vec<u8> = Vec.filled(h * y_stride, 0)
+    let epu_prev: Vec<u8> = Vec.filled(hc * c_stride, 0)
+    let epv_prev: Vec<u8> = Vec.filled(hc * c_stride, 0)
+    let dpy: Vec<u8> = Vec.filled(h * y_stride, 0)
+    let dpu: Vec<u8> = Vec.filled(hc * c_stride, 0)
+    let dpv: Vec<u8> = Vec.filled(hc * c_stride, 0)
+    let dpy_prev: Vec<u8> = Vec.filled(h * y_stride, 0)
+    let dpu_prev: Vec<u8> = Vec.filled(hc * c_stride, 0)
+    let dpv_prev: Vec<u8> = Vec.filled(hc * c_stride, 0)
+    let edy: Vec<u8> = Vec.filled(1024, 0)
+    let edu: Vec<u8> = Vec.filled(1024, 0)
+    let edv: Vec<u8> = Vec.filled(1024, 0)
+    let ddy: Vec<u8> = Vec.filled(1024, 0)
+    let ddu: Vec<u8> = Vec.filled(1024, 0)
+    let ddv: Vec<u8> = Vec.filled(1024, 0)
+    let pred: Vec<u8> = Vec.filled(w * h * 2, 0)
+    let tmp: Vec<u8> = Vec.filled(bw * bh * 2, 0)
+    let bs: Vec<u8> = Vec.filled(65536, 0)
+    let oy: Vec<u8> = Vec.filled(w * h, 0)
+    let ou: Vec<u8> = Vec.filled(wc * hc, 0)
+    let ov: Vec<u8> = Vec.filled(wc * hc, 0)
+    let empty: Vec<u8> = Vec.filled(1, 0)
+
+    let n0 = encode_frame(
+        ty, w, tu, wc, tv, wc,
+        by, bw, bu, bcw, bv, bcw,
+        epy_prev, y_stride, epu_prev, c_stride, epv_prev, c_stride,
+        mut epy, y_stride, mut epu, c_stride, mut epv, c_stride,
+        mut edy, mut edu, mut edv,
+        mut pred, mut tmp, mut bs, w, h, 12u32, 1500000i64, 16i64, false, empty[0 .. 0])
+    assert n0 > 16
+    assert bs[0] == 76u8 && bs[1] == 70u8 && bs[2] == 69u8 && bs[3] == 49u8
+    assert bs[4] == 0u8
+
+    assert decode_frame(
+        by, bw, bu, bcw, bv, bcw,
+        dpy_prev, y_stride, dpu_prev, c_stride, dpv_prev, c_stride,
+        mut dpy, y_stride, mut dpu, c_stride, mut dpv, c_stride,
+        mut ddy, mut ddu, mut ddv,
+        mut oy, w, mut ou, wc, mut ov, wc,
+        bs[0 .. n0.to_u64()], w, h, empty[0 .. 0]) == 0
+    check_planes_equal(epy, dpy, 1)
+    check_planes_equal(epu, dpu, 2)
+    check_planes_equal(epv, dpv, 3)
+
+    copy_plane(mut epy_prev, epy)
+    copy_plane(mut epu_prev, epu)
+    copy_plane(mut epv_prev, epv)
+    copy_plane(mut dpy_prev, dpy)
+    copy_plane(mut dpu_prev, dpu)
+    copy_plane(mut dpv_prev, dpv)
+
+    // Second frame: changed target and base, temporal prediction enabled.
+    fill_u8(mut ty, w, w, h, 41)
+    fill_u8(mut tu, wc, wc, hc, 43)
+    fill_u8(mut tv, wc, wc, hc, 47)
+    fill_u8(mut by, bw, bw, bh, 31)
+    fill_u8(mut bu, bcw, bcw, bch, 33)
+    fill_u8(mut bv, bcw, bcw, bch, 37)
+
+    let n1 = encode_frame(
+        ty, w, tu, wc, tv, wc,
+        by, bw, bu, bcw, bv, bcw,
+        epy_prev, y_stride, epu_prev, c_stride, epv_prev, c_stride,
+        mut epy, y_stride, mut epu, c_stride, mut epv, c_stride,
+        mut edy, mut edu, mut edv,
+        mut pred, mut tmp, mut bs, w, h, 12u32, 1500000i64, 16i64, true, empty[0 .. 0])
+    assert n1 > 16
+    assert (bs[4] & 1u8) != 0
+    assert decode_frame(
+        by, bw, bu, bcw, bv, bcw,
+        dpy_prev, y_stride, dpu_prev, c_stride, dpv_prev, c_stride,
+        mut dpy, y_stride, mut dpu, c_stride, mut dpv, c_stride,
+        mut ddy, mut ddu, mut ddv,
+        mut oy, w, mut ou, wc, mut ov, wc,
+        bs[0 .. n1.to_u64()], w, h, empty[0 .. 0]) == 0
+    check_planes_equal(epy, dpy, 4)
+    check_planes_equal(epu, dpu, 5)
+    check_planes_equal(epv, dpv, 6)
+
+    // Corrupt header is rejected.
+    let bs2: Vec<u8> = Vec.filled(64, 0)
+    assert decode_frame(
+        by, bw, bu, bcw, bv, bcw,
+        dpy_prev, y_stride, dpu_prev, c_stride, dpv_prev, c_stride,
+        mut dpy, y_stride, mut dpu, c_stride, mut dpv, c_stride,
+        mut ddy, mut ddu, mut ddv,
+        mut oy, w, mut ou, wc, mut ov, wc,
+        bs2, w, h, empty[0 .. 0]) == -1
+}

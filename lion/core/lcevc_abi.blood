@@ -75,3 +75,57 @@ pub fn c_lcevc_add_s16_to_u8(
 ) -> i32 {
     lioncore.add_s16_to_u8(mut dst, dst_stride, base, base_stride, res, res_stride, w, h)
 }
+
+@export("lc_lcevc_encode_frame")
+pub fn c_lcevc_encode_frame(
+    target_y: [u8], target_y_stride: u64,
+    target_u: [u8], target_u_stride: u64,
+    target_v: [u8], target_v_stride: u64,
+    base_y: [u8], base_y_stride: u64,
+    base_u: [u8], base_u_stride: u64,
+    base_v: [u8], base_v_stride: u64,
+    prev_y: [u8], prev_y_stride: u64,
+    prev_u: [u8], prev_u_stride: u64,
+    prev_v: [u8], prev_v_stride: u64,
+    mut cur_y: [u8], cur_y_stride: u64,
+    mut cur_u: [u8], cur_u_stride: u64,
+    mut cur_v: [u8], cur_v_stride: u64,
+    mut dirty_y: [u8], mut dirty_u: [u8], mut dirty_v: [u8],
+    mut pred_buf: [u8], mut tmp_buf: [u8],
+    mut bs: [u8], w: u64, h: u64,
+    qshift: u32, lambda: i64, mode_cost2: i64, temporal: bool, mvs: [u8],
+) -> i64 {
+    lioncore.encode_frame(
+        target_y, target_y_stride, target_u, target_u_stride, target_v, target_v_stride,
+        base_y, base_y_stride, base_u, base_u_stride, base_v, base_v_stride,
+        prev_y, prev_y_stride, prev_u, prev_u_stride, prev_v, prev_v_stride,
+        mut cur_y, cur_y_stride, mut cur_u, cur_u_stride, mut cur_v, cur_v_stride,
+        mut dirty_y, mut dirty_u, mut dirty_v,
+        mut pred_buf, mut tmp_buf, mut bs, w, h, qshift, lambda, mode_cost2, temporal, mvs)
+}
+
+@export("lc_lcevc_decode_frame")
+pub fn c_lcevc_decode_frame(
+    base_y: [u8], base_y_stride: u64,
+    base_u: [u8], base_u_stride: u64,
+    base_v: [u8], base_v_stride: u64,
+    prev_y: [u8], prev_y_stride: u64,
+    prev_u: [u8], prev_u_stride: u64,
+    prev_v: [u8], prev_v_stride: u64,
+    mut cur_y: [u8], cur_y_stride: u64,
+    mut cur_u: [u8], cur_u_stride: u64,
+    mut cur_v: [u8], cur_v_stride: u64,
+    mut dirty_y: [u8], mut dirty_u: [u8], mut dirty_v: [u8],
+    mut dst_y: [u8], dst_y_stride: u64,
+    mut dst_u: [u8], dst_u_stride: u64,
+    mut dst_v: [u8], dst_v_stride: u64,
+    bs: [u8], w: u64, h: u64, mvs: [u8],
+) -> i32 {
+    lioncore.decode_frame(
+        base_y, base_y_stride, base_u, base_u_stride, base_v, base_v_stride,
+        prev_y, prev_y_stride, prev_u, prev_u_stride, prev_v, prev_v_stride,
+        mut cur_y, cur_y_stride, mut cur_u, cur_u_stride, mut cur_v, cur_v_stride,
+        mut dirty_y, mut dirty_u, mut dirty_v,
+        mut dst_y, dst_y_stride, mut dst_u, dst_u_stride, mut dst_v, dst_v_stride,
+        bs, w, h, mvs)
+}

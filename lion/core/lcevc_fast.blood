@@ -1,0 +1,1518 @@
+/// Fast experimental LCEVC-style enhancement encoder/decoder.
+///
+/// Enhancement is a 4x4 directional decomposition (DDS; Walsh-Hadamard basis), adaptive
+/// quantization, block-level temporal prediction, and an adaptive binary range coder.
+/// All arithmetic is integer fixed point so encoder and decoder are bit-exact.
+namespace lioncore
+
+priv const RC_MODELS: u64 = 2048
+
+struct RcEnc {
+    low: u64
+    range: u32
+    cache: u8
+    cache_size: u64
+    pos: u64
+    probs: [u16; 2048]
+}
+
+struct RcDec {
+    range: u32
+    code: u32
+    pos: u64
+    probs: [u16; 2048]
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn rc_enc_new() -> RcEnc {
+    RcEnc { low: 0u64, range: 0xFFFFFFFFu32, cache: 0u8, cache_size: 1u64, pos: 0u64,
+        probs: [1024u16; 2048] }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn rc_dec_new() -> RcDec {
+    RcDec { range: 0xFFFFFFFFu32, code: 0u32, pos: 0u64, probs: [1024u16; 2048] }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn rc_enc_shift_low(mut rc: RcEnc, mut out: [u8]) {
+    let high = rc.low >> 32
+    let low32 = rc.low & 0xFFFFFFFFu64
+    if high != 0 || low32 < 0xFF000000u64 {
+        let temp = rc.cache.to_u64()
+        let n = rc.cache_size
+        while rc.cache_size > 0 {
+            if rc.pos < out.len() {
+                out[rc.pos] = ((temp + high) & 255).to_u8()
+            }
+            rc.pos += 1
+            temp = 0xFF
+            rc.cache_size -= 1
+        }
+        rc.cache = ((rc.low >> 24) & 255).to_u8()
+    }
+    rc.cache_size += 1
+    rc.low = (rc.low & 0xFFFFFF) << 8
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn rc_enc_bit(mut rc: RcEnc, mut out: [u8], idx: u64, bit: u32) {
+    let p = rc.probs[idx].to_u32()
+    let bound = (rc.range >> 11) * p
+    if bit == 0 {
+        rc.range = bound
+    } else {
+        rc.low += bound.to_u64()
+        rc.range -= bound
+    }
+    if rc.range < 0x01000000u32 {
+        rc.range <<= 8
+        rc_enc_shift_low(mut rc, mut out)
+    }
+    if bit == 0 {
+        rc.probs[idx] = (p + ((2048 - p) >> 5)).to_u16()
+    } else {
+        rc.probs[idx] = (p - (p >> 5)).to_u16()
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn rc_enc_raw(mut rc: RcEnc, mut out: [u8], bit: u32) {
+    let bound = (rc.range >> 11) * 1024u32
+    if bit == 0 {
+        rc.range = bound
+    } else {
+        rc.low += bound.to_u64()
+        rc.range -= bound
+    }
+    if rc.range < 0x01000000u32 {
+        rc.range <<= 8
+        rc_enc_shift_low(mut rc, mut out)
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn rc_enc_finish(mut rc: RcEnc, mut out: [u8]) -> u64 {
+    for i in 0..5u64 {
+        rc_enc_shift_low(mut rc, mut out)
+    }
+    rc.pos
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn rc_read_byte(mut rc: RcDec, inp: [u8]) -> u32 {
+    if rc.pos < inp.len() {
+        let b = inp[rc.pos]
+        rc.pos += 1
+        b.to_u32()
+    } else {
+        rc.pos += 1
+        0u32
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn rc_dec_init(mut rc: RcDec, inp: [u8]) {
+    for i in 0..5u64 {
+        let b = rc_read_byte(mut rc, inp)
+        rc.code = (rc.code << 8) | b
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn rc_dec_bit(mut rc: RcDec, inp: [u8], idx: u64) -> u32 {
+    let p = rc.probs[idx].to_u32()
+    let bound = (rc.range >> 11) * p
+    let bit: u32 = if rc.code < bound {
+        rc.range = bound
+        0u32
+    } else {
+        rc.code -= bound
+        rc.range -= bound
+        1u32
+    }
+    if rc.range < 0x01000000u32 {
+        rc.range <<= 8
+        let b = rc_read_byte(mut rc, inp)
+        rc.code = (rc.code << 8) | b
+    }
+    if bit == 0 {
+        rc.probs[idx] = (p + ((2048 - p) >> 5)).to_u16()
+    } else {
+        rc.probs[idx] = (p - (p >> 5)).to_u16()
+    }
+    bit
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn rc_dec_raw(mut rc: RcDec, inp: [u8]) -> u32 {
+    let bound = (rc.range >> 11) * 1024u32
+    let bit: u32 = if rc.code < bound {
+        rc.range = bound
+        0u32
+    } else {
+        rc.code -= bound
+        rc.range -= bound
+        1u32
+    }
+    if rc.range < 0x01000000u32 {
+        rc.range <<= 8
+        let b = rc_read_byte(mut rc, inp)
+        rc.code = (rc.code << 8) | b
+    }
+    bit
+}
+
+// --- 4x4 Walsh-Hadamard transform, quantisation and coefficient coding -------------------
+
+priv const SCAN: [u8; 16] = [0, 1, 4, 5, 2, 8, 6, 9, 10, 3, 12, 7, 13, 11, 14, 15]
+
+@inline(always)
+@overflow(wrap)
+priv fn fwd_wht16(blk: [i32; 16]) -> [i32; 16] {
+    let t: [i32; 16] = [0; 16]
+    for y in 0..4u64 {
+        let o = y * 4
+        let v0 = blk[o]
+        let v1 = blk[o + 1]
+        let v2 = blk[o + 2]
+        let v3 = blk[o + 3]
+        let s02 = v0 + v2
+        let d02 = v0 - v2
+        let s13 = v1 + v3
+        let d13 = v1 - v3
+        t[o] = s02 + s13
+        t[o + 1] = d02 + d13
+        t[o + 2] = d02 - d13
+        t[o + 3] = s02 - s13
+    }
+    let c: [i32; 16] = [0; 16]
+    for x in 0..4u64 {
+        let v0 = t[x]
+        let v1 = t[4 + x]
+        let v2 = t[8 + x]
+        let v3 = t[12 + x]
+        let s02 = v0 + v2
+        let d02 = v0 - v2
+        let s13 = v1 + v3
+        let d13 = v1 - v3
+        c[x] = ((s02 + s13) + 2) >> 2
+        c[4 + x] = ((d02 + d13) + 2) >> 2
+        c[8 + x] = ((d02 - d13) + 2) >> 2
+        c[12 + x] = ((s02 - s13) + 2) >> 2
+    }
+    c
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn inv_wht16(c: [i32; 16]) -> [i32; 16] {
+    let t: [i32; 16] = [0; 16]
+    for y in 0..4u64 {
+        let o = y * 4
+        let v0 = c[o]
+        let v1 = c[o + 1]
+        let v2 = c[o + 2]
+        let v3 = c[o + 3]
+        let s02 = v0 + v2
+        let d02 = v0 - v2
+        let s13 = v1 + v3
+        let d13 = v1 - v3
+        t[o] = s02 + s13
+        t[o + 1] = d02 + d13
+        t[o + 2] = d02 - d13
+        t[o + 3] = s02 - s13
+    }
+    let r: [i32; 16] = [0; 16]
+    for x in 0..4u64 {
+        let v0 = t[x]
+        let v1 = t[4 + x]
+        let v2 = t[8 + x]
+        let v3 = t[12 + x]
+        let s02 = v0 + v2
+        let d02 = v0 - v2
+        let s13 = v1 + v3
+        let d13 = v1 - v3
+        r[x] = ((s02 + s13) + 2) >> 2
+        r[4 + x] = ((d02 + d13) + 2) >> 2
+        r[8 + x] = ((d02 - d13) + 2) >> 2
+        r[12 + x] = ((s02 - s13) + 2) >> 2
+    }
+    r
+}
+
+// Marginal half-bit cost of coding a nonzero coefficient versus leaving it zero,
+// per raster coefficient position. Derived from the empirical significance/sign/magnitude
+// distributions of the Walsh-Hadamard transform on screen content.
+priv const COEF_COST2: [i64; 16] = [11, 9, 7, 12, 10, 10, 9, 14, 9, 12, 13, 18, 15, 16, 15, 24]
+
+@inline(always)
+@overflow(wrap)
+priv fn mag_level(q: i32) -> i64 {
+    if q <= 1 { 0 } else if q <= 3 { 1 } else if q <= 7 { 2 }
+    else if q <= 15 { 3 } else if q <= 31 { 4 } else if q <= 63 { 5 } else { 6 }
+}
+
+
+priv const P8: [u64; 8] = [0u64, 4, 6, 2, 3, 7, 5, 1]
+priv const PINV8: [u64; 8] = [0u64, 7, 3, 4, 1, 6, 2, 5]
+priv const SCAN64: [u8; 64] = [
+    0, 1, 8, 9, 2, 16, 10, 17, 3, 24, 18, 11, 25, 4, 32, 19,
+    26, 12, 33, 5, 40, 27, 20, 34, 13, 41, 6, 48, 28, 35, 21, 42,
+    14, 49, 7, 56, 36, 29, 43, 22, 50, 15, 57, 37, 44, 30, 51, 23,
+    58, 45, 38, 52, 31, 59, 46, 53, 39, 60, 54, 47, 61, 55, 62, 63,
+]
+priv const COEF_COST64: [i64; 64] = [
+    12, 11, 10, 8, 6, 8, 11, 14, 12, 11, 10, 8, 7, 8, 10, 13,
+    11, 11, 11, 9, 8, 10, 11, 17, 10, 11, 11, 11, 9, 11, 14, 21,
+    8, 9, 10, 11, 12, 12, 14, 19, 10, 12, 13, 12, 12, 14, 17, 22,
+    13, 14, 15, 15, 12, 16, 20, 25, 14, 15, 16, 16, 16, 20, 23, 30,
+]
+
+@inline(always)
+@overflow(wrap)
+priv fn wht8_1d(mut v: [i32]) {
+    let a0 = v[0] + v[1]
+    let a1 = v[0] - v[1]
+    let a2 = v[2] + v[3]
+    let a3 = v[2] - v[3]
+    let a4 = v[4] + v[5]
+    let a5 = v[4] - v[5]
+    let a6 = v[6] + v[7]
+    let a7 = v[6] - v[7]
+    let b0 = a0 + a2
+    let b2 = a0 - a2
+    let b1 = a1 + a3
+    let b3 = a1 - a3
+    let b4 = a4 + a6
+    let b6 = a4 - a6
+    let b5 = a5 + a7
+    let b7 = a5 - a7
+    v[0] = b0 + b4
+    v[4] = b0 - b4
+    v[1] = b1 + b5
+    v[5] = b1 - b5
+    v[2] = b2 + b6
+    v[6] = b2 - b6
+    v[3] = b3 + b7
+    v[7] = b3 - b7
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn fwd_wht64(blk: [i32; 64]) -> [i32; 64] {
+    let a: [i32; 64] = blk
+    for y in 0..8u64 {
+        let o = y * 8
+        let v: [i32; 8] = [a[o], a[o + 1], a[o + 2], a[o + 3], a[o + 4], a[o + 5], a[o + 6], a[o + 7]]
+        wht8_1d(mut v[0 .. 8])
+        for x in 0..8u64 { a[o + x] = v[x] }
+    }
+    for x in 0..8u64 {
+        let v: [i32; 8] = [
+            a[x], a[8 + x], a[16 + x], a[24 + x], a[32 + x], a[40 + x], a[48 + x], a[56 + x]
+        ]
+        wht8_1d(mut v[0 .. 8])
+        for y in 0..8u64 { a[y * 8 + x] = v[y] }
+    }
+    let c: [i32; 64] = [0; 64]
+    for sy in 0..8u64 {
+        for sx in 0..8u64 {
+            let ny = P8[sy]
+            let nx = P8[sx]
+            c[sy * 8 + sx] = (a[ny * 8 + nx] + 4) >> 3
+        }
+    }
+    c
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn inv_wht64(c: [i32; 64]) -> [i32; 64] {
+    let a: [i32; 64] = [0; 64]
+    for sy in 0..8u64 {
+        for sx in 0..8u64 {
+            let ny = P8[sy]
+            let nx = P8[sx]
+            a[ny * 8 + nx] = c[sy * 8 + sx]
+        }
+    }
+    for y in 0..8u64 {
+        let o = y * 8
+        let v: [i32; 8] = [a[o], a[o + 1], a[o + 2], a[o + 3], a[o + 4], a[o + 5], a[o + 6], a[o + 7]]
+        wht8_1d(mut v[0 .. 8])
+        for x in 0..8u64 { a[o + x] = v[x] }
+    }
+    for x in 0..8u64 {
+        let v: [i32; 8] = [
+            a[x], a[8 + x], a[16 + x], a[24 + x], a[32 + x], a[40 + x], a[48 + x], a[56 + x]
+        ]
+        wht8_1d(mut v[0 .. 8])
+        for y in 0..8u64 { a[y * 8 + x] = (v[y] + 4) >> 3 }
+    }
+    a
+}
+
+@overflow(wrap)
+priv fn quant_analyze64(
+    src: [i32; 64], qshift: u32, lam: i64, mut q_out: [i32; 64],
+) -> (i64, i64, u32) {
+    let c = fwd_wht64(src)
+    let qstep = 1i32 << qshift.to_i32()
+    let half = qstep >> 1
+    let delta: i64 = 0
+    let bits: i64 = 0
+    let nz: u32 = 0
+    for k in 0..64u64 {
+        let v = c[k]
+        let av = if v < 0 { -v } else { v }
+        let qa = (av + half) >> qshift.to_i32()
+        q_out[k] = 0
+        if qa > 0 {
+            let q = if v < 0 { -qa } else { qa }
+            let rec = q * qstep
+            let rem = v - rec
+            let dr = v.to_i64() * v.to_i64() - rem.to_i64() * rem.to_i64()
+            let cost2 = COEF_COST64[k] + 4 * mag_level(qa)
+            if 2 * dr > lam * cost2 {
+                q_out[k] = q
+                delta = delta + dr
+                bits = bits + cost2
+                nz = nz + 1
+            }
+        }
+    }
+    (delta, bits, nz)
+}
+
+@overflow(wrap)
+priv fn quant_analyze(
+    src: [i32; 16], qshift: u32, lam: i64, mut q_out: [i32; 16],
+) -> (i64, i64, u32) {
+    let c = fwd_wht16(src)
+    let qstep = 1i32 << qshift.to_i32()
+    let half = qstep >> 1
+    let delta: i64 = 0
+    let bits: i64 = 0
+    let nz: u32 = 0
+    for k in 0..16u64 {
+        let v = c[k]
+        let av = if v < 0 { -v } else { v }
+        let qa = (av + half) >> qshift.to_i32()
+        q_out[k] = 0
+        if qa > 0 {
+            let q = if v < 0 { -qa } else { qa }
+            let rec = q * qstep
+            let rem = v - rec
+            let dr = v.to_i64() * v.to_i64() - rem.to_i64() * rem.to_i64()
+            let cost2 = COEF_COST2[k] + 4 * mag_level(qa)
+            if 2 * dr > lam * cost2 {
+                q_out[k] = q
+                delta = delta + dr
+                bits = bits + cost2
+                nz = nz + 1
+            }
+        }
+    }
+    (delta, bits, nz)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn enc_exp_golomb(mut rc: RcEnc, mut out: [u8], v: u32) {
+    let n = v.to_u64() + 1
+    let k: u64 = 0
+    let t = n
+    while t > 1 { t = t >> 1; k = k + 1 }
+    for _i in 0..k { rc_enc_raw(mut rc, mut out, 0) }
+    rc_enc_raw(mut rc, mut out, 1)
+    let i = k
+    while i > 0 {
+        i = i - 1
+        let bit = ((n >> i) & 1).to_u32()
+        rc_enc_raw(mut rc, mut out, bit)
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn dec_exp_golomb(mut rc: RcDec, inp: [u8]) -> u32 {
+    let k: u64 = 0
+    while rc_dec_raw(mut rc, inp) == 0 {
+        k = k + 1
+        if k >= 31 { break }
+    }
+    let rem: u64 = 0
+    let i = k
+    while i > 0 {
+        i = i - 1
+        rem = (rem << 1) | rc_dec_raw(mut rc, inp).to_u64()
+    }
+    (((1u64 << k) | rem) - 1).to_u32()
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn enc_nz(mut rc: RcEnc, mut out: [u8], gt: u64, nz: u64) {
+    let v = if nz > 0 { nz - 1 } else { 0 }
+    let t: u64 = 0
+    while t < 16 {
+        let more: u32 = if v > t { 1 } else { 0 }
+        rc_enc_bit(mut rc, mut out, 196 + gt * 16 + t, more)
+        if more == 0 { return }
+        t = t + 1
+    }
+    enc_exp_golomb(mut rc, mut out, (v - 16).to_u32())
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn dec_nz(mut rc: RcDec, inp: [u8], gt: u64) -> u64 {
+    let t: u64 = 0
+    while t < 16 {
+        if rc_dec_bit(mut rc, inp, 196 + gt * 16 + t) == 0 {
+            return t + 1
+        }
+        t = t + 1
+    }
+    17 + dec_exp_golomb(mut rc, inp).to_u64()
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn coeff_sig_idx(group: u64, p: u64, nzctx: u64) -> u64 {
+    if group == 0 { 512 + p * 3 + nzctx }
+    else { 704 + (group - 1) * 48 + p * 3 + nzctx }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn coeff_sign_idx(group: u64, p: u64) -> u64 {
+    if group == 0 { 256 + p } else { 320 + (group - 1) * 16 + p }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn coeff_mag_idx(group: u64, p: u64, level: u64) -> u64 {
+    if group == 0 { 1024 + p * 8 + level - 1 }
+    else { 1536 + (group - 1) * 128 + p * 8 + level - 1 }
+}
+
+@overflow(wrap)
+priv fn enc_coeffs(mut rc: RcEnc, mut out: [u8], group: u64, n2: u64, qscan: [i32; 64]) {
+    let total: u64 = 0
+    for p in 0..n2 {
+        if qscan[p] != 0 { total = total + 1 }
+    }
+    enc_nz(mut rc, mut out, if group == 0 { 0 } else { 1 }, total)
+    let prev_nz: u64 = 0
+    for p in 0..n2 {
+        if prev_nz >= total { break }
+        let v = qscan[p]
+        let av = if v < 0 { -v } else { v }
+        let nz: u32 = if av > 0 { 1 } else { 0 }
+        let nzctx = if prev_nz > 2 { 2u64 } else { prev_nz }
+        rc_enc_bit(mut rc, mut out, coeff_sig_idx(group, p, nzctx), nz)
+        if nz == 1 {
+            rc_enc_bit(mut rc, mut out, coeff_sign_idx(group, p), if v < 0 { 1 } else { 0 })
+            prev_nz = prev_nz + 1
+            let level: i32 = 1
+            while level <= 8 {
+                let cont: u32 = if av > level { 1 } else { 0 }
+                rc_enc_bit(mut rc, mut out, coeff_mag_idx(group, p, level.to_u64()), cont)
+                if cont == 0 { break }
+                level = level + 1
+            }
+            if av > 8 {
+                enc_exp_golomb(mut rc, mut out, (av - 9).to_u32())
+            }
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn dec_coeffs(mut rc: RcDec, inp: [u8], group: u64, n2: u64, mut qscan: [i32; 64]) {
+    let total = dec_nz(mut rc, inp, if group == 0 { 0 } else { 1 })
+    let prev_nz: u64 = 0
+    for p in 0..n2 {
+        if prev_nz >= total { break }
+        let nzctx = if prev_nz > 2 { 2u64 } else { prev_nz }
+        let nz = rc_dec_bit(mut rc, inp, coeff_sig_idx(group, p, nzctx))
+        if nz == 1 {
+            let sign = rc_dec_bit(mut rc, inp, coeff_sign_idx(group, p))
+            let a: i32 = 1
+            let level: i32 = 1
+            let done: u32 = 0
+            while level <= 8 {
+                let cont = rc_dec_bit(mut rc, inp, coeff_mag_idx(group, p, level.to_u64()))
+                if cont == 0 { a = level; done = 1; break }
+                level = level + 1
+            }
+            if done == 0 {
+                a = 9 + dec_exp_golomb(mut rc, inp).to_i32()
+            }
+            qscan[p] = if sign == 1 { -a } else { a }
+            prev_nz = prev_nz + 1
+        } else {
+            qscan[p] = 0
+        }
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn enc_coeffs0(mut rc: RcEnc, mut out: [u8], qras: [i32; 64]) {
+    let total: u64 = 0
+    for p in 0..64u64 {
+        if qras[SCAN64[p].to_u64()] != 0 { total = total + 1 }
+    }
+    enc_nz(mut rc, mut out, 0, total)
+    let prev_nz: u64 = 0
+    for p in 0..64u64 {
+        if prev_nz >= total { break }
+        let v = qras[SCAN64[p].to_u64()]
+        let av = if v < 0 { -v } else { v }
+        let nz: u32 = if av > 0 { 1 } else { 0 }
+        let nzctx = if prev_nz > 2 { 2u64 } else { prev_nz }
+        rc_enc_bit(mut rc, mut out, 512 + p * 3 + nzctx, nz)
+        if nz == 1 {
+            rc_enc_bit(mut rc, mut out, 256 + p, if v < 0 { 1 } else { 0 })
+            prev_nz = prev_nz + 1
+            let level: i32 = 1
+            while level <= 8 {
+                let cont: u32 = if av > level { 1 } else { 0 }
+                rc_enc_bit(mut rc, mut out, 1024 + p * 8 + (level - 1).to_u64(), cont)
+                if cont == 0 { break }
+                level = level + 1
+            }
+            if av > 8 {
+                enc_exp_golomb(mut rc, mut out, (av - 9).to_u32())
+            }
+        }
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn dec_coeffs0(mut rc: RcDec, inp: [u8], qstep: i32, mut qras: [i32; 64]) {
+    let total = dec_nz(mut rc, inp, 0)
+    let found: u64 = 0
+    for p in 0..64u64 {
+        if found >= total { break }
+        let nzctx = if found > 2 { 2u64 } else { found }
+        let nz = rc_dec_bit(mut rc, inp, 512 + p * 3 + nzctx)
+        if nz == 1 {
+            let sign = rc_dec_bit(mut rc, inp, 256 + p)
+            let a: i32 = 1
+            let level: i32 = 1
+            let done: u32 = 0
+            while level <= 8 {
+                let cont = rc_dec_bit(mut rc, inp, 1024 + p * 8 + (level - 1).to_u64())
+                if cont == 0 { a = level; done = 1; break }
+                level = level + 1
+            }
+            if done == 0 {
+                a = 9 + dec_exp_golomb(mut rc, inp).to_i32()
+            }
+            let sv = if sign == 1 { -a } else { a }
+            qras[SCAN64[p].to_u64()] = sv * qstep
+            found = found + 1
+        }
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn enc_mode(mut rc: RcEnc, mut out: [u8], group: u64, mode: u64, left: u64, above: u64, temporal: bool) {
+    let lc: u64 = if left >= 2 { 1 } else { 0 }
+    let ac: u64 = if above >= 2 { 1 } else { 0 }
+    rc_enc_bit(mut rc, mut out, group * 12 + lc + ac * 2, if mode >= 2 { 1 } else { 0 })
+    if mode < 2 {
+        if temporal {
+            let lcp: u64 = if left == 1 { 1 } else { 0 }
+            let acp: u64 = if above == 1 { 1 } else { 0 }
+            rc_enc_bit(mut rc, mut out, group * 12 + 4 + lcp + acp * 2, if mode == 1 { 1 } else { 0 })
+        }
+    } else {
+        if temporal {
+            let lt: u64 = if left == 3 { 1 } else { 0 }
+            let at: u64 = if above == 3 { 1 } else { 0 }
+            rc_enc_bit(mut rc, mut out, group * 12 + 8 + lt + at * 2, if mode == 3 { 1 } else { 0 })
+        }
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn dec_mode(mut rc: RcDec, inp: [u8], group: u64, left: u64, above: u64, temporal: bool) -> u64 {
+    let lc: u64 = if left >= 2 { 1 } else { 0 }
+    let ac: u64 = if above >= 2 { 1 } else { 0 }
+    let coded = rc_dec_bit(mut rc, inp, group * 12 + lc + ac * 2)
+    if coded == 0 {
+        if temporal {
+            let lcp: u64 = if left == 1 { 1 } else { 0 }
+            let acp: u64 = if above == 1 { 1 } else { 0 }
+            if rc_dec_bit(mut rc, inp, group * 12 + 4 + lcp + acp * 2) == 1 { 1 } else { 0 }
+        } else { 0 }
+    } else {
+        if temporal {
+            let lt: u64 = if left == 3 { 1 } else { 0 }
+            let at: u64 = if above == 3 { 1 } else { 0 }
+            if rc_dec_bit(mut rc, inp, group * 12 + 8 + lt + at * 2) == 1 { 3 } else { 2 }
+        } else { 2 }
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn clamp_s16(v: i32) -> i16 {
+    if v < -32768 { -32768i16 } else if v > 32767 { 32767i16 } else { v.to_i16() }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn enc_runlen(mut rc: RcEnc, mut out: [u8], ctx: u64, len: u64) {
+    let k: u64 = 0
+    let t = len
+    while t > 1 { t = t >> 1; k = k + 1 }
+    let tb: u64 = 0
+    while tb <= 16 {
+        let more: u32 = if k > tb { 1 } else { 0 }
+        rc_enc_bit(mut rc, mut out, 64 + ctx * 17 + tb, more)
+        if more == 0 { break }
+        tb = tb + 1
+    }
+    let rem = len - (1u64 << k.to_u32())
+    let j = k
+    while j > 0 {
+        j = j - 1
+        let bit = ((rem >> j.to_u32()) & 1).to_u32()
+        rc_enc_bit(mut rc, mut out, 132 + ctx * 16 + j, bit)
+    }
+}
+
+@overflow(wrap)
+priv fn dec_runlen(mut rc: RcDec, inp: [u8], ctx: u64) -> u64 {
+    let k: u64 = 0
+    while k <= 16 {
+        let more = rc_dec_bit(mut rc, inp, 64 + ctx * 17 + k)
+        if more == 0 { break }
+        k = k + 1
+    }
+    let rem: u64 = 0
+    let j = k
+    while j > 0 {
+        j = j - 1
+        let bit = rc_dec_bit(mut rc, inp, 132 + ctx * 16 + j)
+        rem = rem | (bit.to_u64() << j.to_u32())
+    }
+    (1u64 << k.to_u32()) + rem
+}
+
+@overflow(wrap)
+priv fn zero_block_run(mut plane: [u8], stride: u64, nbw: u64, start: u64, count: u64) {
+    let bi = start
+    let rem = count
+    while rem > 0 {
+        let bx = bi % nbw
+        let by = bi / nbw
+        let contig = std.num.min(rem, nbw - bx)
+        let off_x = bx * 4 * 2
+        let bytes = contig * 4 * 2
+        let y0 = by * 4
+        for yy in 0..4u64 {
+            let off = (y0 + yy) * stride + off_x
+            std.slice.fill(mut plane[off .. off + bytes], 0u8)
+        }
+        bi = bi + contig
+        rem = rem - contig
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn enc_token_coded(mut rc: RcEnc, mut out: [u8], gt: u64, prev_type: u64, temporal: bool, mode: u64) -> u64 {
+    rc_enc_bit(mut rc, mut out, gt * 4 + prev_type, 1)
+    if temporal {
+        rc_enc_bit(mut rc, mut out, 16 + gt * 4 + prev_type, if mode == 3 { 1 } else { 0 })
+    }
+    if mode == 3 { 3 } else { 2 }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn enc_token_run(mut rc: RcEnc, mut out: [u8], gt: u64, prev_type: u64, temporal: bool, runmode: u64, len: u64) -> u64 {
+    rc_enc_bit(mut rc, mut out, gt * 4 + prev_type, 0)
+    if temporal {
+        rc_enc_bit(mut rc, mut out, 8 + gt * 4 + prev_type, if runmode == 1 { 1 } else { 0 })
+    }
+    enc_runlen(mut rc, mut out, gt * 2 + runmode, len)
+    runmode
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn round_div_pow2(v: i32, shift: i32) -> i32 {
+    let half = 1i32 << (shift - 1)
+    if v >= 0 { (v + half) >> shift } else { -(((-v) + half) >> shift) }
+}
+
+@overflow(wrap)
+priv fn load_prev_block(
+    prev: [u8], prev_stride: u64, w: u64, h: u64, x0: u64, y0: u64,
+    group: u64, mvs: [u8], gw: u64, gh: u64, mc: bool,
+) -> [i32; 16] {
+    let p: [i32; 16] = [0; 16]
+    if mc && mvs.len() >= gw * gh * 4 && gw > 0 && gh > 0 {
+        let cell_px: u64 = if group == 0 { 16 } else { 8 }
+        let shift: i32 = if group == 0 { 1 } else { 2 }
+        let gx = x0 / cell_px
+        let gy = y0 / cell_px
+        let cx = if gx >= gw { gw - 1 } else { gx }
+        let cy = if gy >= gh { gh - 1 } else { gy }
+        let mo = (cy * gw + cx) * 4
+        let mx = std.bytes.load_i16_le(mvs, mo).to_i32()
+        let my = std.bytes.load_i16_le(mvs, mo + 2).to_i32()
+        let dx = round_div_pow2(mx, shift)
+        let dy = round_div_pow2(my, shift)
+        for yy in 0..4u64 {
+            let sy0 = (y0 + yy).to_i32() + dy
+            let sy = if sy0 < 0 { 0u64 } else if sy0 >= h.to_i32() { h - 1 } else { sy0.to_u64() }
+            let rowoff = sy * prev_stride
+            for xx in 0..4u64 {
+                let sx0 = (x0 + xx).to_i32() + dx
+                let sx = if sx0 < 0 { 0u64 } else if sx0 >= w.to_i32() { w - 1 } else { sx0.to_u64() }
+                p[yy * 4 + xx] = std.bytes.load_i16_le(prev, rowoff + sx * 2).to_i32()
+            }
+        }
+    } else {
+        for yy in 0..4u64 {
+            let voff = (y0 + yy) * prev_stride + x0 * 2
+            for xx in 0..4u64 {
+                p[yy * 4 + xx] = std.bytes.load_i16_le(prev, voff + xx * 2).to_i32()
+            }
+        }
+    }
+    p
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn store_block(mut cur: [u8], cur_stride: u64, x0: u64, y0: u64, vals: [i32; 16]) {
+    for yy in 0..4u64 {
+        let voff = (y0 + yy) * cur_stride + x0 * 2
+        for xx in 0..4u64 {
+            let cv = clamp_s16(vals[yy * 4 + xx])
+            std.bytes.store_u16_le_slice(mut cur, voff + xx * 2, cv.to_u16())
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn encode_plane(
+    res_plane: [u8], res_stride: u64,
+    prev: [u8], prev_stride: u64,
+    mut cur: [u8], cur_stride: u64,
+    w: u64, h: u64, group: u64, qshift: u32, lam: i64, mode_cost2: i64,
+    mvs: [u8], gw: u64, gh: u64, mc: bool, temporal: bool,
+    mut dirty: [u8], mut rc: RcEnc, mut out: [u8],
+) -> i32 {
+    if w % 4 != 0 || h % 4 != 0 || w == 0 || h == 0 { return -1 }
+    let nbw = w / 4
+    let nbh = h / 4
+    clear_dirty(mut cur, cur_stride, nbw, mut dirty, 4)
+    let gt: u64 = if group == 0 { 0 } else { 1 }
+    let run_len: u64 = 0
+    let run_mode: u64 = 0
+    let prev_type: u64 = 0
+    let bi: u64 = 0
+    for by in 0..nbh {
+        for bx in 0..nbw {
+            let x0 = bx * 4
+            let y0 = by * 4
+            let e0: i64 = 0
+            let e1: i64 = 0
+            if x0 + 4 < w {
+                for yy in 0..4u64 {
+                    let py = y0 + yy
+                    let roff = py * res_stride + x0 * 2
+                    let rv = std.simd.i16x8.load(res_plane, roff)
+                    let q0v = std.simd.i16x8.madd(rv, rv).to_array()
+                    e0 = e0 + q0v[0].to_i64() + q0v[1].to_i64()
+                    if temporal {
+                        let voff = py * prev_stride + x0 * 2
+                        let pv = std.simd.i16x8.load(prev, voff)
+                        let dv = std.simd.i16x8.sat_sub(rv, pv)
+                        let q1v = std.simd.i16x8.madd(dv, dv).to_array()
+                        e1 = e1 + q1v[0].to_i64() + q1v[1].to_i64()
+                    }
+                }
+            } else {
+                for yy in 0..4u64 {
+                    let py = y0 + yy
+                    let roff = py * res_stride + x0 * 2
+                    let voff = py * prev_stride + x0 * 2
+                    for xx in 0..4u64 {
+                        let rv = std.bytes.load_i16_le(res_plane, roff + xx * 2).to_i32()
+                        e0 = e0 + (rv * rv).to_i64()
+                        if temporal {
+                            let pv = std.bytes.load_i16_le(prev, voff + xx * 2).to_i32()
+                            let d = rv - pv
+                            e1 = e1 + (d * d).to_i64()
+                        }
+                    }
+                }
+            }
+            let e_min = if temporal && e1 < e0 { e1 } else { e0 }
+            let mode: u64 = if temporal && e1 < e0 { 1 } else { 0 }
+            let q0: [i32; 16] = [0; 16]
+            let q1: [i32; 16] = [0; 16]
+            if 2 * e_min > lam * (3 + mode_cost2) {
+                let r: [i32; 16] = [0; 16]
+                let p: [i32; 16] = [0; 16]
+                for yy in 0..4u64 {
+                    let py = y0 + yy
+                    let roff = py * res_stride + x0 * 2
+                    let voff = py * prev_stride + x0 * 2
+                    for xx in 0..4u64 {
+                        r[yy * 4 + xx] = std.bytes.load_i16_le(res_plane, roff + xx * 2).to_i32()
+                        if temporal {
+                            p[yy * 4 + xx] = std.bytes.load_i16_le(prev, voff + xx * 2).to_i32()
+                        }
+                    }
+                }
+                let best: i64 = e0 * 2 + lam * 4
+                if temporal && e1 < e0 {
+                    let rd: [i32; 16] = [0; 16]
+                    for k in 0..16u64 { rd[k] = r[k] - p[k] }
+                    let (d1, b1, nz1) = quant_analyze(rd, qshift, lam, mut q1)
+                    let c1 = e1 * 2 + lam * 4
+                    if c1 < best { mode = 1; best = c1 } else { mode = 0 }
+                    if nz1 > 0 {
+                        let d = e1 - d1
+                        let dc = if d < 0 { 0 } else { d }
+                        let c3 = dc * 2 + lam * (b1 + mode_cost2)
+                        if c3 < best { mode = 3; best = c3 }
+                    }
+                } else {
+                    let (d0, b0, nz0) = quant_analyze(r, qshift, lam, mut q0)
+                    if nz0 > 0 {
+                        let d = e0 - d0
+                        let dc = if d < 0 { 0 } else { d }
+                        let c2 = dc * 2 + lam * (b0 + mode_cost2)
+                        if c2 < best { mode = 2; best = c2 }
+                    }
+                }
+            }
+            if mode == 1 {
+                copy_block4(prev, prev_stride, mut cur, cur_stride, x0, y0)
+            } else if mode >= 2 {
+                let recon: [i32; 16] = [0; 16]
+                let dq: [i32; 16] = [0; 16]
+                let qstep = 1i32 << qshift.to_i32()
+                if mode == 2 {
+                    for k in 0..16u64 { dq[k] = q0[k] * qstep }
+                    let rr = inv_wht16(dq)
+                    for k in 0..16u64 { recon[k] = rr[k] }
+                } else {
+                    for k in 0..16u64 { dq[k] = q1[k] * qstep }
+                    let rr = inv_wht16(dq)
+                    for yy in 0..4u64 {
+                        let voff = (y0 + yy) * prev_stride + x0 * 2
+                        for xx in 0..4u64 {
+                            let k = yy * 4 + xx
+                            recon[k] = rr[k] + std.bytes.load_i16_le(prev, voff + xx * 2).to_i32()
+                        }
+                    }
+                }
+                store_block(mut cur, cur_stride, x0, y0, recon)
+            }
+            if mode >= 1 {
+                mark_dirty(mut dirty, bi)
+            }
+            if mode >= 2 {
+                if run_len > 0 {
+                    prev_type = enc_token_run(mut rc, mut out, gt, prev_type, temporal, run_mode, run_len)
+                    run_len = 0
+                }
+                prev_type = enc_token_coded(mut rc, mut out, gt, prev_type, temporal, mode)
+                let qsel = if mode == 2 { q0 } else { q1 }
+                let qscan: [i32; 64] = [0; 64]
+                for sp in 0..16u64 { qscan[sp] = qsel[SCAN[sp].to_u64()] }
+                enc_coeffs(mut rc, mut out, group, 16, qscan)
+            } else {
+                if run_len > 0 && run_mode == mode {
+                    run_len = run_len + 1
+                } else {
+                    if run_len > 0 {
+                        prev_type = enc_token_run(mut rc, mut out, gt, prev_type, temporal, run_mode, run_len)
+                    }
+                    run_mode = mode
+                    run_len = 1
+                }
+            }
+            bi = bi + 1
+        }
+    }
+    if run_len > 0 {
+        let _pt = enc_token_run(mut rc, mut out, gt, prev_type, temporal, run_mode, run_len)
+    }
+    0
+}
+
+@overflow(wrap)
+priv fn decode_plane(
+    prev: [u8], prev_stride: u64,
+    mut cur: [u8], cur_stride: u64,
+    w: u64, h: u64, group: u64, qshift: u32,
+    mvs: [u8], gw: u64, gh: u64, mc: bool, temporal: bool,
+    mut dirty: [u8], mut rc: RcDec, inp: [u8],
+) -> i32 {
+    if w % 4 != 0 || h % 4 != 0 || w == 0 || h == 0 { return -1 }
+    let nbw = w / 4
+    let nbh = h / 4
+    let nblk = nbw * nbh
+    clear_dirty(mut cur, cur_stride, nbw, mut dirty, 4)
+    let gt: u64 = if group == 0 { 0 } else { 1 }
+    let prev_type: u64 = 0
+    let bi: u64 = 0
+    while bi < nblk {
+        let coded = rc_dec_bit(mut rc, inp, gt * 4 + prev_type)
+        if coded == 1 {
+            let mode: u64 = if temporal {
+                if rc_dec_bit(mut rc, inp, 16 + gt * 4 + prev_type) == 1 { 3 } else { 2 }
+            } else { 2 }
+            prev_type = if mode == 3 { 3 } else { 2 }
+            let bx = bi % nbw
+            let by = bi / nbw
+            let x0 = bx * 4
+            let y0 = by * 4
+            let qscan: [i32; 64] = [0; 64]
+            dec_coeffs(mut rc, inp, group, 16, mut qscan)
+            let qras: [i32; 16] = [0; 16]
+            let qstep = 1i32 << qshift.to_i32()
+            for sp in 0..16u64 { qras[SCAN[sp].to_u64()] = qscan[sp] * qstep }
+            let rr = inv_wht16(qras)
+            let recon: [i32; 16] = [0; 16]
+            if mode == 3 {
+                let p = load_prev_block(prev, prev_stride, w, h, x0, y0, group, mvs, gw, gh, mc)
+                for k in 0..16u64 { recon[k] = rr[k] + p[k] }
+            } else {
+                for k in 0..16u64 { recon[k] = rr[k] }
+            }
+            store_block(mut cur, cur_stride, x0, y0, recon)
+            mark_dirty(mut dirty, bi)
+            bi = bi + 1
+        } else {
+            let runmode: u64 = if temporal {
+                if rc_dec_bit(mut rc, inp, 8 + gt * 4 + prev_type) == 1 { 1 } else { 0 }
+            } else { 0 }
+            prev_type = runmode
+            let len_raw = dec_runlen(mut rc, inp, gt * 2 + runmode)
+            if len_raw == 0 { return -1 }
+            let len = std.num.min(len_raw, nblk - bi)
+            if runmode == 1 {
+                let rbi = bi
+                let rend = bi + len
+                while rbi < rend {
+                    let bx = rbi % nbw
+                    let by = rbi / nbw
+                    let x0 = bx * 4
+                    let y0 = by * 4
+                    copy_block4(prev, prev_stride, mut cur, cur_stride, x0, y0)
+                    mark_dirty(mut dirty, rbi)
+                    rbi = rbi + 1
+                }
+            }
+            bi = bi + len
+        }
+    }
+    0
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn ssq_i16x8(v: simd<i16, 8>) -> i64 {
+    let a = std.simd.i16x8.madd(v, v).to_array()
+    a[0].to_i64() + a[1].to_i64() + a[2].to_i64() + a[3].to_i64()
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn copy_block8(src: [u8], src_stride: u64, mut dst: [u8], dst_stride: u64, x0: u64, y0: u64) {
+    for yy in 0..8u64 {
+        let so = (y0 + yy) * src_stride + x0 * 2
+        let dof = (y0 + yy) * dst_stride + x0 * 2
+        let v = std.simd.i16x8.load(src, so)
+        std.simd.i16x8.store(v, mut dst, dof)
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn copy_block4(src: [u8], src_stride: u64, mut dst: [u8], dst_stride: u64, x0: u64, y0: u64) {
+    for yy in 0..4u64 {
+        let so = (y0 + yy) * src_stride + x0 * 2
+        let dof = (y0 + yy) * dst_stride + x0 * 2
+        let v = std.bytes.load_u64_le(src, so)
+        std.bytes.store_u64_le_slice(mut dst, dof, v)
+    }
+}
+
+@overflow(wrap)
+priv fn make_residual_plane(
+    mut pred: [u8], pred_stride: u64,
+    target: [u8], target_stride: u64,
+    w: u64, h: u64,
+) -> i32 {
+    let sh = std.simd.i16x16.splat(7i16)
+    let off = std.simd.i16x16.splat(16384i16)
+    for y in 0..h {
+        let to = y * target_stride
+        let po = y * pred_stride
+        let ro = y * pred_stride
+        let xvec = w / 16
+        for xi in 0..xvec {
+            let x = 16 * xi
+            let tb = std.simd.u8x16.load(target, to + x)
+            let tv = (std.simd.i16x16.widen_u8(tb) << sh) - off
+            let pv = std.simd.i16x16.load(pred, po + 2 * x)
+            let rv = tv - pv
+            std.simd.i16x16.store(rv, mut pred, ro + 2 * x)
+        }
+        let x = 16 * xvec
+        while x < w {
+            let tv = (target[to + x].to_i32() << 7) - 16384
+            let pv = std.bytes.load_i16_le(pred, po + 2 * x).to_i32()
+            std.bytes.store_u16_le_slice(mut pred, ro + 2 * x, (tv - pv).to_i16().to_u16())
+            x = x + 1
+        }
+    }
+    0
+}
+
+@overflow(wrap)
+priv fn clear_dirty(mut plane: [u8], stride: u64, nbw: u64, mut dirty: [u8], block: u64) {
+    let count = std.bytes.load_u64_le(dirty, 0)
+    for i in 0..count {
+        let idx = std.bytes.load_u32_le(dirty, 8 + i * 4).to_u64()
+        let bx = idx % nbw
+        let by = idx / nbw
+        if block == 8 {
+            let x0 = bx * 8
+            let y0 = by * 8
+            for yy in 0..8u64 {
+                let off = (y0 + yy) * stride + x0 * 2
+                std.bytes.store_u64_le_slice(mut plane, off, 0u64)
+                std.bytes.store_u64_le_slice(mut plane, off + 8, 0u64)
+            }
+        } else {
+            let x0 = bx * 4
+            let y0 = by * 4
+            for yy in 0..4u64 {
+                let off = (y0 + yy) * stride + x0 * 2
+                std.bytes.store_u64_le_slice(mut plane, off, 0u64)
+            }
+        }
+    }
+    std.bytes.store_u64_le_slice(mut dirty, 0, 0u64)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn mark_dirty(mut dirty: [u8], bi: u64) {
+    let count = std.bytes.load_u64_le(dirty, 0)
+    std.bytes.store_u32_le_slice(mut dirty, 8 + count * 4, bi.to_u32())
+    std.bytes.store_u64_le_slice(mut dirty, 0, count + 1)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn load_block8(prev: [u8], prev_stride: u64, x0: u64, y0: u64) -> [i32; 64] {
+    let p: [i32; 64] = [0; 64]
+    for yy in 0..8u64 {
+        let voff = (y0 + yy) * prev_stride + x0 * 2
+        for xx in 0..8u64 {
+            p[yy * 8 + xx] = std.bytes.load_i16_le(prev, voff + xx * 2).to_i32()
+        }
+    }
+    p
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn store_block8(mut cur: [u8], cur_stride: u64, x0: u64, y0: u64, vals: [i32; 64]) {
+    for yy in 0..8u64 {
+        let voff = (y0 + yy) * cur_stride + x0 * 2
+        for xx in 0..8u64 {
+            let cv = clamp_s16(vals[yy * 8 + xx])
+            std.bytes.store_u16_le_slice(mut cur, voff + xx * 2, cv.to_u16())
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn encode_plane8(
+    res_plane: [u8], res_stride: u64,
+    prev: [u8], prev_stride: u64,
+    mut cur: [u8], cur_stride: u64,
+    w: u64, h: u64, qshift: u32, lam: i64, mode_cost2: i64, temporal: bool,
+    mut dirty: [u8], mut rc: RcEnc, mut out: [u8],
+) -> i32 {
+    if w % 8 != 0 || h % 8 != 0 || w == 0 || h == 0 { return -1 }
+    let nbw = w / 8
+    let nbh = h / 8
+    clear_dirty(mut cur, cur_stride, nbw, mut dirty, 8)
+    let gt: u64 = 0
+    let run_len: u64 = 0
+    let run_mode: u64 = 0
+    let prev_type: u64 = 0
+    for by in 0..nbh {
+        for bx in 0..nbw {
+            let x0 = bx * 8
+            let y0 = by * 8
+            let e0: i64 = 0
+            let e1: i64 = 0
+            for yy in 0..8u64 {
+                let py = y0 + yy
+                let roff = py * res_stride + x0 * 2
+                let rv = std.simd.i16x8.load(res_plane, roff)
+                e0 = e0 + ssq_i16x8(rv)
+                if temporal {
+                    let voff = py * prev_stride + x0 * 2
+                    let pv = std.simd.i16x8.load(prev, voff)
+                    let dv = std.simd.i16x8.sat_sub(rv, pv)
+                    e1 = e1 + ssq_i16x8(dv)
+                }
+            }
+            let e_min = if temporal && e1 < e0 { e1 } else { e0 }
+            let mode: u64 = if temporal && e1 < e0 { 1 } else { 0 }
+            let q0: [i32; 64] = [0; 64]
+            let q1: [i32; 64] = [0; 64]
+            if 2 * e_min > lam * (2 + mode_cost2) {
+                let r: [i32; 64] = [0; 64]
+                let p: [i32; 64] = [0; 64]
+                for yy in 0..8u64 {
+                    let py = y0 + yy
+                    let roff = py * res_stride + x0 * 2
+                    let voff = py * prev_stride + x0 * 2
+                    for xx in 0..8u64 {
+                        r[yy * 8 + xx] = std.bytes.load_i16_le(res_plane, roff + xx * 2).to_i32()
+                        if temporal {
+                            p[yy * 8 + xx] = std.bytes.load_i16_le(prev, voff + xx * 2).to_i32()
+                        }
+                    }
+                }
+                let best: i64 = e0 * 2 + lam * 4
+                if temporal && e1 < e0 {
+                    let rd: [i32; 64] = [0; 64]
+                    for k in 0..64u64 { rd[k] = r[k] - p[k] }
+                    let (d1, b1, nz1) = quant_analyze64(rd, qshift, lam, mut q1)
+                    mode = 1
+                    let c1 = e1 * 2 + lam * 4
+                    if c1 < best { mode = 1; best = c1 } else { mode = 0 }
+                    if nz1 > 0 {
+                        let d = e1 - d1
+                        let dc = if d < 0 { 0 } else { d }
+                        let c3 = dc * 2 + lam * (b1 + mode_cost2)
+                        if c3 < best { mode = 3; best = c3 }
+                    }
+                } else {
+                    let (d0, b0, nz0) = quant_analyze64(r, qshift, lam, mut q0)
+                    if nz0 > 0 {
+                        let d = e0 - d0
+                        let dc = if d < 0 { 0 } else { d }
+                        let c2 = dc * 2 + lam * (b0 + mode_cost2)
+                        if c2 < best { mode = 2; best = c2 }
+                    }
+                }
+            }
+            if mode == 1 {
+                copy_block8(prev, prev_stride, mut cur, cur_stride, x0, y0)
+            } else if mode >= 2 {
+                let dq: [i32; 64] = [0; 64]
+                let qstep = 1i32 << qshift.to_i32()
+                if mode == 2 {
+                    for k in 0..64u64 { dq[k] = q0[k] * qstep }
+                    let rr = inv_wht64(dq)
+                    store_block8(mut cur, cur_stride, x0, y0, rr)
+                } else {
+                    for k in 0..64u64 { dq[k] = q1[k] * qstep }
+                    let rr = inv_wht64(dq)
+                    let recon: [i32; 64] = [0; 64]
+                    for yy in 0..8u64 {
+                        let py = y0 + yy
+                        let voff = py * prev_stride + x0 * 2
+                        for xx in 0..8u64 {
+                            let k = yy * 8 + xx
+                            recon[k] = rr[k] + std.bytes.load_i16_le(prev, voff + xx * 2).to_i32()
+                        }
+                    }
+                    store_block8(mut cur, cur_stride, x0, y0, recon)
+                }
+            }
+            if mode >= 1 {
+                mark_dirty(mut dirty, by * nbw + bx)
+            }
+            if mode >= 2 {
+                if run_len > 0 {
+                    prev_type = enc_token_run(mut rc, mut out, gt, prev_type, temporal, run_mode, run_len)
+                    run_len = 0
+                }
+                prev_type = enc_token_coded(mut rc, mut out, gt, prev_type, temporal, mode)
+                if mode == 2 {
+                    enc_coeffs0(mut rc, mut out, q0)
+                } else {
+                    enc_coeffs0(mut rc, mut out, q1)
+                }
+            } else {
+                if run_len > 0 && run_mode == mode {
+                    run_len = run_len + 1
+                } else {
+                    if run_len > 0 {
+                        prev_type = enc_token_run(mut rc, mut out, gt, prev_type, temporal, run_mode, run_len)
+                    }
+                    run_mode = mode
+                    run_len = 1
+                }
+            }
+        }
+    }
+    if run_len > 0 {
+        let _pt = enc_token_run(mut rc, mut out, gt, prev_type, temporal, run_mode, run_len)
+    }
+    0
+}
+
+@overflow(wrap)
+priv fn decode_plane8(
+    prev: [u8], prev_stride: u64,
+    mut cur: [u8], cur_stride: u64,
+    w: u64, h: u64, qshift: u32, temporal: bool,
+    mut dirty: [u8], mut rc: RcDec, inp: [u8],
+) -> i32 {
+    if w % 8 != 0 || h % 8 != 0 || w == 0 || h == 0 { return -1 }
+    let nbw = w / 8
+    let nbh = h / 8
+    let nblk = nbw * nbh
+    clear_dirty(mut cur, cur_stride, nbw, mut dirty, 8)
+    let gt: u64 = 0
+    let prev_type: u64 = 0
+    let bi: u64 = 0
+    while bi < nblk {
+        let coded = rc_dec_bit(mut rc, inp, gt * 4 + prev_type)
+        if coded == 1 {
+            let mode: u64 = if temporal {
+                if rc_dec_bit(mut rc, inp, 16 + gt * 4 + prev_type) == 1 { 3 } else { 2 }
+            } else { 2 }
+            prev_type = if mode == 3 { 3 } else { 2 }
+            let bx = bi % nbw
+            let by = bi / nbw
+            let x0 = bx * 8
+            let y0 = by * 8
+            let qras: [i32; 64] = [0; 64]
+            let qstep = 1i32 << qshift.to_i32()
+            dec_coeffs0(mut rc, inp, qstep, mut qras)
+            let rr = inv_wht64(qras)
+            if mode == 3 {
+                let p = load_block8(prev, prev_stride, x0, y0)
+                let recon: [i32; 64] = [0; 64]
+                for k in 0..64u64 { recon[k] = rr[k] + p[k] }
+                store_block8(mut cur, cur_stride, x0, y0, recon)
+            } else {
+                store_block8(mut cur, cur_stride, x0, y0, rr)
+            }
+            mark_dirty(mut dirty, bi)
+            bi = bi + 1
+        } else {
+            let runmode: u64 = if temporal {
+                if rc_dec_bit(mut rc, inp, 8 + gt * 4 + prev_type) == 1 { 1 } else { 0 }
+            } else { 0 }
+            prev_type = runmode
+            let len_raw = dec_runlen(mut rc, inp, gt * 2 + runmode)
+            if len_raw == 0 { return -1 }
+            let len = std.num.min(len_raw, nblk - bi)
+            if runmode == 1 {
+                let rbi = bi
+                let rend = bi + len
+                while rbi < rend {
+                    let bx = rbi % nbw
+                    let by = rbi / nbw
+                    let x0 = bx * 8
+                    let y0 = by * 8
+                    copy_block8(prev, prev_stride, mut cur, cur_stride, x0, y0)
+                    mark_dirty(mut dirty, rbi)
+                    rbi = rbi + 1
+                }
+            }
+            bi = bi + len
+        }
+    }
+    0
+}
+
+// --- Frame encoder/decoder ---------------------------------------------------------------
+
+@inline(always)
+@overflow(wrap)
+priv fn zero_plane(mut buf: [u8], len: u64) {
+    let z = std.simd.u8x32.splat(0u8)
+    let i: u64 = 0
+    while i + 256 <= len {
+        std.simd.u8x32.store(z, mut buf, i)
+        std.simd.u8x32.store(z, mut buf, i + 32)
+        std.simd.u8x32.store(z, mut buf, i + 64)
+        std.simd.u8x32.store(z, mut buf, i + 96)
+        std.simd.u8x32.store(z, mut buf, i + 128)
+        std.simd.u8x32.store(z, mut buf, i + 160)
+        std.simd.u8x32.store(z, mut buf, i + 192)
+        std.simd.u8x32.store(z, mut buf, i + 224)
+        i = i + 256
+    }
+    while i + 32 <= len {
+        std.simd.u8x32.store(z, mut buf, i)
+        i = i + 32
+    }
+    while i < len {
+        buf[i] = 0u8
+        i = i + 1
+    }
+}
+
+@overflow(wrap)
+pub fn encode_frame(
+    target_y: [u8], target_y_stride: u64,
+    target_u: [u8], target_u_stride: u64,
+    target_v: [u8], target_v_stride: u64,
+    base_y: [u8], base_y_stride: u64,
+    base_u: [u8], base_u_stride: u64,
+    base_v: [u8], base_v_stride: u64,
+    prev_y: [u8], prev_y_stride: u64,
+    prev_u: [u8], prev_u_stride: u64,
+    prev_v: [u8], prev_v_stride: u64,
+    mut cur_y: [u8], cur_y_stride: u64,
+    mut cur_u: [u8], cur_u_stride: u64,
+    mut cur_v: [u8], cur_v_stride: u64,
+    mut dirty_y: [u8], mut dirty_u: [u8], mut dirty_v: [u8],
+    mut pred_buf: [u8], mut tmp_buf: [u8],
+    mut bs: [u8], w: u64, h: u64,
+    qshift: u32, lambda: i64, mode_cost2: i64, temporal: bool, mvs: [u8],
+) -> i64 {
+    if w < 8 || h < 8 || w % 8 != 0 || h % 8 != 0 { return -1 }
+    if qshift < 1 || qshift > 20 { return -1 }
+    if bs.len() < 16 { return -1 }
+    let bw = w / 2
+    let bh = h / 2
+    if pred_buf.len() < w * h * 2 { return -1 }
+    if tmp_buf.len() < bw * bh * 2 { return -1 }
+    let wc = w / 2
+    let hc = h / 2
+    let bcw = w / 4
+    let bch = h / 4
+    let gw = (bw + 7) / 8
+    let gh = (bh + 7) / 8
+    let mc = false
+    bs[0] = 76u8
+    bs[1] = 70u8
+    bs[2] = 69u8
+    bs[3] = 49u8
+    bs[4] = (if temporal { 1u8 } else { 0u8 }) | (if mc { 2u8 } else { 0u8 })
+    bs[5] = qshift.to_u8()
+    bs[6] = 0u8
+    bs[7] = 0u8
+    std.bytes.store_u32_le_slice(mut bs, 8, 0u32)
+    std.bytes.store_u32_le_slice(mut bs, 12, 0u32)
+
+    let rc: RcEnc = rc_enc_new()
+    rc.pos = 16u64
+    if u8_to_s16_plane(mut tmp_buf, bw * 2, base_y, base_y_stride, bw, bh) != 0 { return -1 }
+    if upscale_2d_s16(mut pred_buf, w * 2, tmp_buf, bw * 2, bw, bh, KERNEL_MODIFIED_CUBIC, true) != 0 { return -1 }
+    if make_residual_plane(mut pred_buf, w * 2, target_y, target_y_stride, w, h) != 0 { return -1 }
+    if encode_plane8(pred_buf, w * 2, prev_y, prev_y_stride,
+        mut cur_y, cur_y_stride, w, h, qshift, lambda, mode_cost2,
+        temporal, mut dirty_y, mut rc, mut bs) != 0 { return -1 }
+    if u8_to_s16_plane(mut tmp_buf, bcw * 2, base_u, base_u_stride, bcw, bch) != 0 { return -1 }
+    if upscale_2d_s16(mut pred_buf, wc * 2, tmp_buf, bcw * 2, bcw, bch, KERNEL_MODIFIED_CUBIC, true) != 0 { return -1 }
+    if make_residual_plane(mut pred_buf, wc * 2, target_u, target_u_stride, wc, hc) != 0 { return -1 }
+    if encode_plane(pred_buf, wc * 2, prev_u, prev_u_stride,
+        mut cur_u, cur_u_stride, wc, hc, 1, qshift, lambda, mode_cost2,
+        mvs, gw, gh, mc, temporal, mut dirty_u, mut rc, mut bs) != 0 { return -1 }
+    if u8_to_s16_plane(mut tmp_buf, bcw * 2, base_v, base_v_stride, bcw, bch) != 0 { return -1 }
+    if upscale_2d_s16(mut pred_buf, wc * 2, tmp_buf, bcw * 2, bcw, bch, KERNEL_MODIFIED_CUBIC, true) != 0 { return -1 }
+    if make_residual_plane(mut pred_buf, wc * 2, target_v, target_v_stride, wc, hc) != 0 { return -1 }
+    if encode_plane(pred_buf, wc * 2, prev_v, prev_v_stride,
+        mut cur_v, cur_v_stride, wc, hc, 2, qshift, lambda, mode_cost2,
+        mvs, gw, gh, mc, temporal, mut dirty_v, mut rc, mut bs) != 0 { return -1 }
+    let total = rc_enc_finish(mut rc, mut bs)
+    if total > bs.len() || total < 16 || total - 16 > 0xFFFFFFFFu64 { return -1 }
+    let payload = total - 16
+    std.bytes.store_u32_le_slice(mut bs, 8, payload.to_u32())
+    total.to_i64()
+}
+
+@overflow(wrap)
+pub fn decode_frame(
+    base_y: [u8], base_y_stride: u64,
+    base_u: [u8], base_u_stride: u64,
+    base_v: [u8], base_v_stride: u64,
+    prev_y: [u8], prev_y_stride: u64,
+    prev_u: [u8], prev_u_stride: u64,
+    prev_v: [u8], prev_v_stride: u64,
+    mut cur_y: [u8], cur_y_stride: u64,
+    mut cur_u: [u8], cur_u_stride: u64,
+    mut cur_v: [u8], cur_v_stride: u64,
+    mut dirty_y: [u8], mut dirty_u: [u8], mut dirty_v: [u8],
+    mut dst_y: [u8], dst_y_stride: u64,
+    mut dst_u: [u8], dst_u_stride: u64,
+    mut dst_v: [u8], dst_v_stride: u64,
+    bs: [u8], w: u64, h: u64, mvs: [u8],
+) -> i32 {
+    if w < 8 || h < 8 || w % 8 != 0 || h % 8 != 0 { return -1 }
+    if bs.len() < 16 { return -1 }
+    if bs[0] != 76u8 || bs[1] != 70u8 || bs[2] != 69u8 || bs[3] != 49u8 { return -1 }
+    let flags = bs[4]
+    let temporal = (flags & 1) != 0
+    let mc = (flags & 2) != 0
+    let qshift = bs[5].to_u32()
+    if qshift < 1 || qshift > 20 { return -1 }
+    let payload = std.bytes.load_u32_le(bs, 8).to_u64()
+    if bs.len() < 16 + payload { return -1 }
+    let bw = w / 2
+    let bh = h / 2
+    let wc = w / 2
+    let hc = h / 2
+    let gw = (bw + 7) / 8
+    let gh = (bh + 7) / 8
+    
+
+
+    let inp = bs[0 .. 16 + payload]
+    let rc: RcDec = rc_dec_new()
+    rc.pos = 16u64
+    rc_dec_init(mut rc, inp)
+    if decode_plane8(prev_y, prev_y_stride, mut cur_y, cur_y_stride, w, h, qshift,
+        temporal, mut dirty_y, mut rc, inp) != 0 { return -1 }
+    if decode_plane(prev_u, prev_u_stride, mut cur_u, cur_u_stride, wc, hc, 1, qshift,
+        mvs, gw, gh, mc, temporal, mut dirty_u, mut rc, inp) != 0 { return -1 }
+    if decode_plane(prev_v, prev_v_stride, mut cur_v, cur_v_stride, wc, hc, 2, qshift,
+        mvs, gw, gh, mc, temporal, mut dirty_v, mut rc, inp) != 0 { return -1 }
+    let bcw = w / 4
+    let bch = h / 4
+    if enhance_plane_2d(mut dst_y, dst_y_stride, base_y, base_y_stride,
+        cur_y, cur_y_stride, bw, bh, KERNEL_MODIFIED_CUBIC, true) != 0 { return -1 }
+    if enhance_plane_2d(mut dst_u, dst_u_stride, base_u, base_u_stride,
+        cur_u, cur_u_stride, bcw, bch, KERNEL_MODIFIED_CUBIC, true) != 0 { return -1 }
+    if enhance_plane_2d(mut dst_v, dst_v_stride, base_v, base_v_stride,
+        cur_v, cur_v_stride, bcw, bch, KERNEL_MODIFIED_CUBIC, true) != 0 { return -1 }
+    0
+}

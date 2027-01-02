@@ -285,3 +285,10 @@ Unit tests: `cd lion/core && blood test -k lcevc .` (all `lioncore` tests also p
 - <https://github.com/v-novaltd/LCEVCdec>
 - <https://github.com/v-novaltd/LCEVCdecJS>
 - LCEVCdec `docs/sphinx/pixel_processing.rst` and `docs/sphinx/enhancement.rst`
+
+## Fast Blood enhancement codec
+
+`fast/` contains the experimental fast Blood LCEVC-style enhancement
+encoder/decoder (`lion/core/lcevc_fast.blood`, APIs `lc_lcevc_encode_frame` /
+`lc_lcevc_decode_frame`), its unit test, an in-process libavcodec benchmark
+harness and measurements.  See `fast/README.md`.
