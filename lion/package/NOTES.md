@@ -1,3 +1,18 @@
+**New in 1.6.3**
+
+- **The experimental H.264 + LCEVC mode is faster and smoother,** especially
+  for video from a Windows server to an Android viewer. Update both the server
+  and the viewer.
+  - NVIDIA servers use NVENC for the half-resolution H.264 base layer, with
+    automatic fallback to the software encoder on other computers.
+  - Base-frame prediction and the LCEVC upscale and residual work now run in
+    parallel on the CPU, cutting frame-time spikes.
+  - Android decodes LCEVC video off the network thread when the GPU YUV path
+    is active, keeping UDP and packet handling responsive during playback.
+  - The GPU YUV path reports its state in the log, checks the display state
+    before use, and falls back to CPU colour conversion on any error.
+  - Standard H.264 remains the default.
+
 **New in 1.6.2**
 
 - **Android fix for the experimental H.264 + LCEVC mode.** On some devices the
