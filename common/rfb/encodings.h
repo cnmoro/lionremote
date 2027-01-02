@@ -102,6 +102,10 @@ namespace rfb {
   // pseudoEncodingLionUdp.
   const int pseudoEncodingLionPaths = 0x4C494F15;
 
+  // The client decodes natural LCEVC frames with separately coded Y, U and V
+  // plane streams, so the server can encode them in parallel.
+  const int pseudoEncodingLionLcevcPlanes = 0x4C494F16;
+
   // How many pictures a second the client can show, 1 to 1000, which is
   // added to this. A client that says nothing gets no more than 60.
   const int pseudoEncodingLionRate0 = 0x4C495000;

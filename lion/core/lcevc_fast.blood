@@ -4017,6 +4017,58 @@ pub fn encode_frame_residuals(
 }
 
 @overflow(wrap)
+pub fn encode_plane_residuals(
+    res_plane: [u8], prev: [u8], prev_stride: u64,
+    mut cur: [u8], cur_stride: u64,
+    w: u64, h: u64, qshift: u32, lambda: i64, mode_cost2: i64,
+    temporal: bool, mvs: [u8], gw: u64, gh: u64, mc: bool,
+    chroma: bool, mut dirty: [u8], mut out: [u8],
+) -> i64 {
+    if w == 0 || h < 8 || w % 8 != 0 || qshift < 1 || qshift > 20 { return -1 }
+    let res_stride = w * 2
+    if res_plane.len() < res_stride * h { return -1 }
+    if prev_stride < res_stride || cur_stride < res_stride { return -1 }
+    if prev.len() < prev_stride * h || cur.len() < cur_stride * h { return -1 }
+    let h8 = (h / 8) * 8
+    let elam = if !temporal { (lambda * FIRST_NUM) / FIRST_DEN } else { lambda }
+    let qs = if chroma { if qshift > 2 { qshift - 2 } else { qshift } } else { qshift }
+    let lam = if chroma { (elam * CLAM_NUM) / CLAM_DEN } else { elam }
+    let rc: RcEnc = rc_enc_new()
+    if encode_plane8(res_plane, res_stride, prev, prev_stride,
+        mut cur, cur_stride, w, h8, qs, lam, mode_cost2,
+        temporal, mvs, gw, gh, mc, mut dirty, mut rc, mut out) != 0 { return -1 }
+    if h8 < h { zero_rows_s16(mut cur, cur_stride, w * 2, h8, h) }
+    let total = rc_enc_finish(mut rc, mut out)
+    if total == 0 || total > out.len() { return -1 }
+    total.to_i64()
+}
+
+@overflow(wrap)
+pub fn decode_plane_residuals(
+    inp: [u8], prev: [u8], prev_stride: u64,
+    mut cur: [u8], cur_stride: u64,
+    w: u64, h: u64, qshift: u32, temporal: bool,
+    mvs: [u8], gw: u64, gh: u64, mc: bool,
+    chroma: bool, mut dirty: [u8],
+) -> i32 {
+    if w == 0 || h < 8 || w % 8 != 0 || qshift < 1 || qshift > 20 { return -1 }
+    let stride_min = w * 2
+    if prev_stride < stride_min || cur_stride < stride_min { return -1 }
+    if prev.len() < prev_stride * h || cur.len() < cur_stride * h { return -1 }
+    let h8 = (h / 8) * 8
+    let nbw = w / 8
+    let nbh = h8 / 8
+    if dirty.len() < nbw * nbh { return -1 }
+    let qs = if chroma { if qshift > 2 { qshift - 2 } else { qshift } } else { qshift }
+    let rc: RcDec = rc_dec_new()
+    rc_dec_init(mut rc, inp)
+    if decode_plane8(prev, prev_stride, mut cur, cur_stride, w, h8, qs,
+        temporal, mvs, gw, gh, mc, mut dirty, mut rc, inp) != 0 { return -1 }
+    if h8 < h { zero_rows_s16(mut cur, cur_stride, w * 2, h8, h) }
+    0
+}
+
+@overflow(wrap)
 pub fn decode_frame_prepare(
     base_y: [u8], base_y_stride: u64,
     base_u: [u8], base_u_stride: u64,

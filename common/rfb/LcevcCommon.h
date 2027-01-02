@@ -35,6 +35,11 @@ extern "C" {
 namespace rfb {
 
   static const size_t lcevcHeaderSize = 12;
+  // Natural enhancement frames can carry three independently range-coded
+  // planes. The bit marks that layout in the LFE1 header.
+  static const uint8_t lcevcFlagParallelPlanes = 0x08;
+  static const size_t lcevcPlaneCount = 3;
+  static const size_t lcevcParallelHeaderSize = 28;
 
   inline bool lcevcIsMagic(const uint8_t* data)
   {

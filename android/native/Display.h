@@ -40,6 +40,7 @@ public:
   // From the connection
 
   void resize(int width, int height);
+  void clearVideo();
   void update(const core::Region& changed, const rfb::PixelBuffer* pb);
   bool presentYuv(int width, int height,
                   const uint8_t* y, int yStride,
@@ -121,9 +122,13 @@ private:
   std::vector<uint8_t> yuvPackY, yuvPackU, yuvPackV;
   int yuvWidth, yuvHeight, yuvCWidth, yuvCHeight;
   int yuvTexWidth, yuvTexHeight;
+  // Two texture sets avoid overwriting a picture the GPU may still read.
+  // Each set remembers what changed since the last time it was used.
   core::Region yuvDirty, yuvValid;
+  core::Region yuvPending[2];
+  int yuvTexIndex;
   std::atomic<bool> yuvReady;
-  unsigned yuvProgram, yuvYTexture, yuvUTexture, yuvVTexture;
+  unsigned yuvProgram, yuvTexture[2][3];
   int uYuvRect, uYuvPart, uYuvY, uYuvU, uYuvV;
 };
 

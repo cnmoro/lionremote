@@ -418,27 +418,102 @@ bool VideoDecoder::decodeLcevc(bool key, const uint8_t* data, size_t len)
   const size_t yBaseSize = (size_t)frame->linesize[0] * frame->height;
   const size_t uBaseSize = (size_t)frame->linesize[1] * (frame->height / 2);
   const size_t vBaseSize = (size_t)frame->linesize[2] * (frame->height / 2);
-  ret = fast::lcevc_decode_frame_prepare(
-    frame->data[0], yBaseSize, frame->linesize[0],
-    frame->data[1], uBaseSize, frame->linesize[1],
-    frame->data[2], vBaseSize, frame->linesize[2],
-    lcevc->prevY.data(), lcevc->prevY.size(), (uint64_t)w * 2,
-    lcevc->prevU.data(), lcevc->prevU.size(), (uint64_t)w,
-    lcevc->prevV.data(), lcevc->prevV.size(), (uint64_t)w,
-    lcevc->curY.data(), lcevc->curY.size(), (uint64_t)w * 2,
-    lcevc->curU.data(), lcevc->curU.size(), (uint64_t)w,
-    lcevc->curV.data(), lcevc->curV.size(), (uint64_t)w,
-    lcevc->dirtyY.data(), lcevc->dirtyY.size(),
-    lcevc->dirtyU.data(), lcevc->dirtyU.size(),
-    lcevc->dirtyV.data(), lcevc->dirtyV.size(),
-    lcevc->outY.data(), lcevc->outY.size(), (uint64_t)w,
-    lcevc->outU.data(), lcevc->outU.size(), (uint64_t)cw,
-    lcevc->outV.data(), lcevc->outV.size(), (uint64_t)cw,
-    enh, enhLen, (uint64_t)w, (uint64_t)h,
-    lcevc->mvs.data(), lcevc->mvs.size());
-  if (ret < 0) {
-    vlog.error(_("LCEVC enhancement decode failed (%d)"), ret);
-    return false;
+  bool parallelPlanes = enhLen >= lcevcParallelHeaderSize &&
+                        enh[0] == 'L' && enh[1] == 'F' &&
+                        enh[2] == 'E' && enh[3] == '1' &&
+                        (enh[4] & lcevcFlagParallelPlanes) != 0;
+  if (parallelPlanes) {
+    const uint32_t payload = lcevcGetU32(enh + 8);
+    const uint32_t yLen = lcevcGetU32(enh + 16);
+    const uint32_t uLen = lcevcGetU32(enh + 20);
+    const uint32_t vLen = lcevcGetU32(enh + 24);
+    const uint32_t flags = enh[4];
+    const uint32_t qshift = enh[5];
+    const bool temporal = (flags & 1u) != 0;
+    const bool mc = (flags & 2u) != 0;
+    const int gw = (cw + 7) / 8;
+    const int gh = (ch + 7) / 8;
+    bool bad = yLen == 0 || uLen == 0 || vLen == 0 ||
+               payload < 12u || payload > enhLen - 16 ||
+               12u + (uint64_t)yLen + uLen + vLen != payload ||
+               (flags & 4u) != 0 || qshift < 1 || qshift > 20 ||
+               w % 64 != 0 || h < 16 ||
+               (mc && lcevc->mvs.size() < (size_t)gw * gh * 4);
+    if (!bad) {
+      const uint8_t* pY = enh + lcevcParallelHeaderSize;
+      const uint8_t* pU = pY + yLen;
+      const uint8_t* pV = pU + uLen;
+      const uint64_t yStride = (uint64_t)w * 2;
+      const uint64_t cStride = (uint64_t)w;
+      const int pw = w / 2;
+      const int ph = h / 2;
+      std::atomic<bool> ok(true);
+      stripes.runTasks(3, [&](int first, int last) {
+        for (int plane = first; plane < last; plane++) {
+          int32_t r;
+          if (plane == 0) {
+            r = fast::lcevc_decode_plane_residuals(
+              pY, yLen,
+              lcevc->prevY.data(), lcevc->prevY.size(), yStride,
+              lcevc->curY.data(), lcevc->curY.size(), yStride,
+              (uint64_t)w, (uint64_t)h, qshift, temporal,
+              lcevc->mvs.data(), lcevc->mvs.size(), (uint64_t)gw,
+              (uint64_t)gh, mc, false,
+              lcevc->dirtyY.data(), lcevc->dirtyY.size());
+          } else if (plane == 1) {
+            r = fast::lcevc_decode_plane_residuals(
+              pU, uLen,
+              lcevc->prevU.data(), lcevc->prevU.size(), cStride,
+              lcevc->curU.data(), lcevc->curU.size(), cStride,
+              (uint64_t)pw, (uint64_t)ph, qshift, temporal,
+              lcevc->mvs.data(), lcevc->mvs.size(), (uint64_t)gw,
+              (uint64_t)gh, mc, true,
+              lcevc->dirtyU.data(), lcevc->dirtyU.size());
+          } else {
+            r = fast::lcevc_decode_plane_residuals(
+              pV, vLen,
+              lcevc->prevV.data(), lcevc->prevV.size(), cStride,
+              lcevc->curV.data(), lcevc->curV.size(), cStride,
+              (uint64_t)pw, (uint64_t)ph, qshift, temporal,
+              lcevc->mvs.data(), lcevc->mvs.size(), (uint64_t)gw,
+              (uint64_t)gh, mc, true,
+              lcevc->dirtyV.data(), lcevc->dirtyV.size());
+          }
+          if (r != 0)
+            ok = false;
+        }
+      });
+      if (!ok)
+        bad = true;
+    }
+    if (bad) {
+      vlog.error(_("LCEVC parallel enhancement decode failed"));
+      return false;
+    }
+    ret = 1;
+  } else {
+    ret = fast::lcevc_decode_frame_prepare(
+      frame->data[0], yBaseSize, frame->linesize[0],
+      frame->data[1], uBaseSize, frame->linesize[1],
+      frame->data[2], vBaseSize, frame->linesize[2],
+      lcevc->prevY.data(), lcevc->prevY.size(), (uint64_t)w * 2,
+      lcevc->prevU.data(), lcevc->prevU.size(), (uint64_t)w,
+      lcevc->prevV.data(), lcevc->prevV.size(), (uint64_t)w,
+      lcevc->curY.data(), lcevc->curY.size(), (uint64_t)w * 2,
+      lcevc->curU.data(), lcevc->curU.size(), (uint64_t)w,
+      lcevc->curV.data(), lcevc->curV.size(), (uint64_t)w,
+      lcevc->dirtyY.data(), lcevc->dirtyY.size(),
+      lcevc->dirtyU.data(), lcevc->dirtyU.size(),
+      lcevc->dirtyV.data(), lcevc->dirtyV.size(),
+      lcevc->outY.data(), lcevc->outY.size(), (uint64_t)w,
+      lcevc->outU.data(), lcevc->outU.size(), (uint64_t)cw,
+      lcevc->outV.data(), lcevc->outV.size(), (uint64_t)cw,
+      enh, enhLen, (uint64_t)w, (uint64_t)h,
+      lcevc->mvs.data(), lcevc->mvs.size());
+    if (ret < 0) {
+      vlog.error(_("LCEVC enhancement decode failed (%d)"), ret);
+      return false;
+    }
   }
   if (ret == 1) {
     // Natural mode: the upscale and residual add are independent per row and
@@ -775,6 +850,11 @@ void LionVideoDecoder::decodeRect(const core::Rect& r, const uint8_t* buffer,
   if (!decoder.presentYuv(pb, rects)) {
     for (const core::Rect& changed : rects)
       decoder.draw(changed.intersect(r), pb);
+    // The connection thread does not wait for LCEVC anymore. If the GPU
+    // presentation was refused after all, make sure the CPU picture is
+    // still shown without waiting for another video frame.
+    if (codec == videoCodecLCEVC)
+      pb->videoFrameReady();
   }
   frames++;
   decodeMs += decoded - start;

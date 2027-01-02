@@ -367,6 +367,12 @@ namespace rfb {
 #endif
     void videoOrder(uint32_t epoch, uint32_t frame) override;
 
+    // Only LCEVC may be presented off the connection thread. Standard H.264
+    // (including every software/MediaCodec fallback) must be flushed before
+    // the main thread presents the framebuffer.
+    bool asynchronousVideo(int codec) const;
+    bool asynchronousVideoUpdate() const;
+
   private:
     bool processVersionMsg();
     bool processSecurityTypesMsg();

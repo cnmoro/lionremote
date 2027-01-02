@@ -230,6 +230,13 @@ void DecodeManager::decodeBuffer(const core::Rect& r, int encoding,
   consumerCond.notify_one();
 }
 
+bool DecodeManager::hasFreeBuffer() const
+{
+  std::lock_guard<std::mutex> lock(const_cast<std::mutex&>(queueMutex));
+  size_t reserved = partialEntry != nullptr ? 1 : 0;
+  return freeBuffers.size() > reserved;
+}
+
 void DecodeManager::flush()
 {
   std::unique_lock<std::mutex> lock(queueMutex);

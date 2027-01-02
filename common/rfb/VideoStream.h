@@ -44,7 +44,8 @@ namespace rfb {
   class VideoStream {
   public:
     // codecs is a bit mask of 1 << VideoCodec the client can decode
-    VideoStream(unsigned codecs, const std::string& encoder, int fps);
+    VideoStream(unsigned codecs, const std::string& encoder, int fps,
+                bool lcevcPlanes = false);
     ~VideoStream();
 
     // All methods are called from the same thread, normally the main one
@@ -110,6 +111,7 @@ namespace rfb {
     unsigned codecs;
     std::string wanted;
     int fps;
+    bool lcevcPlanes;
 
     std::thread thread;
     std::mutex mutex;

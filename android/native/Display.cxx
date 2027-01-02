@@ -219,8 +219,8 @@ Display::Display()
     uSize(0), uScale(0), uCursorRect(0), uVideoRect(0), uVideoPart(0),
     uRawRect(0), uRawPart(0),
     yuvWidth(0), yuvHeight(0), yuvCWidth(0), yuvCHeight(0),
-    yuvTexWidth(0), yuvTexHeight(0), yuvReady(false),
-    yuvProgram(0), yuvYTexture(0), yuvUTexture(0), yuvVTexture(0),
+    yuvTexWidth(0), yuvTexHeight(0), yuvTexIndex(1), yuvReady(false),
+    yuvProgram(0), yuvTexture{},
     uYuvRect(0), uYuvPart(0), uYuvY(0), uYuvU(0), uYuvV(0)
 {
   setCursor(0, 0, 0, 0, nullptr);
@@ -248,12 +248,23 @@ void Display::resize(int width_, int height_)
   dirty.clear();
   yuvDirty.clear();
   yuvValid.clear();
+  yuvPending[0].clear();
+  yuvPending[1].clear();
   yuvWidth = yuvHeight = yuvCWidth = yuvCHeight = 0;
   yuvTexWidth = yuvTexHeight = 0;
   // Whatever still comes is for the old size
   for (Expected& e : expected)
     e.changed.clear();
   newestChanged.clear();
+}
+
+void Display::clearVideo()
+{
+  std::lock_guard<std::mutex> guard(lock);
+  yuvDirty.clear();
+  yuvValid.clear();
+  yuvPending[0].clear();
+  yuvPending[1].clear();
 }
 
 void Display::update(const core::Region& changed, const rfb::PixelBuffer* pb)
@@ -283,6 +294,8 @@ void Display::update(const core::Region& changed, const rfb::PixelBuffer* pb)
   newestChanged.assign_subtract(changed);
   yuvDirty.assign_subtract(changed);
   yuvValid.assign_subtract(changed);
+  yuvPending[0].assign_subtract(changed);
+  yuvPending[1].assign_subtract(changed);
   for (Expected& e : expected)
     e.changed.assign_subtract(changed);
 }
@@ -311,6 +324,8 @@ bool Display::presentYuv(int picWidth, int picHeight,
     yuvV.assign((size_t)yuvCWidth * yuvCHeight, 0);
     yuvDirty.clear();
     yuvValid.clear();
+    yuvPending[0].clear();
+    yuvPending[1].clear();
     yuvTexWidth = yuvTexHeight = 0;
   }
 
@@ -340,6 +355,8 @@ bool Display::presentYuv(int picWidth, int picHeight,
     }
     yuvDirty.assign_union(r);
     yuvValid.assign_union(r);
+    yuvPending[0].assign_union(r);
+    yuvPending[1].assign_union(r);
     stale.assign_union(r);
   }
   return true;
@@ -567,15 +584,19 @@ bool Display::contextCreated()
   }
   texture = makeTexture();
   cursorTexture = makeTexture();
-  yuvYTexture = makeTexture();
-  yuvUTexture = makeTexture();
-  yuvVTexture = makeTexture();
-  for (unsigned t : { yuvYTexture, yuvUTexture, yuvVTexture }) {
-    glBindTexture(GL_TEXTURE_2D, t);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  for (int set = 0; set < 2; set++) {
+    for (int plane = 0; plane < 3; plane++)
+      yuvTexture[set][plane] = makeTexture();
+  }
+  for (int set = 0; set < 2; set++) {
+    for (int plane = 0; plane < 3; plane++) {
+      glBindTexture(GL_TEXTURE_2D, yuvTexture[set][plane]);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    }
   }
   yuvTexWidth = yuvTexHeight = 0;
+  yuvTexIndex = 1;
   yuvDirty.clear();
   glGenTextures(1, &videoTexture);
   glGenFramebuffers(1, &framebuffer);
@@ -586,9 +607,13 @@ bool Display::contextCreated()
       glDeleteProgram(yuvProgram);
     yuvProgram = 0;
     yuvDirty.clear();
+    yuvPending[0].clear();
+    yuvPending[1].clear();
   } else if (yuvWidth > 0 && !yuvValid.is_empty()) {
     // The new context has none of the pictures that were shown before
     yuvDirty.assign_union(yuvValid);
+    yuvPending[0].assign_union(yuvValid);
+    yuvPending[1].assign_union(yuvValid);
   }
   textureWidth = textureHeight = 0;
   cursorChanged = true;
@@ -946,30 +971,45 @@ done:
 void Display::drawYuvVideo()
 {
   std::vector<core::Rect> rects;
+  int set;
+  unsigned texY, texU, texV;
+  core::Region* pending;
 
   if (yuvWidth == 0 || yuvHeight == 0 || yuvDirty.is_empty() ||
       !yuvReady || yuvProgram == 0)
     return;
-  yuvDirty.get_rects(&rects);
+  // Alternate texture sets so the upload never touches the set that the
+  // previous frame may still be sampling while the GPU finishes it.
+  set = (yuvTexIndex + 1) & 1;
+  pending = &yuvPending[set];
+  if (pending->is_empty())
+    *pending = yuvDirty;
+  pending->get_rects(&rects);
   if (rects.empty()) {
     yuvDirty.clear();
     return;
   }
   while (glGetError() != GL_NO_ERROR) {}
+  texY = yuvTexture[set][0];
+  texU = yuvTexture[set][1];
+  texV = yuvTexture[set][2];
 
   glActiveTexture(GL_TEXTURE0);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
   glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-  glBindTexture(GL_TEXTURE_2D, yuvYTexture);
+  glBindTexture(GL_TEXTURE_2D, texY);
   if (yuvTexWidth != yuvWidth || yuvTexHeight != yuvHeight) {
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, yuvWidth, yuvHeight, 0,
-                 GL_RED, GL_UNSIGNED_BYTE, nullptr);
-    glBindTexture(GL_TEXTURE_2D, yuvUTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, yuvCWidth, yuvCHeight, 0,
-                 GL_RED, GL_UNSIGNED_BYTE, nullptr);
-    glBindTexture(GL_TEXTURE_2D, yuvVTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, yuvCWidth, yuvCHeight, 0,
-                 GL_RED, GL_UNSIGNED_BYTE, nullptr);
+    for (int i = 0; i < 2; i++) {
+      glBindTexture(GL_TEXTURE_2D, yuvTexture[i][0]);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, yuvWidth, yuvHeight, 0,
+                   GL_RED, GL_UNSIGNED_BYTE, nullptr);
+      glBindTexture(GL_TEXTURE_2D, yuvTexture[i][1]);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, yuvCWidth, yuvCHeight, 0,
+                   GL_RED, GL_UNSIGNED_BYTE, nullptr);
+      glBindTexture(GL_TEXTURE_2D, yuvTexture[i][2]);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, yuvCWidth, yuvCHeight, 0,
+                   GL_RED, GL_UNSIGNED_BYTE, nullptr);
+    }
     yuvTexWidth = yuvWidth;
     yuvTexHeight = yuvHeight;
   }
@@ -985,7 +1025,7 @@ void Display::drawYuvVideo()
                &yuvY[(size_t)(r.tl.y + row) * yuvWidth + r.tl.x], rw);
       y = yuvPackY.data();
     }
-    glBindTexture(GL_TEXTURE_2D, yuvYTexture);
+    glBindTexture(GL_TEXTURE_2D, texY);
     glTexSubImage2D(GL_TEXTURE_2D, 0, r.tl.x, r.tl.y, rw, rh,
                     GL_RED, GL_UNSIGNED_BYTE, y);
 
@@ -1009,10 +1049,10 @@ void Display::drawYuvVideo()
         up = yuvPackU.data();
         vp = yuvPackV.data();
       }
-      glBindTexture(GL_TEXTURE_2D, yuvUTexture);
+      glBindTexture(GL_TEXTURE_2D, texU);
       glTexSubImage2D(GL_TEXTURE_2D, 0, cx0, cy0, cw, ch,
                       GL_RED, GL_UNSIGNED_BYTE, up);
-      glBindTexture(GL_TEXTURE_2D, yuvVTexture);
+      glBindTexture(GL_TEXTURE_2D, texV);
       glTexSubImage2D(GL_TEXTURE_2D, 0, cx0, cy0, cw, ch,
                       GL_RED, GL_UNSIGNED_BYTE, vp);
     }
@@ -1032,11 +1072,11 @@ void Display::drawYuvVideo()
     glUniform1i(uYuvU, 1);
     glUniform1i(uYuvV, 2);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, yuvYTexture);
+    glBindTexture(GL_TEXTURE_2D, texY);
     glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, yuvUTexture);
+    glBindTexture(GL_TEXTURE_2D, texU);
     glActiveTexture(GL_TEXTURE2);
-    glBindTexture(GL_TEXTURE_2D, yuvVTexture);
+    glBindTexture(GL_TEXTURE_2D, texV);
     for (const core::Rect& r : rects) {
       float y = (float)r.tl.y / height, h = (float)r.height() / height;
       glUniform4f(uYuvRect, (float)r.tl.x / width, 1 - y,
@@ -1059,8 +1099,12 @@ void Display::drawYuvVideo()
     yuvReady = false;
     yuvDirty.clear();
     yuvValid.clear();
+    yuvPending[0].clear();
+    yuvPending[1].clear();
     return;
   }
+  yuvTexIndex = set;
+  pending->clear();
   yuvDirty.clear();
 }
 

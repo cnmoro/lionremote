@@ -608,11 +608,21 @@ void CConnection::framebufferUpdateStart()
   requestNewUpdate();
 }
 
+bool CConnection::asynchronousVideo(int codec) const
+{
+  return codec == videoCodecLCEVC && framebuffer &&
+         framebuffer->supportsPresentVideoYuv();
+}
+
+bool CConnection::asynchronousVideoUpdate() const
+{
+  return updateVideoRects > 0 && updateOtherRects == 0 &&
+         asynchronousVideo(videoCodec);
+}
+
 void CConnection::framebufferUpdateEnd()
 {
-  bool asyncVideo = updateVideoRects > 0 && updateOtherRects == 0 &&
-                    framebuffer && framebuffer->supportsPresentVideoYuv();
-  if (!asyncVideo)
+  if (!asynchronousVideoUpdate())
     decoder.flush();
 
   // A format change has been scheduled and we are now past the update
@@ -741,11 +751,10 @@ bool CConnection::drawVideo()
   uint32_t number;
   double made;
   bool drawn = false;
-  bool asyncVideo = false;
+  bool asyncOnly = true;
 
   if (!videoUdp || framebuffer == nullptr)
     return false;
-  asyncVideo = framebuffer->supportsPresentVideoYuv();
 #ifdef __ANDROID__
   if (videoDirect && videoDirect->failed())
     videoDirectFailed();
@@ -766,6 +775,12 @@ bool CConnection::drawVideo()
     number = heldVideo.front().number;
     if (heldVideo.front().data.size() < 20)
       throw protocol_error(_("Invalid video frame"));
+
+    // Keep the connection thread free to receive and report while the LCEVC
+    // worker is busy. The frame stays queued and is retried on the next pass.
+    if (asynchronousVideo(heldVideo.front().data[8]) &&
+        !decoder.hasFreeBuffer())
+      break;
 
     // Is there an older update that hasn't arrived yet?
     if ((int32_t)(in.readU32() - orderEpoch) > 0)
@@ -809,6 +824,7 @@ bool CConnection::drawVideo()
         videoDirectFailed();
         break;
       }
+      asyncOnly = false;
       lastVideoFrame = number;
       heldVideo.pop_front();
       drawn = true;
@@ -816,6 +832,8 @@ bool CConnection::drawVideo()
     }
 #endif
 
+    if (!asynchronousVideo(codec))
+      asyncOnly = false;
     region.get_rects(&rects);
     out.writeU8(codec);
     out.writeU8(flags);
@@ -838,7 +856,7 @@ bool CConnection::drawVideo()
     drawn = true;
   }
 
-  if (drawn && !asyncVideo)
+  if (drawn && !asyncOnly)
     decoder.flush();
   return drawn;
 }
@@ -1387,6 +1405,7 @@ void CConnection::updateEncodings()
           i == videoCodec && VideoDecoder::supported(i))
         encodings.push_back(pseudoEncodingLionCodec0 + i);
     }
+    encodings.push_back(pseudoEncodingLionLcevcPlanes);
     if (supportsVideoUdp) {
       encodings.push_back(pseudoEncodingLionUdp);
       encodings.push_back(pseudoEncodingLionPaths);

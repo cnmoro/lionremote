@@ -28,6 +28,9 @@ namespace rfb {
     // and returns when everything is done. Pieces start at a multiple
     // of two.
     void run(int rows, const std::function<void(int, int)>& work);
+    // runTasks() runs independent tasks work(i, i + 1), in parallel, even
+    // when there are fewer than 128 of them.
+    void runTasks(int tasks, const std::function<void(int, int)>& work);
 
   private:
     void worker(unsigned index);
@@ -40,6 +43,7 @@ namespace rfb {
     int rows;
     unsigned generation, remaining;
     bool stop;
+    bool taskMode;
   };
 
 }

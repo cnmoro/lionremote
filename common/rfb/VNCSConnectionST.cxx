@@ -1431,10 +1431,11 @@ bool VNCSConnectionST::usesVideo()
   startVideoUdp();
 #endif
 
-  videoStream.reset(new VideoStream(codecs,
-                                    rfb::Server::videoEncoder.getValueStr(),
-                                    std::min(std::max(client.frameRate, 60),
-                                             (int)rfb::Server::frameRate)));
+  videoStream.reset(new VideoStream(
+    codecs, rfb::Server::videoEncoder.getValueStr(),
+    std::min(std::max(client.frameRate, 60),
+             (int)rfb::Server::frameRate),
+    client.supportsEncoding(pseudoEncodingLionLcevcPlanes)));
   return true;
 }
 

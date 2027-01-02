@@ -125,7 +125,7 @@ namespace {
 
   class LcevcVideoEncoder : public VideoEncoder {
   public:
-    LcevcVideoEncoder(int width, int height, int fps);
+    LcevcVideoEncoder(int width, int height, int fps, bool parallelPlanes_);
     ~LcevcVideoEncoder() override;
 
     VideoCodec codec() const override { return videoCodecLCEVC; }
@@ -156,6 +156,7 @@ namespace {
     int baseW, baseH;
     int gw, gh;
     int baseThreads;
+    bool parallelPlanes;
     Stripes stripes;
 
     AVCodecContext* enc;
@@ -173,6 +174,7 @@ namespace {
     std::vector<uint8_t> curY, curU, curV;
     std::vector<uint8_t> dirtyY, dirtyU, dirtyV;
     std::vector<uint8_t> predBuf, resU, resV, tmpBuf, bs;
+    std::vector<uint8_t> planeBs[3];
     std::vector<uint8_t> mvs;
     std::vector<uint8_t> baseBytes;
     std::vector<uint8_t> baseUPlane, baseVPlane;
@@ -183,12 +185,14 @@ namespace {
     bool hwBase;
   };
 
-  LcevcVideoEncoder::LcevcVideoEncoder(int width_, int height_, int fps_)
+  LcevcVideoEncoder::LcevcVideoEncoder(int width_, int height_, int fps_,
+                                       bool parallelPlanes_)
     : width(width_), height(height_), fps(fps_),
       lcevcW((width_ + 63) & ~63), lcevcH((height_ + 7) & ~7),
       baseW(lcevcW / 2), baseH(lcevcH / 2),
       gw((baseW + 7) / 8), gh((baseH + 7) / 8),
       baseThreads(std::max(1, std::min(4, (int)std::thread::hardware_concurrency()))),
+      parallelPlanes(parallelPlanes_),
       enc(nullptr), encHw(nullptr), dec(nullptr), targetFrame(nullptr),
       baseIn(nullptr), baseFrame(nullptr), reconFrame(nullptr),
       encPkt(nullptr), decPkt(nullptr), pts(0),
@@ -377,6 +381,8 @@ namespace {
       close();
       return false;
     }
+    if (parallelPlanes && lcevcH >= 16 && lcevcW % 64 == 0)
+      vlog.info("Encoding LCEVC planes in parallel");
 
     targetFrame = av_frame_alloc();
     baseIn = av_frame_alloc();
@@ -449,6 +455,9 @@ namespace {
     resV.assign((size_t)lcevcW * lcevcH / 2, 0);
     tmpBuf.assign((size_t)baseW * baseH * 2, 0);
     bs.assign((size_t)lcevcW * lcevcH * 2 + 65536, 0);
+    planeBs[0].assign(bs.size(), 0);
+    planeBs[1].assign((size_t)lcevcW * lcevcH / 2 + 65536, 0);
+    planeBs[2].assign((size_t)lcevcW * lcevcH / 2 + 65536, 0);
     mvs.assign((size_t)gw * gh * 4, 0);
     havePrev = false;
     prevScreen = false;
@@ -770,7 +779,129 @@ namespace {
           ok = false;
       });
 
-      if (ok) {
+      if (ok && parallelPlanes) {
+        // Three independent range-coded plane streams can be encoded at the
+        // same time. A client that did not ask for them gets the classic
+        // interleaved stream below.
+        const int wc = lcevcW / 2;
+        const int hc = lcevcH / 2;
+        const bool mc = temporal && mvs.size() >= (size_t)gw * gh * 4;
+        int64_t lens[3] = { -1, -1, -1 };
+        std::atomic<bool> planeOk(true);
+
+        stripes.runTasks(3, [&](int first, int last) {
+          for (int plane = first; plane < last; plane++) {
+            const uint8_t* resPlane;
+            size_t resPlaneLen;
+            const uint8_t* prev;
+            uint8_t* cur;
+            uint8_t* dirty;
+            size_t dirtyLen;
+            std::vector<uint8_t>* outBuf = &planeBs[plane];
+            uint64_t w, h;
+            bool chroma;
+            if (plane == 0) {
+              resPlane = predBuf.data();
+              resPlaneLen = predBuf.size();
+              prev = prevY.data();
+              cur = curY.data();
+              dirty = dirtyY.data();
+              dirtyLen = dirtyY.size();
+              w = lcevcW;
+              h = lcevcH;
+              chroma = false;
+            } else if (plane == 1) {
+              resPlane = resU.data();
+              resPlaneLen = resU.size();
+              prev = prevU.data();
+              cur = curU.data();
+              dirty = dirtyU.data();
+              dirtyLen = dirtyU.size();
+              w = wc;
+              h = hc;
+              chroma = true;
+            } else {
+              resPlane = resV.data();
+              resPlaneLen = resV.size();
+              prev = prevV.data();
+              cur = curV.data();
+              dirty = dirtyV.data();
+              dirtyLen = dirtyV.size();
+              w = wc;
+              h = hc;
+              chroma = true;
+            }
+            const uint64_t planeStride = (uint64_t)lcevcW * (chroma ? 1 : 2);
+            lens[plane] = fast::lcevc_encode_plane_residuals(
+              resPlane, resPlaneLen,
+              prev, (size_t)planeStride * h, planeStride,
+              cur, (size_t)planeStride * h, planeStride,
+              w, h, 12u, (int64_t)lambda, (int64_t)16, temporal,
+              mvs.data(), mvs.size(), (uint64_t)gw, (uint64_t)gh,
+              mc, chroma, dirty, dirtyLen,
+              outBuf->data(), outBuf->size());
+            if (lens[plane] <= 0)
+              planeOk = false;
+          }
+        });
+
+        if (planeOk) {
+          const uint64_t payload = 12u + (uint64_t)lens[0] +
+                                   (uint64_t)lens[1] + (uint64_t)lens[2];
+          const uint64_t totalLen = 16u + payload;
+          if (totalLen <= 0xFFFFFFFFull) {
+            if (bs.size() < totalLen)
+              bs.resize((size_t)totalLen);
+            auto put32 = [&](size_t off, uint32_t v) {
+              bs[off] = (uint8_t)v;
+              bs[off + 1] = (uint8_t)(v >> 8);
+              bs[off + 2] = (uint8_t)(v >> 16);
+              bs[off + 3] = (uint8_t)(v >> 24);
+            };
+            bs[0] = 'L'; bs[1] = 'F'; bs[2] = 'E'; bs[3] = '1';
+            bs[4] = (uint8_t)((temporal ? 1u : 0u) |
+                              (mc ? 2u : 0u) |
+                              lcevcFlagParallelPlanes);
+            bs[5] = 12u;
+            bs[6] = 0;
+            bs[7] = 0;
+            put32(8, (uint32_t)payload);
+            put32(12, 0);
+            put32(16, (uint32_t)lens[0]);
+            put32(20, (uint32_t)lens[1]);
+            put32(24, (uint32_t)lens[2]);
+            size_t off = lcevcParallelHeaderSize;
+            for (int i = 0; i < 3; i++) {
+              memcpy(bs.data() + off, planeBs[i].data(), (size_t)lens[i]);
+              off += (size_t)lens[i];
+            }
+            n = (int64_t)totalLen;
+          } else {
+            n = -1;
+          }
+        } else {
+          n = -1;
+        }
+        if (n < 16) {
+          // Fall back to the interleaved stream on any plane failure.
+          n = fast::lcevc_encode_frame_residuals(
+            predBuf.data(), predBuf.size(),
+            resU.data(), resU.size(), resV.data(), resV.size(),
+            prevY.data(), prevY.size(), (uint64_t)lcevcW * 2,
+            prevU.data(), prevU.size(), (uint64_t)lcevcW,
+            prevV.data(), prevV.size(), (uint64_t)lcevcW,
+            curY.data(), curY.size(), (uint64_t)lcevcW * 2,
+            curU.data(), curU.size(), (uint64_t)lcevcW,
+            curV.data(), curV.size(), (uint64_t)lcevcW,
+            dirtyY.data(), dirtyY.size(),
+            dirtyU.data(), dirtyU.size(),
+            dirtyV.data(), dirtyV.size(),
+            bs.data(), bs.size(),
+            (uint64_t)lcevcW, (uint64_t)lcevcH,
+            12u, (int64_t)lambda, (int64_t)16, temporal,
+            mvs.data(), mvs.size());
+        }
+      } else if (ok) {
         n = fast::lcevc_encode_frame_residuals(
           predBuf.data(), predBuf.size(),
           resU.data(), resU.size(), resV.data(), resV.size(),
@@ -859,10 +990,11 @@ namespace {
 
 std::unique_ptr<VideoEncoder> rfb::createLcevcVideoEncoder(int width,
                                                            int height,
-                                                           int fps)
+                                                           int fps,
+                                                           bool parallelPlanes)
 {
   std::unique_ptr<LcevcVideoEncoder> encoder(
-    new LcevcVideoEncoder(width, height, fps));
+    new LcevcVideoEncoder(width, height, fps, parallelPlanes));
   if (!encoder->init())
     return nullptr;
   return std::unique_ptr<VideoEncoder>(encoder.release());

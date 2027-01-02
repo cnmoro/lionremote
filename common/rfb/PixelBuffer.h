@@ -135,6 +135,9 @@ namespace rfb {
     // True when presentVideoYuv() is currently able to take pictures, so
     // decoding video does not need to block the connection for presentation.
     virtual bool supportsPresentVideoYuv() const { return false; }
+    // Called when a video decoder that runs off the connection thread has
+    // put a picture into this buffer through the ordinary CPU path.
+    virtual void videoFrameReady() {}
 
     ///////////////////////////////////////////////
     // Basic rendering operations

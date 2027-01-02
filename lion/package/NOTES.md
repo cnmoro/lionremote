@@ -1,3 +1,21 @@
+**New in 1.6.4**
+
+- **Fixed intermittent freezes in standard H.264.** The asynchronous video
+  path added in 1.6.3 was meant only for LCEVC. Standard H.264, including its
+  Android hardware and software fallbacks, now has its frames decoded and
+  presented before the connection moves on again. Standard H.264 remains the
+  default.
+- **The experimental H.264 + LCEVC mode is smoother.** Update both the server
+  and the viewer.
+  - On Android, a busy LCEVC worker no longer holds up incoming video and
+    connection updates, and CPU fallback pictures request a redraw
+    themselves.
+  - The Android GPU YUV path alternates texture sets so it does not stall
+    while the GPU is still reading the previous picture. Reconnecting or
+    changing codecs starts with a clean picture state.
+  - When both sides support it, the three LCEVC enhancement planes are coded
+    and reconstructed in parallel. Older clients keep the interleaved stream.
+
 **New in 1.6.3**
 
 - **The experimental H.264 + LCEVC mode is faster and smoother,** especially

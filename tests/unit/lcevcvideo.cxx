@@ -20,6 +20,8 @@
 
 #include <core/Rect.h>
 
+#include <rfb/CConnection.h>
+#include <rfb/LcevcCommon.h>
 #include <rfb/LcevcVideoEncoder.h>
 #include <rfb/LionVideoDecoder.h>
 #include <rfb/PixelBuffer.h>
@@ -46,7 +48,7 @@ namespace {
       : ManagedPixelBuffer(rfb::PixelFormat(32, 24, false, true,
                                             255, 255, 255, 16, 8, 0),
                            width, height),
-        acceptYuv(true), yuvCalls(0), cpuCommits(0), lastCount(0)
+        acceptYuv(true), yuvCalls(0), cpuCommits(0), readyCalls(0), lastCount(0)
     {
     }
 
@@ -79,9 +81,20 @@ namespace {
       lastCpuRect = r;
     }
 
+    bool supportsPresentVideoYuv() const override
+    {
+      return acceptYuv;
+    }
+
+    void videoFrameReady() override
+    {
+      readyCalls++;
+    }
+
     bool acceptYuv;
     int yuvCalls;
     int cpuCommits;
+    int readyCalls;
     int lastCount;
     int lastWidth, lastHeight;
     std::vector<core::Rect> lastRects;
@@ -258,6 +271,7 @@ namespace {
     EXPECT_EQ(pb.yuvCalls, yuvBefore + 1);
     EXPECT_GT(pb.cpuCommits, cpuBefore);
     EXPECT_FALSE(pb.lastCpuRect.is_empty());
+    EXPECT_EQ(pb.readyCalls, 1);
   }
 
   TEST(LcevcVideo, ContinuousPartialRectsAndCpuFallback)
@@ -268,5 +282,136 @@ namespace {
   TEST(LcevcVideo, DirectTargetPartialRectsAndCpuFallback)
   {
     runContinuousStream(320, 192);
+  }
+
+  class TestConnection : public rfb::CConnection {
+  public:
+    bool asyncVideo(int codec) const { return asynchronousVideo(codec); }
+    void setVideo(int codec) { setVideoCodec(codec); }
+
+  protected:
+    void initDone() override {}
+    void getUserPasswd(std::string*, std::string*) override {}
+    bool verifyCertificate(unsigned, const uint8_t*, size_t) override
+    {
+      return false;
+    }
+    bool verifyHostKey(const uint8_t*, size_t, const char*) override
+    {
+      return false;
+    }
+    void bell() override {}
+  };
+
+  static void runParallelComparison(int width, int height)
+  {
+    std::unique_ptr<rfb::VideoEncoder> serial =
+      rfb::createLcevcVideoEncoder(width, height, 25, false);
+    std::unique_ptr<rfb::VideoEncoder> parallel =
+      rfb::createLcevcVideoEncoder(width, height, 25, true);
+    ASSERT_TRUE(serial != nullptr);
+    ASSERT_TRUE(parallel != nullptr);
+
+    rfb::LionVideoDecoder serialDecoder;
+    rfb::LionVideoDecoder parallelDecoder;
+    rfb::ServerParams server;
+    server.setDimensions(width, height);
+    rfb::PixelFormat pf(32, 24, false, true, 255, 255, 255, 16, 8, 0);
+    rfb::ManagedPixelBuffer serialPb(pf, width, height);
+    rfb::ManagedPixelBuffer parallelPb(pf, width, height);
+    server.setPF(pf);
+
+    std::vector<uint8_t> y, u, v;
+    for (int i = 0; i < 6; i++) {
+      fillFrame(width, height, i, false, &y, &u, &v);
+      rfb::VideoPicture picture;
+      memset(&picture, 0, sizeof(picture));
+      picture.width = width;
+      picture.height = height;
+      picture.planar = true;
+      picture.planes[0] = y.data();
+      picture.planes[1] = u.data();
+      picture.planes[2] = v.data();
+      picture.strides[0] = width;
+      picture.strides[1] = width / 2;
+      picture.strides[2] = width / 2;
+      rfb::VideoSettings settings;
+      settings.quality = 19.6;
+      settings.bitrate = 20e6;
+      settings.buffer = 2e6;
+
+      std::vector<uint8_t> serialAu, parallelAu;
+      bool serialKey = false, parallelKey = false;
+      ASSERT_TRUE(serial->encode(picture, settings, i == 0,
+                                 &serialAu, &serialKey));
+      ASSERT_TRUE(parallel->encode(picture, settings, i == 0,
+                                   &parallelAu, &parallelKey));
+      ASSERT_EQ(serialKey, parallelKey);
+
+      const uint8_t *base, *enh;
+      size_t baseLen, enhLen;
+      ASSERT_TRUE(rfb::lcevcParseAccessUnit(serialAu.data(), serialAu.size(),
+                                            &base, &baseLen, &enh, &enhLen));
+      ASSERT_GE(enhLen, 8u);
+      EXPECT_EQ(enh[4] & rfb::lcevcFlagParallelPlanes, 0u) << "frame " << i;
+      ASSERT_TRUE(rfb::lcevcParseAccessUnit(parallelAu.data(), parallelAu.size(),
+                                            &base, &baseLen, &enh, &enhLen));
+      ASSERT_GE(enhLen, rfb::lcevcParallelHeaderSize);
+      EXPECT_NE(enh[4] & rfb::lcevcFlagParallelPlanes, 0u) << "frame " << i;
+
+      const core::Rect full = rect(0, 0, width, height);
+      std::vector<uint8_t> serialRect =
+        wrapAccessUnit(serialAu, serialKey, (uint32_t)(i + 1), { full });
+      std::vector<uint8_t> parallelRect =
+        wrapAccessUnit(parallelAu, parallelKey, (uint32_t)(i + 1), { full });
+      ASSERT_NO_THROW(serialDecoder.decodeRect(full, serialRect.data(),
+                                               serialRect.size(), server,
+                                               &serialPb));
+      ASSERT_NO_THROW(parallelDecoder.decodeRect(full, parallelRect.data(),
+                                                 parallelRect.size(), server,
+                                                 &parallelPb));
+
+      int stride1, stride2;
+      const uint8_t* p1 = serialPb.getBuffer(full, &stride1);
+      const uint8_t* p2 = parallelPb.getBuffer(full, &stride2);
+      ASSERT_NE(p1, nullptr);
+      ASSERT_NE(p2, nullptr);
+      EXPECT_EQ(stride1, stride2);
+      for (int row = 0; row < height; row++) {
+        ASSERT_EQ(memcmp(p1 + (size_t)row * stride1 * 4,
+                         p2 + (size_t)row * stride2 * 4,
+                         (size_t)width * 4), 0)
+          << "frame " << i << " row " << row;
+      }
+    }
+  }
+
+  TEST(LcevcVideo, ParallelPlaneStreamMatchesInterleaved)
+  {
+    runParallelComparison(320, 192);
+  }
+
+  TEST(LcevcVideo, StandardH264IsNeverPresentedAsynchronously)
+  {
+    TestConnection conn;
+    RecordingBuffer* fb = new RecordingBuffer(64, 64);
+    conn.server.setDimensions(64, 64);
+    conn.setFramebuffer(fb);
+
+    // A GPU-YUV-capable framebuffer must not make standard H.264 skip the
+    // decode flush on the connection thread.
+    fb->acceptYuv = true;
+    conn.setVideo(rfb::videoCodecH264);
+    EXPECT_FALSE(conn.asyncVideo(rfb::videoCodecH264));
+    conn.setVideo(rfb::videoCodecHEVC);
+    EXPECT_FALSE(conn.asyncVideo(rfb::videoCodecHEVC));
+    conn.setVideo(-1);
+    EXPECT_FALSE(conn.asyncVideo(rfb::videoCodecH264));
+
+    // Only explicit LCEVC on the GPU path may stay off that thread.
+    conn.setVideo(rfb::videoCodecLCEVC);
+    EXPECT_TRUE(conn.asyncVideo(rfb::videoCodecLCEVC));
+    fb->acceptYuv = false;
+    EXPECT_FALSE(conn.asyncVideo(rfb::videoCodecLCEVC));
   }
 }

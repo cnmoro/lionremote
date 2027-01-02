@@ -18,6 +18,8 @@ set(names
   lcevc_decode_frame
   lcevc_encode_frame_residuals
   lcevc_decode_frame_prepare
+  lcevc_encode_plane_residuals
+  lcevc_decode_plane_residuals
   lcevc_enhance_2d_rows
   lcevc_upscale_u8_residual_s16_pa_rows
 )

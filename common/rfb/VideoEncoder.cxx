@@ -517,7 +517,8 @@ static std::unique_ptr<VideoEncoder> tryCandidate(const Candidate& c,
 std::unique_ptr<VideoEncoder> VideoEncoder::create(unsigned codecs,
                                                    const std::string& wanted,
                                                    int width, int height,
-                                                   int fps)
+                                                   int fps,
+                                                   bool lcevcPlanes)
 {
   static bool quiet = false;
 
@@ -531,7 +532,7 @@ std::unique_ptr<VideoEncoder> VideoEncoder::create(unsigned codecs,
   if ((codecs & (1u << videoCodecLCEVC)) &&
       (wanted == "lcevc" || wanted == "h264_lcevc")) {
     std::unique_ptr<VideoEncoder> encoder =
-      createLcevcVideoEncoder(width, height, fps);
+      createLcevcVideoEncoder(width, height, fps, lcevcPlanes);
     if (encoder) {
       vlog.info("Using %s (%s, software)", encoder->name(),
                 videoCodecName(encoder->codec()));
@@ -543,7 +544,7 @@ std::unique_ptr<VideoEncoder> VideoEncoder::create(unsigned codecs,
       (codecs & ~(1u << videoCodecLCEVC)) == 0 &&
       wanted == "auto") {
     std::unique_ptr<VideoEncoder> encoder =
-      createLcevcVideoEncoder(width, height, fps);
+      createLcevcVideoEncoder(width, height, fps, lcevcPlanes);
     if (encoder) {
       vlog.info("Using %s (%s, software)", encoder->name(),
                 videoCodecName(encoder->codec()));

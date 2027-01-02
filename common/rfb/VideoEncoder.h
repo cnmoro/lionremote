@@ -58,7 +58,8 @@ namespace rfb {
     static std::unique_ptr<VideoEncoder> create(unsigned codecs,
                                                 const std::string& wanted,
                                                 int width, int height,
-                                                int fps);
+                                                int fps,
+                                                bool lcevcPlanes = false);
   };
 
 }

@@ -17,7 +17,8 @@ namespace rfb {
   // Blood LCEVC enhancement stream. The access unit is a small container that
   // holds both streams, see LcevcCommon.h.
   std::unique_ptr<VideoEncoder> createLcevcVideoEncoder(int width, int height,
-                                                        int fps);
+                                                        int fps,
+                                                        bool parallelPlanes = false);
 
 }
 

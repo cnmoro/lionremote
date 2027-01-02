@@ -210,3 +210,29 @@ pub fn c_lcevc_decode_frame_prepare(
         mut dst_y, dst_y_stride, mut dst_u, dst_u_stride, mut dst_v, dst_v_stride,
         bs, w, h, mvs)
 }
+@export("lc_lcevc_encode_plane_residuals")
+pub fn c_lcevc_encode_plane_residuals(
+    res_plane: [u8], prev: [u8], prev_stride: u64,
+    mut cur: [u8], cur_stride: u64,
+    w: u64, h: u64, qshift: u32, lambda: i64, mode_cost2: i64,
+    temporal: bool, mvs: [u8], gw: u64, gh: u64, mc: bool,
+    chroma: bool, mut dirty: [u8], mut out: [u8],
+) -> i64 {
+    lioncore.encode_plane_residuals(
+        res_plane, prev, prev_stride, mut cur, cur_stride,
+        w, h, qshift, lambda, mode_cost2, temporal, mvs, gw, gh, mc,
+        chroma, mut dirty, mut out)
+}
+
+@export("lc_lcevc_decode_plane_residuals")
+pub fn c_lcevc_decode_plane_residuals(
+    inp: [u8], prev: [u8], prev_stride: u64,
+    mut cur: [u8], cur_stride: u64,
+    w: u64, h: u64, qshift: u32, temporal: bool,
+    mvs: [u8], gw: u64, gh: u64, mc: bool,
+    chroma: bool, mut dirty: [u8],
+) -> i32 {
+    lioncore.decode_plane_residuals(
+        inp, prev, prev_stride, mut cur, cur_stride,
+        w, h, qshift, temporal, mvs, gw, gh, mc, chroma, mut dirty)
+}

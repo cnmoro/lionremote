@@ -56,6 +56,8 @@ namespace rfb {
     void decodeBuffer(const core::Rect& r, int encoding,
                       const uint8_t* data, size_t len,
                       ModifiablePixelBuffer* pb);
+    // True when decodeBuffer() would not have to wait for a worker.
+    bool hasFreeBuffer() const;
 
     void flush();
 

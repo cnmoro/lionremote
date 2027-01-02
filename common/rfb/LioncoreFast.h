@@ -122,6 +122,24 @@ namespace rfb {
       uint32_t qshift, int64_t lambda, int64_t modeCost2, bool temporal,
       const uint8_t* mvs, size_t mvsLen);
 
+    int64_t lcevc_encode_plane_residuals(
+      const uint8_t* resPlane, size_t resPlaneLen,
+      const uint8_t* prev, size_t prevLen, uint64_t prevStride,
+      uint8_t* cur, size_t curLen, uint64_t curStride,
+      uint64_t w, uint64_t h, uint32_t qshift, int64_t lambda,
+      int64_t modeCost2, bool temporal,
+      const uint8_t* mvs, size_t mvsLen, uint64_t gw, uint64_t gh,
+      bool mc, bool chroma, uint8_t* dirty, size_t dirtyLen,
+      uint8_t* out, size_t outLen);
+
+    int32_t lcevc_decode_plane_residuals(
+      const uint8_t* inp, size_t inpLen,
+      const uint8_t* prev, size_t prevLen, uint64_t prevStride,
+      uint8_t* cur, size_t curLen, uint64_t curStride,
+      uint64_t w, uint64_t h, uint32_t qshift, bool temporal,
+      const uint8_t* mvs, size_t mvsLen, uint64_t gw, uint64_t gh,
+      bool mc, bool chroma, uint8_t* dirty, size_t dirtyLen);
+
     int32_t enhance_2d_rows(
       uint8_t* dst, size_t dstLen, uint64_t dstStride,
       const uint8_t* base, size_t baseLen, uint64_t baseStride,

@@ -130,6 +130,16 @@ namespace {
       uint8_t*, size_t, uint8_t*, size_t, uint8_t*, size_t,
       uint8_t*, size_t, uint64_t, uint64_t, uint32_t, int64_t, int64_t,
       bool, const uint8_t*, size_t);
+    int64_t (*lcevc_encode_plane_residuals)(
+      const uint8_t*, size_t, const uint8_t*, size_t, uint64_t,
+      uint8_t*, size_t, uint64_t, uint64_t, uint64_t, uint32_t, int64_t,
+      int64_t, bool, const uint8_t*, size_t, uint64_t, uint64_t,
+      bool, bool, uint8_t*, size_t, uint8_t*, size_t);
+    int32_t (*lcevc_decode_plane_residuals)(
+      const uint8_t*, size_t, const uint8_t*, size_t, uint64_t,
+      uint8_t*, size_t, uint64_t, uint64_t, uint64_t, uint32_t, bool,
+      const uint8_t*, size_t, uint64_t, uint64_t, bool, bool,
+      uint8_t*, size_t);
     int32_t (*enhance_2d_rows)(
       uint8_t*, size_t, uint64_t, const uint8_t*, size_t, uint64_t,
       const uint8_t*, size_t, uint64_t, uint64_t, uint64_t,
@@ -152,6 +162,8 @@ namespace {
     k.lcevc_decode_frame = lc_lcevc_decode_frame;
     k.lcevc_decode_frame_prepare = lc_lcevc_decode_frame_prepare;
     k.lcevc_encode_frame_residuals = lc_lcevc_encode_frame_residuals;
+    k.lcevc_encode_plane_residuals = lc_lcevc_encode_plane_residuals;
+    k.lcevc_decode_plane_residuals = lc_lcevc_decode_plane_residuals;
     k.enhance_2d_rows = lc_lcevc_enhance_2d_rows;
     k.upscale_u8_residual_s16_pa_rows =
       lc_lcevc_upscale_u8_residual_s16_pa_rows;
@@ -196,6 +208,12 @@ namespace {
     v.lcevc_encode_frame_residuals =
       loadSymbol<decltype(v.lcevc_encode_frame_residuals)>(
         module, "lc_avx2_lcevc_encode_frame_residuals");
+    v.lcevc_encode_plane_residuals =
+      loadSymbol<decltype(v.lcevc_encode_plane_residuals)>(
+        module, "lc_avx2_lcevc_encode_plane_residuals");
+    v.lcevc_decode_plane_residuals =
+      loadSymbol<decltype(v.lcevc_decode_plane_residuals)>(
+        module, "lc_avx2_lcevc_decode_plane_residuals");
     v.enhance_2d_rows = loadSymbol<decltype(v.enhance_2d_rows)>(
       module, "lc_avx2_lcevc_enhance_2d_rows");
     v.upscale_u8_residual_s16_pa_rows =
@@ -204,7 +222,9 @@ namespace {
     if (!v.bgrx_to_i420 || !v.bgrx_to_nv12 || !v.i420_to_bgrx ||
         !v.nv12_to_bgrx || !v.lcevc_encode_frame ||
         !v.lcevc_decode_frame || !v.lcevc_decode_frame_prepare ||
-        !v.lcevc_encode_frame_residuals || !v.enhance_2d_rows ||
+        !v.lcevc_encode_frame_residuals ||
+        !v.lcevc_encode_plane_residuals ||
+        !v.lcevc_decode_plane_residuals || !v.enhance_2d_rows ||
         !v.upscale_u8_residual_s16_pa_rows) {
       FreeLibrary(module);
       return k;
@@ -226,6 +246,8 @@ namespace {
     k.lcevc_decode_frame = lc_avx2_lcevc_decode_frame;
     k.lcevc_decode_frame_prepare = lc_avx2_lcevc_decode_frame_prepare;
     k.lcevc_encode_frame_residuals = lc_avx2_lcevc_encode_frame_residuals;
+    k.lcevc_encode_plane_residuals = lc_avx2_lcevc_encode_plane_residuals;
+    k.lcevc_decode_plane_residuals = lc_avx2_lcevc_decode_plane_residuals;
     k.enhance_2d_rows = lc_avx2_lcevc_enhance_2d_rows;
     k.upscale_u8_residual_s16_pa_rows =
       lc_avx2_lcevc_upscale_u8_residual_s16_pa_rows;
@@ -421,6 +443,37 @@ int64_t rfb::fast::lcevc_encode_frame_residuals(
     curV, curVLen, curVStride,
     dirtyY, dirtyYLen, dirtyU, dirtyULen, dirtyV, dirtyVLen,
     bs, bsLen, w, h, qshift, lambda, modeCost2, temporal, mvs, mvsLen);
+}
+
+int64_t rfb::fast::lcevc_encode_plane_residuals(
+  const uint8_t* resPlane, size_t resPlaneLen,
+  const uint8_t* prev, size_t prevLen, uint64_t prevStride,
+  uint8_t* cur, size_t curLen, uint64_t curStride,
+  uint64_t w, uint64_t h, uint32_t qshift, int64_t lambda,
+  int64_t modeCost2, bool temporal,
+  const uint8_t* mvs, size_t mvsLen, uint64_t gw, uint64_t gh,
+  bool mc, bool chroma, uint8_t* dirty, size_t dirtyLen,
+  uint8_t* out, size_t outLen)
+{
+  return kernels().lcevc_encode_plane_residuals(
+    resPlane, resPlaneLen, prev, prevLen, prevStride,
+    cur, curLen, curStride, w, h, qshift, lambda, modeCost2,
+    temporal, mvs, mvsLen, gw, gh, mc, chroma, dirty, dirtyLen,
+    out, outLen);
+}
+
+int32_t rfb::fast::lcevc_decode_plane_residuals(
+  const uint8_t* inp, size_t inpLen,
+  const uint8_t* prev, size_t prevLen, uint64_t prevStride,
+  uint8_t* cur, size_t curLen, uint64_t curStride,
+  uint64_t w, uint64_t h, uint32_t qshift, bool temporal,
+  const uint8_t* mvs, size_t mvsLen, uint64_t gw, uint64_t gh,
+  bool mc, bool chroma, uint8_t* dirty, size_t dirtyLen)
+{
+  return kernels().lcevc_decode_plane_residuals(
+    inp, inpLen, prev, prevLen, prevStride,
+    cur, curLen, curStride, w, h, qshift, temporal,
+    mvs, mvsLen, gw, gh, mc, chroma, dirty, dirtyLen);
 }
 
 int32_t rfb::fast::enhance_2d_rows(

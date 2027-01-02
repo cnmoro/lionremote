@@ -86,6 +86,12 @@ public:
     return display && display->videoYuvReady();
   }
 
+  void videoFrameReady() override
+  {
+    if (events)
+      events->frame();
+  }
+
   bool presentVideoYuv(const uint8_t* y, int yStride,
                        const uint8_t* u, int uStride,
                        const uint8_t* v, int vStride,
@@ -607,6 +613,8 @@ bool Client::verifyHostKey(const uint8_t* /*key*/, size_t /*length*/,
 
 void Client::initDone()
 {
+  if (display)
+    display->clearVideo();
   resizeFramebuffer();
   setPF(framebuffer->getPF());
   infoAt = nowMs();

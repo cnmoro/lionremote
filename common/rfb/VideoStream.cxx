@@ -44,8 +44,9 @@ static double nowMs()
 }
 
 VideoStream::VideoStream(unsigned codecs_, const std::string& encoder_,
-                         int fps_)
+                         int fps_, bool lcevcPlanes_)
   : codecs(codecs_), wanted(encoder_), fps(fps_),
+    lcevcPlanes(lcevcPlanes_),
     stop(false), averageMs(0), broken(false), encoderPlanar(false),
     inFlight(0), wantKey(true), congested(false), nextNumber(1),
     lastChange(0), lastSoft(0),
@@ -142,7 +143,7 @@ void VideoStream::resize(int width_, int height_)
     idle.wait(lock, [this] { return jobs.empty(); });
     averageMs = 0;
     encoder = VideoEncoder::create(codecs, wanted, (width + 1) & ~1,
-                                   (height + 1) & ~1, fps);
+                                   (height + 1) & ~1, fps, lcevcPlanes);
     broken = !encoder;
     if (broken)
       return;
