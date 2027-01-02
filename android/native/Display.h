@@ -40,6 +40,11 @@ public:
 
   void resize(int width, int height);
   void update(const core::Region& changed, const rfb::PixelBuffer* pb);
+  void presentYuv(int width, int height,
+                  const uint8_t* y, int yStride,
+                  const uint8_t* u, int uStride,
+                  const uint8_t* v, int vStride,
+                  const core::Rect* rects, int count);
   void setCursor(int width, int height, int hotX, int hotY,
                  const uint8_t* rgba);
 
@@ -71,6 +76,7 @@ public:
 private:
   void upload();
   void drawVideo();
+  void drawYuvVideo();
   bool checkRawVideo(const float* part);
   void drawDesktop(const View& view);
   void imageAvailable(AImageReader* reader);
@@ -106,6 +112,14 @@ private:
   int textureWidth, textureHeight;
   int uRect, uSize, uScale, uCursorRect, uVideoRect, uVideoPart,
     uRawRect, uRawPart;
+
+  // Software-decoded I420 video, colour converted on the GPU
+  std::vector<uint8_t> yuvY, yuvU, yuvV;
+  int yuvWidth, yuvHeight, yuvCWidth, yuvCHeight;
+  int yuvTexWidth, yuvTexHeight;
+  core::Region yuvDirty;
+  unsigned yuvProgram, yuvYTexture, yuvUTexture, yuvVTexture;
+  int uYuvRect, uYuvPart, uYuvY, uYuvU, uYuvV;
 };
 
 #endif

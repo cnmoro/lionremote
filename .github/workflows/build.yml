@@ -186,6 +186,7 @@ jobs:
           # The tests are run during the build to find out their names
           mkdir -p build/tests/unit
           cp engine/${{ matrix.arch }}/lioncore.dll build/tests/unit/
+          [ ! -f engine/${{ matrix.arch }}/lioncore_avx2.dll ] || cp engine/${{ matrix.arch }}/lioncore_avx2.dll build/tests/unit/
           ninja -k 0 -C build
       - name: Test
         run: |
@@ -222,6 +223,7 @@ jobs:
         if: steps.usb.outcome == 'success'
         run: |
           cp engine/${{ matrix.arch }}/lioncore.dll build/tests/perf/
+          [ ! -f engine/${{ matrix.arch }}/lioncore_avx2.dll ] || cp engine/${{ matrix.arch }}/lioncore_avx2.dll build/tests/perf/
           timeout 120 build/tests/perf/usbcheck.exe 5
       - run: rm -rf dist/LionRemote-*/
       - uses: actions/upload-artifact@v6

@@ -120,6 +120,52 @@ void main() {
 }
 )";
 
+// Software-decoded I420 video: Y, U and V are separate textures and the
+// BT.709 limited-range colour conversion happens here, not on the CPU.
+static const char* yuvFragmentSource = R"(#version 300 es
+precision highp float;
+uniform sampler2D texY;
+uniform sampler2D texU;
+uniform sampler2D texV;
+uniform vec4 part;
+in highp vec2 uv;
+out vec4 color;
+void main() {
+  vec2 t = part.xy + uv * part.zw;
+  float y = (texture(texY, t).r - 16.0 / 255.0) * 1.164384;
+  float cb = texture(texU, t).r - 128.0 / 255.0;
+  float cr = texture(texV, t).r - 128.0 / 255.0;
+  vec3 rgb = vec3(y + 1.792741 * cr,
+                  y - 0.213249 * cb - 0.532909 * cr,
+                  y + 2.112402 * cb);
+  color = vec4(clamp(rgb, 0.0, 1.0).bgr, 1.0);
+}
+)";
+
+// Compiles a program from separate vertex and fragment sources.
+static unsigned linkProgram(const char* vertex, const char* fragment)
+{
+  unsigned program = glCreateProgram();
+  int ok;
+  for (int i = 0; i < 2; i++) {
+    unsigned shader = glCreateShader(i ? GL_FRAGMENT_SHADER :
+                                         GL_VERTEX_SHADER);
+    const char* source = i ? fragment : vertex;
+    glShaderSource(shader, 1, &source, nullptr);
+    glCompileShader(shader);
+    glAttachShader(program, shader);
+    glDeleteShader(shader);
+  }
+  glLinkProgram(program);
+  glGetProgramiv(program, GL_LINK_STATUS, &ok);
+  if (!ok) {
+    char text[1000] = "";
+    glGetProgramInfoLog(program, sizeof(text), nullptr, text);
+    vlog.error("Shader: %s", text);
+  }
+  return program;
+}
+
 // How many pixels across are compared to see if that works
 static const int checkSize = 32;
 
@@ -153,7 +199,11 @@ Display::Display()
     videoProgram(0), rawVideoProgram(0), rawPictures(0), texture(0), cursorTexture(0), videoTexture(0),
     framebuffer(0), array(0), textureWidth(0), textureHeight(0), uRect(0),
     uSize(0), uScale(0), uCursorRect(0), uVideoRect(0), uVideoPart(0),
-    uRawRect(0), uRawPart(0)
+    uRawRect(0), uRawPart(0),
+    yuvWidth(0), yuvHeight(0), yuvCWidth(0), yuvCHeight(0),
+    yuvTexWidth(0), yuvTexHeight(0),
+    yuvProgram(0), yuvYTexture(0), yuvUTexture(0), yuvVTexture(0),
+    uYuvRect(0), uYuvPart(0), uYuvY(0), uYuvU(0), uYuvV(0)
 {
   setCursor(0, 0, 0, 0, nullptr);
 }
@@ -178,6 +228,9 @@ void Display::resize(int width_, int height_)
   height = height_;
   resized = true;
   dirty.clear();
+  yuvDirty.clear();
+  yuvWidth = yuvHeight = yuvCWidth = yuvCHeight = 0;
+  yuvTexWidth = yuvTexHeight = 0;
   // Whatever still comes is for the old size
   for (Expected& e : expected)
     e.changed.clear();
@@ -209,8 +262,62 @@ void Display::update(const core::Region& changed, const rfb::PixelBuffer* pb)
   // This is newer than any video until now
   stale.assign_subtract(changed);
   newestChanged.assign_subtract(changed);
+  yuvDirty.assign_subtract(changed);
   for (Expected& e : expected)
     e.changed.assign_subtract(changed);
+}
+
+void Display::presentYuv(int picWidth, int picHeight,
+                         const uint8_t* y, int yStride,
+                         const uint8_t* u, int uStride,
+                         const uint8_t* v, int vStride,
+                         const core::Rect* rects, int count)
+{
+  std::lock_guard<std::mutex> guard(lock);
+
+  if (picWidth <= 0 || picHeight <= 0 || width <= 0 || height <= 0)
+    return;
+  if ((picWidth & 1) || (picHeight & 1))
+    return;
+  if (yuvWidth != picWidth || yuvHeight != picHeight) {
+    yuvWidth = picWidth;
+    yuvHeight = picHeight;
+    yuvCWidth = picWidth / 2;
+    yuvCHeight = picHeight / 2;
+    yuvY.assign((size_t)yuvWidth * yuvHeight, 0);
+    yuvU.assign((size_t)yuvCWidth * yuvCHeight, 0);
+    yuvV.assign((size_t)yuvCWidth * yuvCHeight, 0);
+    yuvDirty.clear();
+    yuvTexWidth = yuvTexHeight = 0;
+  }
+
+  core::Rect bounds(0, 0, std::min(width, yuvWidth),
+                    std::min(height, yuvHeight));
+  for (int i = 0; i < count; i++) {
+    core::Rect r = rects[i].intersect(bounds);
+    if (r.is_empty())
+      continue;
+    int rw = r.width(), rh = r.height();
+    for (int row = 0; row < rh; row++) {
+      memcpy(&yuvY[(size_t)(r.tl.y + row) * yuvWidth + r.tl.x],
+             y + (size_t)(r.tl.y + row) * yStride + r.tl.x, rw);
+    }
+    int cx0 = r.tl.x / 2, cy0 = r.tl.y / 2;
+    int cx1 = (r.br.x + 1) / 2, cy1 = (r.br.y + 1) / 2;
+    cx0 = std::max(0, std::min(cx0, yuvCWidth));
+    cx1 = std::max(cx0, std::min(cx1, yuvCWidth));
+    cy0 = std::max(0, std::min(cy0, yuvCHeight));
+    cy1 = std::max(cy0, std::min(cy1, yuvCHeight));
+    int cw = cx1 - cx0, ch = cy1 - cy0;
+    for (int row = 0; row < ch; row++) {
+      memcpy(&yuvU[(size_t)(cy0 + row) * yuvCWidth + cx0],
+             u + (size_t)(cy0 + row) * uStride + cx0, cw);
+      memcpy(&yuvV[(size_t)(cy0 + row) * yuvCWidth + cx0],
+             v + (size_t)(cy0 + row) * vStride + cx0, cw);
+    }
+    yuvDirty.assign_union(r);
+    stale.assign_union(r);
+  }
 }
 
 ANativeWindow* Display::openVideo(const void* owner, int w, int h,
@@ -423,8 +530,24 @@ bool Display::contextCreated()
       rawVideoProgram = 0;
     }
   }
+  yuvProgram = linkProgram(vertexSource, yuvFragmentSource);
+  uYuvRect = glGetUniformLocation(yuvProgram, "rect");
+  uYuvPart = glGetUniformLocation(yuvProgram, "part");
+  uYuvY = glGetUniformLocation(yuvProgram, "texY");
+  uYuvU = glGetUniformLocation(yuvProgram, "texU");
+  uYuvV = glGetUniformLocation(yuvProgram, "texV");
   texture = makeTexture();
   cursorTexture = makeTexture();
+  yuvYTexture = makeTexture();
+  yuvUTexture = makeTexture();
+  yuvVTexture = makeTexture();
+  for (unsigned t : { yuvYTexture, yuvUTexture, yuvVTexture }) {
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  }
+  yuvTexWidth = yuvTexHeight = 0;
+  yuvDirty.clear();
   glGenTextures(1, &videoTexture);
   glGenFramebuffers(1, &framebuffer);
   glGenVertexArrays(1, &array);
@@ -669,6 +792,89 @@ void Display::drawVideo()
   destroyImage(eglGetCurrentDisplay(), image);
 }
 
+void Display::drawYuvVideo()
+{
+  std::vector<core::Rect> rects;
+
+  if (yuvWidth == 0 || yuvHeight == 0 || yuvDirty.is_empty() ||
+      yuvProgram == 0)
+    return;
+  yuvDirty.get_rects(&rects);
+  if (rects.empty()) {
+    yuvDirty.clear();
+    return;
+  }
+
+  glActiveTexture(GL_TEXTURE0);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glBindTexture(GL_TEXTURE_2D, yuvYTexture);
+  if (yuvTexWidth != yuvWidth || yuvTexHeight != yuvHeight) {
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, yuvWidth, yuvHeight, 0,
+                 GL_RED, GL_UNSIGNED_BYTE, nullptr);
+    glBindTexture(GL_TEXTURE_2D, yuvUTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, yuvCWidth, yuvCHeight, 0,
+                 GL_RED, GL_UNSIGNED_BYTE, nullptr);
+    glBindTexture(GL_TEXTURE_2D, yuvVTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, yuvCWidth, yuvCHeight, 0,
+                 GL_RED, GL_UNSIGNED_BYTE, nullptr);
+    yuvTexWidth = yuvWidth;
+    yuvTexHeight = yuvHeight;
+  }
+  for (const core::Rect& r : rects) {
+    glBindTexture(GL_TEXTURE_2D, yuvYTexture);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, yuvWidth);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, r.tl.x, r.tl.y, r.width(), r.height(),
+                    GL_RED, GL_UNSIGNED_BYTE,
+                    &yuvY[(size_t)r.tl.y * yuvWidth + r.tl.x]);
+    int cx0 = r.tl.x / 2, cy0 = r.tl.y / 2;
+    int cx1 = (r.br.x + 1) / 2, cy1 = (r.br.y + 1) / 2;
+    int cw = cx1 - cx0, ch = cy1 - cy0;
+    if (cw > 0 && ch > 0) {
+      glBindTexture(GL_TEXTURE_2D, yuvUTexture);
+      glPixelStorei(GL_UNPACK_ROW_LENGTH, yuvCWidth);
+      glTexSubImage2D(GL_TEXTURE_2D, 0, cx0, cy0, cw, ch,
+                      GL_RED, GL_UNSIGNED_BYTE,
+                      &yuvU[(size_t)cy0 * yuvCWidth + cx0]);
+      glBindTexture(GL_TEXTURE_2D, yuvVTexture);
+      glTexSubImage2D(GL_TEXTURE_2D, 0, cx0, cy0, cw, ch,
+                      GL_RED, GL_UNSIGNED_BYTE,
+                      &yuvV[(size_t)cy0 * yuvCWidth + cx0]);
+    }
+  }
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+
+  glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                         GL_TEXTURE_2D, texture, 0);
+  glViewport(0, 0, width, height);
+  glBindVertexArray(array);
+  glDisable(GL_BLEND);
+  glUseProgram(yuvProgram);
+  glUniform1i(uYuvY, 0);
+  glUniform1i(uYuvU, 1);
+  glUniform1i(uYuvV, 2);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, yuvYTexture);
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_2D, yuvUTexture);
+  glActiveTexture(GL_TEXTURE2);
+  glBindTexture(GL_TEXTURE_2D, yuvVTexture);
+  for (const core::Rect& r : rects) {
+    float y = (float)r.tl.y / height, h = (float)r.height() / height;
+    glUniform4f(uYuvRect, (float)r.tl.x / width, 1 - y,
+                (float)r.width() / width, -h);
+    glUniform4f(uYuvPart, (float)r.tl.x / yuvWidth,
+                (float)r.tl.y / yuvHeight,
+                (float)r.width() / yuvWidth,
+                (float)r.height() / yuvHeight);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  }
+  glActiveTexture(GL_TEXTURE0);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  yuvDirty.clear();
+}
+
 void Display::render(const View& view)
 {
   std::lock_guard<std::mutex> guard(lock);
@@ -676,6 +882,7 @@ void Display::render(const View& view)
   if (width != 0 && height != 0) {
     upload();
     drawVideo();
+    drawYuvVideo();
   }
   drawDesktop(view);
 }
@@ -724,6 +931,7 @@ bool Display::snapshot(uint8_t* out, int w, int h, size_t stride)
     return false;
   upload();
   drawVideo();
+  drawYuvVideo();
 
   small = makeTexture();
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA,

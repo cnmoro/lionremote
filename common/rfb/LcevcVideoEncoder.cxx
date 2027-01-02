@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <thread>
 #include <vector>
 
 extern "C" {
@@ -28,6 +29,8 @@ extern "C" {
 #include <lioncore.h>
 
 #include <rfb/LcevcCommon.h>
+#include <rfb/LioncoreFast.h>
+#include <rfb/Stripes.h>
 #include <rfb/LcevcVideoEncoder.h>
 
 using namespace rfb;
@@ -136,8 +139,11 @@ namespace {
   private:
     bool open();
     void close();
+    bool usesTargetDirectly() const;
     void fillTarget(const VideoPicture& picture);
-    void downscaleBase();
+    void downscaleBase(const uint8_t* targetY, int targetYStride,
+                       const uint8_t* targetU, int targetUStride,
+                       const uint8_t* targetV, int targetVStride);
     void clearState();
     void resetBuffers();
 
@@ -145,6 +151,8 @@ namespace {
     int lcevcW, lcevcH;
     int baseW, baseH;
     int gw, gh;
+    int baseThreads;
+    Stripes stripes;
 
     AVCodecContext* enc;
     AVCodecContext* dec;
@@ -168,15 +176,16 @@ namespace {
 
   LcevcVideoEncoder::LcevcVideoEncoder(int width_, int height_, int fps_)
     : width(width_), height(height_), fps(fps_),
-      lcevcW((width_ + 63) & ~63), lcevcH((height_ + 15) & ~15),
+      lcevcW((width_ + 63) & ~63), lcevcH((height_ + 7) & ~7),
       baseW(lcevcW / 2), baseH(lcevcH / 2),
       gw((baseW + 7) / 8), gh((baseH + 7) / 8),
+      baseThreads(std::max(1, std::min(4, (int)std::thread::hardware_concurrency()))),
       enc(nullptr), dec(nullptr), targetFrame(nullptr), baseIn(nullptr),
       baseFrame(nullptr), encPkt(nullptr), decPkt(nullptr), pts(0),
       havePrev(false), prevScreen(false)
   {
     if (lcevcW < 64) lcevcW = 64;
-    if (lcevcH < 16) lcevcH = 16;
+    if (lcevcH < 8) lcevcH = 8;
     baseW = lcevcW / 2;
     baseH = lcevcH / 2;
     gw = (baseW + 7) / 8;
@@ -219,8 +228,8 @@ namespace {
     enc->framerate = AVRational{ fps, 1 };
     enc->max_b_frames = 0;
     enc->gop_size = 1 << 20;
-    enc->thread_count = 1;
-    enc->thread_type = 0;
+    enc->thread_count = baseThreads;
+    enc->thread_type = baseThreads > 1 ? FF_THREAD_SLICE : 0;
     enc->refs = 1;
     enc->flags |= AV_CODEC_FLAG_LOW_DELAY;
     enc->color_range = AVCOL_RANGE_MPEG;
@@ -233,8 +242,9 @@ namespace {
     av_opt_set_double(enc->priv_data, "crf", 22.0, 0);
     av_opt_set_int(enc->priv_data, "forced-idr", 1, 0);
     ret = av_opt_set(enc->priv_data, "x264-params",
-      "scenecut=0:repeat-headers=1:threads=1:bframes=0:rc-lookahead=0:"
-      "sync-lookahead=0:mbtree=0:subme=4:me=dia:merange=8:force-cfr=1", 0);
+      "scenecut=0:repeat-headers=1:bframes=0:rc-lookahead=0:"
+      "sync-lookahead=0:mbtree=0:subme=4:me=dia:merange=8:force-cfr=1"
+      ":sliced-threads=1", 0);
     if (ret < 0) {
       vlog.error("Cannot configure libx264 for the LCEVC base layer (%d)",
                  ret);
@@ -260,8 +270,8 @@ namespace {
     }
     dec->width = baseW;
     dec->height = baseH;
-    dec->thread_count = 1;
-    dec->thread_type = 0;
+    dec->thread_count = baseThreads;
+    dec->thread_type = baseThreads > 1 ? FF_THREAD_SLICE : 0;
     dec->flags |= AV_CODEC_FLAG_LOW_DELAY;
     dec->flags2 |= AV_CODEC_FLAG2_FAST | AV_CODEC_FLAG2_EXPORT_MVS;
     ret = avcodec_open2(dec, codec, nullptr);
@@ -355,38 +365,45 @@ namespace {
 
     av_frame_make_writable(targetFrame);
 
-    for (int y = 0; y < ph; y++) {
-      uint8_t* dst = targetFrame->data[0] + (size_t)y * targetFrame->linesize[0];
-      const uint8_t* src = picture.planes[0] + (size_t)y * picture.strides[0];
-      memcpy(dst, src, pw);
-      if (pw < tw)
-        memset(dst + pw, src[pw - 1], tw - pw);
-    }
-    for (int y = ph; y < th; y++)
-      memcpy(targetFrame->data[0] + (size_t)y * targetFrame->linesize[0],
-             targetFrame->data[0] + (size_t)(ph - 1) * targetFrame->linesize[0],
-             tw);
+    stripes.run(th, [&](int first, int last) {
+      for (int y = first; y < last; y++) {
+        uint8_t* dst = targetFrame->data[0] + (size_t)y * targetFrame->linesize[0];
+        int sy = std::min(y, ph - 1);
+        const uint8_t* src = picture.planes[0] + (size_t)sy * picture.strides[0];
+        memcpy(dst, src, pw);
+        if (pw < tw)
+          memset(dst + pw, src[pw - 1], tw - pw);
+      }
+    });
 
     for (int p = 1; p < 3; p++) {
       uint8_t* dstPlane = targetFrame->data[p];
       int dstStride = targetFrame->linesize[p];
-      for (int y = 0; y < pch; y++) {
-        uint8_t* dst = dstPlane + (size_t)y * dstStride;
-        const uint8_t* src = picture.planes[p] + (size_t)y * picture.strides[p];
-        memcpy(dst, src, pcw);
-        if (pcw < tcw)
-          memset(dst + pcw, src[pcw - 1], tcw - pcw);
-      }
-      for (int y = pch; y < tch; y++)
-        memcpy(dstPlane + (size_t)y * dstStride,
-               dstPlane + (size_t)(pch - 1) * dstStride, tcw);
+      stripes.run(tch, [&](int first, int last) {
+        for (int y = first; y < last; y++) {
+          uint8_t* dst = dstPlane + (size_t)y * dstStride;
+          int sy = std::min(y, pch - 1);
+          const uint8_t* src = picture.planes[p] + (size_t)sy * picture.strides[p];
+          memcpy(dst, src, pcw);
+          if (pcw < tcw)
+            memset(dst + pcw, src[pcw - 1], tcw - pcw);
+        }
+      });
     }
   }
 
-  void LcevcVideoEncoder::downscaleBase()
+  bool LcevcVideoEncoder::usesTargetDirectly() const
   {
-    const int tx = targetFrame->linesize[0];
-    const int ty = targetFrame->linesize[1];
+    return width == lcevcW && height == lcevcH;
+  }
+
+  void LcevcVideoEncoder::downscaleBase(const uint8_t* targetY,
+                                        int targetYStride,
+                                        const uint8_t* targetU,
+                                        int targetUStride,
+                                        const uint8_t* targetV,
+                                        int targetVStride)
+  {
     const int bx = baseIn->linesize[0];
     const int by = baseIn->linesize[1];
     const int bw = baseW;
@@ -394,27 +411,35 @@ namespace {
 
     av_frame_make_writable(baseIn);
 
-    for (int y = 0; y < bh; y++) {
-      const uint8_t* s0 = targetFrame->data[0] + (size_t)(2 * y) * tx;
-      const uint8_t* s1 = s0 + tx;
-      uint8_t* d = baseIn->data[0] + (size_t)y * bx;
-      for (int x = 0; x < bw; x++) {
-        int sum = s0[2 * x] + s0[2 * x + 1] + s1[2 * x] + s1[2 * x + 1];
-        d[x] = (uint8_t)((sum + 2) >> 2);
-      }
-    }
-    for (int p = 1; p < 3; p++) {
-      int cw = bw / 2;
-      int ch = bh / 2;
-      for (int y = 0; y < ch; y++) {
-        const uint8_t* s0 = targetFrame->data[p] + (size_t)(2 * y) * ty;
-        const uint8_t* s1 = s0 + ty;
-        uint8_t* d = baseIn->data[p] + (size_t)y * by;
-        for (int x = 0; x < cw; x++) {
+    stripes.run(bh, [&](int first, int last) {
+      for (int y = first; y < last; y++) {
+        const uint8_t* s0 = targetY + (size_t)(2 * y) * targetYStride;
+        const uint8_t* s1 = s0 + targetYStride;
+        uint8_t* d = baseIn->data[0] + (size_t)y * bx;
+        for (int x = 0; x < bw; x++) {
           int sum = s0[2 * x] + s0[2 * x + 1] + s1[2 * x] + s1[2 * x + 1];
           d[x] = (uint8_t)((sum + 2) >> 2);
         }
       }
+    });
+    const uint8_t* chroma[2] = { targetU, targetV };
+    const int chromaStride[2] = { targetUStride, targetVStride };
+    for (int p = 1; p < 3; p++) {
+      int cw = bw / 2;
+      int ch = bh / 2;
+      const uint8_t* src = chroma[p - 1];
+      int stride = chromaStride[p - 1];
+      stripes.run(ch, [&](int first, int last) {
+        for (int y = first; y < last; y++) {
+          const uint8_t* s0 = src + (size_t)(2 * y) * stride;
+          const uint8_t* s1 = s0 + stride;
+          uint8_t* d = baseIn->data[p] + (size_t)y * by;
+          for (int x = 0; x < cw; x++) {
+            int sum = s0[2 * x] + s0[2 * x + 1] + s1[2 * x] + s1[2 * x + 1];
+            d[x] = (uint8_t)((sum + 2) >> 2);
+          }
+        }
+      });
     }
   }
 
@@ -436,11 +461,20 @@ namespace {
     out->clear();
     *key = false;
 
-    fillTarget(picture);
-    downscaleBase();
+    bool direct = usesTargetDirectly() && picture.width == lcevcW &&
+                  picture.height == lcevcH;
+    if (!direct)
+      fillTarget(picture);
+    const uint8_t* targetY = direct ? picture.planes[0] : targetFrame->data[0];
+    const uint8_t* targetU = direct ? picture.planes[1] : targetFrame->data[1];
+    const uint8_t* targetV = direct ? picture.planes[2] : targetFrame->data[2];
+    int targetYStride = direct ? picture.strides[0] : targetFrame->linesize[0];
+    int targetUStride = direct ? picture.strides[1] : targetFrame->linesize[1];
+    int targetVStride = direct ? picture.strides[2] : targetFrame->linesize[2];
+    downscaleBase(targetY, targetYStride, targetU, targetUStride,
+                  targetV, targetVStride);
 
-    screen = detectScreen(targetFrame->data[0], targetFrame->linesize[0],
-                          lcevcW, lcevcH);
+    screen = detectScreen(targetY, targetYStride, lcevcW, lcevcH);
     if (screen) {
       baseCrf = std::max(30.0, std::min(50.0, settings.quality + 23.4));
       lambda = screenLambda(baseCrf);
@@ -512,13 +546,10 @@ namespace {
     if (havePrev && screen != prevScreen)
       clearState();
     temporal = havePrev && !baseKey && screen == prevScreen;
-    n = lc_lcevc_encode_frame(
-      targetFrame->data[0], (size_t)targetFrame->linesize[0] * lcevcH,
-      targetFrame->linesize[0],
-      targetFrame->data[1], (size_t)targetFrame->linesize[1] * (lcevcH / 2),
-      targetFrame->linesize[1],
-      targetFrame->data[2], (size_t)targetFrame->linesize[2] * (lcevcH / 2),
-      targetFrame->linesize[2],
+    n = fast::lcevc_encode_frame(
+      targetY, (size_t)targetYStride * lcevcH, targetYStride,
+      targetU, (size_t)targetUStride * (lcevcH / 2), targetUStride,
+      targetV, (size_t)targetVStride * (lcevcH / 2), targetVStride,
       baseFrame->data[0], (size_t)baseFrame->linesize[0] * baseH,
       baseFrame->linesize[0],
       baseFrame->data[1], (size_t)baseFrame->linesize[1] * (baseH / 2),

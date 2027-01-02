@@ -19,6 +19,7 @@
 #include <core/i18n.h>
 
 #include <rfb/PixelBuffer.h>
+#include <rfb/LioncoreFast.h>
 #include <rfb/VideoStream.h>
 
 using namespace rfb;
@@ -228,13 +229,13 @@ void VideoStream::convert(const PixelBuffer* pb, const core::Rect& r,
 
   if (picture.planar) {
     size_t uvSize = uvStride * (h / 2 - 1) + w / 2;
-    lc_bgrx_to_i420(src, srcSize, srcStride, y, ySize, yStride,
+    fast::bgrx_to_i420(src, srcSize, srcStride, y, ySize, yStride,
                     picture.planes[1] + uvRow + r.tl.x / 2, uvSize,
                     picture.planes[2] + uvRow + r.tl.x / 2, uvSize,
                     uvStride, w, h);
   } else {
     size_t uvSize = uvStride * (h / 2 - 1) + w;
-    lc_bgrx_to_nv12(src, srcSize, srcStride, y, ySize, yStride,
+    fast::bgrx_to_nv12(src, srcSize, srcStride, y, ySize, yStride,
                     picture.planes[1] + uvRow + r.tl.x, uvSize,
                     uvStride, w, h);
   }

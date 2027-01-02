@@ -15,6 +15,7 @@ install -s "$build/vncviewer/vncviewer.exe" "$build/win/winvnc/winvnc4.exe" \
   "$build/win/vncconfig/vncconfig.exe" "$build/win/wm_hooks/wm_hooks.dll" \
   "$stage/"
 cp "$engine/lioncore.dll" "$stage/"
+[ ! -f "$engine/lioncore_avx2.dll" ] || cp "$engine/lioncore_avx2.dll" "$stage/"
 
 # The virtual display, with its driver as it was signed
 case $arch in

@@ -46,6 +46,10 @@ namespace rfb {
     bool decode(int codec, bool key, const uint8_t* data, size_t len);
     // draw() copies a part of the last picture
     void draw(const core::Rect& r, ModifiablePixelBuffer* pb);
+    // presentYuv() gives a whole I420 picture to a pixel buffer that can
+    // show it directly. Returns false when the caller has to use draw().
+    bool presentYuv(ModifiablePixelBuffer* pb,
+                    const std::vector<core::Rect>& rects);
 
   private:
     bool open(int codec);

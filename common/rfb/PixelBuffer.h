@@ -121,6 +121,18 @@ namespace rfb {
     //   getBufferRW().
     virtual void commitBufferRW(const core::Rect& r) = 0;
 
+    // presentVideoYuv() lets a platform take decoded I420 pictures without
+    // colour converting them into the framebuffer first. Return true when it
+    // has taken the picture, false to leave it to the ordinary CPU path.
+    virtual bool presentVideoYuv(const uint8_t* /*y*/, int /*yStride*/,
+                                 const uint8_t* /*u*/, int /*uStride*/,
+                                 const uint8_t* /*v*/, int /*vStride*/,
+                                 int /*width*/, int /*height*/,
+                                 const core::Rect* /*rects*/, int /*count*/)
+    {
+      return false;
+    }
+
     ///////////////////////////////////////////////
     // Basic rendering operations
     // These operations DO NOT clip to the pixelbuffer area, or trap overruns.

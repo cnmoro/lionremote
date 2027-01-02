@@ -68,16 +68,32 @@ static double nowMs()
 
 class FrameBuffer : public rfb::ManagedPixelBuffer {
 public:
-  FrameBuffer(int width, int height)
+  FrameBuffer(int width, int height, Display* display_, Events* events_)
     : ManagedPixelBuffer(rfb::PixelFormat(32, 24, false, true,
                                           255, 255, 255, 16, 8, 0),
-                         width, height) {}
+                         width, height),
+      display(display_), events(events_) {}
 
   void commitBufferRW(const core::Rect& r) override
   {
     ManagedPixelBuffer::commitBufferRW(r);
     std::lock_guard<std::mutex> guard(lock);
     damage.assign_union(r);
+  }
+
+  bool presentVideoYuv(const uint8_t* y, int yStride,
+                       const uint8_t* u, int uStride,
+                       const uint8_t* v, int vStride,
+                       int width, int height,
+                       const core::Rect* rects, int count) override
+  {
+    if (!display)
+      return false;
+    display->presentYuv(width, height, y, yStride, u, uStride, v, vStride,
+                        rects, count);
+    if (events)
+      events->frame();
+    return true;
   }
 
   core::Region takeDamage()
@@ -89,6 +105,8 @@ public:
   }
 
 private:
+  Display* display;
+  Events* events;
   std::mutex lock;
   core::Region damage;
 };
@@ -597,7 +615,7 @@ void Client::resizeFramebuffer()
   if (framebuffer && framebuffer->width() == server.width() &&
       framebuffer->height() == server.height())
     return;
-  bigger = new FrameBuffer(server.width(), server.height());
+  bigger = new FrameBuffer(server.width(), server.height(), display.get(), events.get());
   if (framebuffer) {
     core::Rect r = framebuffer->getRect().intersect(bigger->getRect());
     const uint8_t* data;

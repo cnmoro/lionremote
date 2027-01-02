@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include <chrono>
+#include <thread>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -32,6 +33,7 @@ extern "C" {
 
 #include <rfb/Exception.h>
 #include <rfb/LcevcCommon.h>
+#include <rfb/LioncoreFast.h>
 #include <rfb/LionVideoDecoder.h>
 #include <rfb/PixelBuffer.h>
 
@@ -248,10 +250,11 @@ bool VideoDecoder::open(int codec_)
   // Frame threads would hold back one picture for each thread
   ctx->flags |= AV_CODEC_FLAG_LOW_DELAY;
   if (lcevcCodec) {
-    // The enhancement needs the exact motion vectors of the base layer
-    // and a single frame per packet.
-    ctx->thread_type = 0;
-    ctx->thread_count = 1;
+    // Slice threads decode the base layer faster without adding a frame of
+    // latency. The enhancement still needs the exact motion vectors.
+    int threads = std::max(1, std::min(4, (int)std::thread::hardware_concurrency()));
+    ctx->thread_type = threads > 1 ? FF_THREAD_SLICE : 0;
+    ctx->thread_count = threads;
     ctx->flags2 |= AV_CODEC_FLAG2_FAST | AV_CODEC_FLAG2_EXPORT_MVS;
   } else {
     ctx->thread_type = FF_THREAD_SLICE;
@@ -410,7 +413,7 @@ bool VideoDecoder::decodeLcevc(bool key, const uint8_t* data, size_t len)
 
   lcevcExtractMvs(frame, lcevc->mvs.data(), (cw + 7) / 8, (ch + 7) / 8);
 
-  ret = lc_lcevc_decode_frame(
+  ret = fast::lcevc_decode_frame(
     frame->data[0], (size_t)frame->linesize[0] * frame->height,
     frame->linesize[0],
     frame->data[1], (size_t)frame->linesize[1] * (frame->height / 2),
@@ -517,6 +520,31 @@ bool VideoDecoder::decode(int codec_, bool key, const uint8_t* data,
   return false;
 }
 
+bool VideoDecoder::presentYuv(ModifiablePixelBuffer* pb,
+                              const std::vector<core::Rect>& rects)
+{
+  std::vector<core::Rect> clipped;
+
+  if (!picture ||
+      (picture->format != AV_PIX_FMT_YUV420P &&
+       picture->format != AV_PIX_FMT_YUVJ420P))
+    return false;
+  core::Rect bounds(0, 0, std::min(picture->width, pb->width()),
+                    std::min(picture->height, pb->height()));
+  for (const core::Rect& r : rects) {
+    core::Rect part = r.intersect(bounds);
+    if (!part.is_empty())
+      clipped.push_back(part);
+  }
+  if (clipped.empty())
+    return true;
+  return pb->presentVideoYuv(picture->data[0], picture->linesize[0],
+                             picture->data[1], picture->linesize[1],
+                             picture->data[2], picture->linesize[2],
+                             picture->width, picture->height,
+                             clipped.data(), (int)clipped.size());
+}
+
 void VideoDecoder::draw(const core::Rect& r_, ModifiablePixelBuffer* pb)
 {
   static const PixelFormat bgrx(32, 24, false, true, 255, 255, 255, 16, 8, 0);
@@ -568,11 +596,11 @@ void VideoDecoder::draw(const core::Rect& r_, ModifiablePixelBuffer* pb)
     uint8_t* out = dst + (size_t)stride * 4 * first;
     size_t uvStart = first / 2 * uvStride;
     if (step == 2)
-      lc_nv12_to_bgrx(y + first * yStride, ySize, yStride,
+      fast::nv12_to_bgrx(y + first * yStride, ySize, yStride,
                       u + uvStart, uvSize, uvStride,
                       out, dstSize, (size_t)stride * 4, w, rows);
     else
-      lc_i420_to_bgrx(y + first * yStride, ySize, yStride,
+      fast::i420_to_bgrx(y + first * yStride, ySize, yStride,
                       u + uvStart, uvSize, v + uvStart, uvSize, uvStride,
                       out, dstSize, (size_t)stride * 4, w, rows);
     if (blood_last_trap_code() != 0)
@@ -694,8 +722,10 @@ void LionVideoDecoder::decodeRect(const core::Rect& r, const uint8_t* buffer,
   if (!decoder.decode(codec, frameFlags & videoFlagKey, is.getptr(length), length))
     throw std::runtime_error(_("Failed to decode video"));
   decoded = nowMs();
-  for (const core::Rect& changed : rects)
-    decoder.draw(changed.intersect(r), pb);
+  if (!decoder.presentYuv(pb, rects)) {
+    for (const core::Rect& changed : rects)
+      decoder.draw(changed.intersect(r), pb);
+  }
   frames++;
   decodeMs += decoded - start;
   drawMs += nowMs() - decoded;
